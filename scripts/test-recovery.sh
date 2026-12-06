@@ -7,13 +7,15 @@
 #   scripts/test-recovery.sh            every stage
 #   scripts/test-recovery.sh answers    one of: apart answers relief limit wedge frozen stop settings
 #
-# BRIDGE_TEST_BIN names the program (default .build/debug/tailscode-server, built when missing).
+# BRIDGE_TEST_BIN names the program. Without it the release build is made and used, because an
+# optimized build is what ships and is not the debug one made faster: 1.53.0's watchdog saw a
+# wedged store in a debug build and not in the released one.
 # Needs systemd --user, python3 and curl. Every unit is this run's own by name and gone when it
 # ends, the settings stage's unit file included; the hogs are sized in megabytes.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="${BRIDGE_TEST_BIN:-$ROOT/.build/debug/tailscode-server}"
+BIN="${BRIDGE_TEST_BIN:-$ROOT/.build/release/tailscode-server}"
 FIXTURES="$ROOT/scripts/fixtures/recovery"
 RIG="$(mktemp -d "${TMPDIR:-/tmp}/ts-recovery.XXXXXX")"
 TAG="ts-recovery-$$"
@@ -49,7 +51,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-[ -x "$BIN" ] || (cd "$ROOT" && swift build >/dev/null)
+[ -n "${BRIDGE_TEST_BIN:-}" ] || (cd "$ROOT" && swift build -c release >/dev/null)
+[ -x "$BIN" ] || { echo "no program at $BIN" >&2; exit 2; }
 systemctl --user show-environment >/dev/null 2>&1 || { say "no systemd user session here"; exit 2; }
 
 # start <name> <systemd properties…> -- <NAME=value…>: the server as a service of its own.

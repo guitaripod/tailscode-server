@@ -4,6 +4,12 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.53.1 — 2026-12-06
+
+- The watchdog of 1.53.0 now sees a server whose listener answers while nothing behind it runs. It asked the store by crossing into it, and the released build, being optimized, dropped a crossing that touched nothing there, so a store that never ran again still read as well and only a listener that had stopped answering ended the server. The crossing now counts in the store's own state, and `scripts/test-recovery.sh` proves every stage on the release build instead of the debug one, which is how this got out.
+- The stacks the watchdog saves name their functions on Linux: the released program is now stripped of its debugging records only, where it used to lose every name and a saved stack was a column of addresses.
+- `GET /recovery` says a server is still starting during its first seconds, where it said it never finished.
+
 ## 1.53.0 — 2026-12-06
 
 - The server no longer has to be restarted by hand when the machine is clogged. On Linux it now stands in a control group of its own, apart from everything its agents start, so a memory limit or a hundred busy builds slow the work and not the server: with a chat's work 1 GB past its limit and every processor taken twice over, 99 in 100 asks for the chat list were answered within 19 ms where they took 75 ms, and a search took 0.7 s where it took 1.1 s. Each chat's processes are in a group of their own, and `GET /recovery` says what each holds.

@@ -49,17 +49,19 @@ struct WatchdogJudge: Sendable, Equatable {
         }
         guard everWell else {
             let silent = now - startedAt
-            let what = Self.complaint(answers: answers, actors: actors, started: false)
-            return silent >= startupLimit ? .failed(what, seconds: silent) : .ailing(what, seconds: silent)
+            return silent >= startupLimit
+                ? .failed(Self.neverStarted, seconds: silent) : .ailing(Self.starting, seconds: silent)
         }
-        let what = Self.complaint(answers: answers, actors: actors, started: true)
+        let what = Self.complaint(answers: answers, actors: actors)
         if !answers, now - lastAnswer >= limit { return .failed(what, seconds: now - lastAnswer) }
         if !actors, now - lastActors >= actorsLimit { return .failed(what, seconds: now - lastActors) }
         return .ailing(what, seconds: max(answers ? 0 : now - lastAnswer, actors ? 0 : now - lastActors))
     }
 
-    static func complaint(answers: Bool, actors: Bool, started: Bool) -> String {
-        guard started else { return "it never finished starting" }
+    static let starting = "it is still starting"
+    static let neverStarted = "it never finished starting"
+
+    static func complaint(answers: Bool, actors: Bool) -> String {
         switch (answers, actors) {
         case (false, false): return "its listener does not answer and its actors do not run"
         case (false, true): return "its listener does not answer"
@@ -102,7 +104,7 @@ final class Watchdog: @unchecked Sendable {
     private var deadline: Double?
     private var deadlineCode: Int32 = 0
     private var started = false
-    private var lastVerdict: WatchdogJudge.Verdict = .ailing("it never finished starting", seconds: 0)
+    private var lastVerdict: WatchdogJudge.Verdict = .ailing(WatchdogJudge.starting, seconds: 0)
 
     static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000 }
 

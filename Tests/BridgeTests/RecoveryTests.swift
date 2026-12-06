@@ -378,8 +378,8 @@ struct WatchdogJudgeTests {
     @Test("A start is given a quarter of an hour, then it has failed")
     func startup() {
         var judge = WatchdogJudge(limit: 90, startedAt: 0)
-        #expect(judge.judge(answers: false, actorsSilentFor: nil, at: 600) == .ailing("it never finished starting", seconds: 600))
-        #expect(judge.judge(answers: true, actorsSilentFor: nil, at: 899) == .ailing("it never finished starting", seconds: 899))
+        #expect(judge.judge(answers: false, actorsSilentFor: nil, at: 600) == .ailing("it is still starting", seconds: 600))
+        #expect(judge.judge(answers: true, actorsSilentFor: nil, at: 899) == .ailing("it is still starting", seconds: 899))
         #expect(judge.judge(answers: false, actorsSilentFor: nil, at: 900) == .failed("it never finished starting", seconds: 900))
     }
 

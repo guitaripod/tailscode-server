@@ -135,7 +135,9 @@ cp "$BINARY" "$STAGE/$NAME"
 cp "$ROOT/LICENSE" "$STAGE/LICENSE"
 cp "$ROOT/install.sh" "$STAGE/install.sh"
 chmod 755 "$STAGE/install.sh"
-[ "$(uname -s)" = "Darwin" ] || strip "$STAGE/$NAME" 2>/dev/null || true
+# Debugging records go and the names of functions stay: they are what the stacks the watchdog
+# saves when the server stops answering are read by (docs/recovery.md).
+[ "$(uname -s)" = "Darwin" ] || strip --strip-debug "$STAGE/$NAME" 2>/dev/null || true
 cp -p "$STAGE/$NAME" "$STAGE/$FORMER_NAME"
 
 mkdir -p "$OUT"

@@ -1748,10 +1748,20 @@ actor SessionStore {
         agentConnections = [:]
     }
 
-    /// Answered by crossing the actor, which is the whole of what it says: the store is running.
-    func pulse() {}
+    private var pulses: UInt64 = 0
 
-    /// Takes the actor and never gives it back (``Rehearsal``).
+    /// Answered by crossing the actor, which is the whole of what it says: the store is running.
+    /// It counts in the actor's own state because an optimized build drops the crossing to a
+    /// method that touches none, and then a store that never runs again still answers.
+    @discardableResult
+    func pulse() -> UInt64 {
+        pulses &+= 1
+        return pulses
+    }
+
+    /// Takes the actor and never gives it back (``Rehearsal``). Never inlined, so the stacks the
+    /// watchdog saves name it in an optimized build too.
+    @inline(never)
     func holdForGood() {
         while true { Thread.sleep(forTimeInterval: 3600) }
     }
