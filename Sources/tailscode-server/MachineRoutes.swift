@@ -151,6 +151,16 @@ func registerMachineRoutes(
         return jsonResponse(await cores.setYield(body.enabled))
     }
 
+    /// The second switch: agents take every core while the person is away. Either field alone
+    /// changes only that one; `after` snaps to the nearest of the offered times.
+    router.post("cores/away") { request, _ in
+        guard let body = try? await decodeBody(CoreAwayRequest.self, request) else {
+            return jsonResponse(
+                ["error": "Say what to change: {\"enabled\": true, \"after\": 300}"], status: .badRequest)
+        }
+        return jsonResponse(await cores.setAway(enabled: body.enabled, after: body.after))
+    }
+
     /// Times every core alone, a few seconds in all, and answers with the whole picture.
     router.post("cores/probe") { _, _ in
         jsonResponse(await cores.probe())

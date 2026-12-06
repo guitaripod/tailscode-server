@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.55.0 — 2026-12-06
+
+- A second switch under Leave my fast cores free: Use every core while I'm away. When the desktop says nobody is there, after a time you choose from one minute to an hour, or at once when you lock the screen, agents take every core; the moment you touch a key or the mouse they are back on the efficient ones. A film or a game that keeps the screen awake counts as you being there. It listens to the desktop itself (KDE, GNOME 48 and later, Sway, Hyprland and the rest of Wayland), polls nothing while you are idle, and the apps show it live: when you left, and the fast cores lent to agents.
+
 ## 1.54.0 — 2026-12-06
 
 - Agents can leave a hybrid processor's fast cores to you. On a machine with fast and efficient cores (Intel P- and E-cores, Arm big.LITTLE), the apps show every core under a switch, Leave my fast cores free; with it on, the server and everything it runs move to the efficient cores, so a game or an editor keeps the fast ones. Measure times each core alone in about two seconds and says what an efficient core does against a fast one on that machine (65% on an i7-14700K). The switch is the machine's own and survives restarts.

@@ -50,6 +50,41 @@ import Testing
         #expect(await service.setYield(true).yielding == false)
     }
 
+    /// A hybrid processor made of the processors this test may run on, half fast and half
+    /// efficient, since the service only offers what it is allowed.
+    private func hybridWithinReach() throws -> String {
+        let allowed = (Affinity.get() ?? [0, 1, 2, 3]).sorted()
+        let efficient = Array(allowed.suffix(max(1, allowed.count / 2)))
+        let fast = Array(allowed.prefix(allowed.count - efficient.count))
+        let list = { (ids: [Int]) in ids.map(String.init).joined(separator: ",") }
+        return try sysfs(online: list(allowed), core: list(fast), atom: list(efficient))
+    }
+
+    @Test func theAwaySwitchKeepsItsChoiceAndSnapsTheTime() async throws {
+        let root = try hybridWithinReach()
+        let file = URL(fileURLWithPath: root).appendingPathComponent("cores.json")
+        let service = CoreService(file: file, sysfs: root) { [] }
+        let before = try #require(await service.status().away)
+        #expect(!before.enabled && !before.isAway && before.after == 300 && !before.available)
+
+        let on = try #require(await service.setAway(enabled: true, after: 400).away)
+        #expect(on.enabled && on.after == 300 && !on.isAway)
+        #expect(try #require(await service.setAway(enabled: nil, after: 5000).away).after == 3600)
+        #expect(try #require(await service.setAway(enabled: nil, after: 0).away).after == 60)
+
+        let saved = try String(contentsOf: file, encoding: .utf8)
+        #expect(saved.contains("\"away\":true") && saved.contains("\"awayAfter\":60"))
+        let again = CoreService(file: file, sysfs: root) { [] }
+        #expect(await again.status().away == MachineCores.Away(available: false, enabled: true, after: 60, isAway: false))
+    }
+
+    @Test func aProcessorOfOneKindOffersNoAwaySwitch() async throws {
+        let root = try sysfs(online: "0-3")
+        let service = CoreService(file: URL(fileURLWithPath: root).appendingPathComponent("cores.json"), sysfs: root) { [] }
+        #expect(await service.status().away == nil)
+        #expect(await service.setAway(enabled: true, after: 60).away == nil)
+    }
+
     #if os(Linux)
         /// A child started before the switch is moved to the efficient cores, and moved back after.
         @Test func yieldingMovesWorkAlreadyRunningAndGivesItBack() async throws {

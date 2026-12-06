@@ -21,8 +21,11 @@ let package = Package(
                 .product(name: "PairingKit", package: "CodingAgentKit"),
                 .product(name: "TerminalHost", package: "CodingAgentKit"),
                 .product(name: "TerminalWire", package: "CodingAgentKit"),
-            ]
+                "CIdleWatch",
+            ],
+            linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))]
         ),
+        .target(name: "CIdleWatch"),
         .executableTarget(name: "claude-bridge"),
         .testTarget(
             name: "BridgeTests",

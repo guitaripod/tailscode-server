@@ -37,6 +37,21 @@ struct MachineCores: Codable, Sendable, Equatable {
     /// The processors this server's work may run on right now, whoever set that.
     var agents: [Int]
     var probe: Probe?
+    /// The second switch: while the person is away, agents get every core. Absent where the
+    /// machine has nothing to yield.
+    var away: Away?
+
+    /// Away is what the desktop says: nobody at the keyboard, mouse or pad for `after` seconds
+    /// with nothing holding the screen awake, or a locked screen.
+    struct Away: Codable, Sendable, Equatable {
+        /// A desktop session that says when the person steps away is there to listen to.
+        var available: Bool
+        var enabled: Bool
+        var after: Int
+        /// Away right now, so agents run on every core.
+        var isAway: Bool
+        var since: Date?
+    }
 
     static let fast = "fast"
     static let efficient = "efficient"
@@ -44,6 +59,11 @@ struct MachineCores: Codable, Sendable, Equatable {
 
 struct CoreYieldRequest: Decodable {
     let enabled: Bool
+}
+
+struct CoreAwayRequest: Decodable {
+    let enabled: Bool?
+    let after: Int?
 }
 
 /// Reads which logical processors are fast and which efficient from sysfs: Intel hybrid parts
@@ -246,7 +266,13 @@ actor CoreService {
     private struct Saved: Codable {
         var yield: Bool
         var probe: MachineCores.Probe?
+        var away: Bool?
+        var awayAfter: Int?
     }
+
+    /// The choices for how long counts as away, shortest to longest; five minutes unless chosen.
+    static let awayChoices = [60, 120, 300, 600, 900, 1800, 3600]
+    static let awayDefault = 300
 
     private let file: URL
     private let cpus: [MachineCores.CPU]
@@ -255,6 +281,11 @@ actor CoreService {
     private var saved: Saved
     private var probing: Task<[MachineCores.Score], Never>?
     private let members: @Sendable () -> Set<Int32>
+    private var watch: AwayWatch?
+    private var idle = false
+    private var locked = false
+    private var awaySince: Date?
+    private var watching: Task<Void, Never>?
 
     /// `members` names the processes a choice moves; a test hands its own child so the switch
     /// never reaches the test runner's other work.
@@ -285,6 +316,93 @@ actor CoreService {
     func start() {
         Affinity.lowerPriority()
         if saved.yield, canYield { place(yield: true) }
+        if canYield { watchForAway() }
+    }
+
+    private var awayEnabled: Bool { saved.away ?? false }
+    private var awayAfter: Int { saved.awayAfter ?? Self.awayDefault }
+
+    /// Away counts only while both switches are on.
+    private var isAway: Bool {
+        saved.yield && canYield && awayEnabled && watch != nil && (idle || locked)
+    }
+
+    /// Keeps a line open to the desktop for as long as the server runs: tries a session every half
+    /// minute until one answers (a server started before anybody logged in), asks the lock every
+    /// few seconds while the switch is on, and starts over when the session ends.
+    private func watchForAway() {
+        guard watching == nil else { return }
+        watching = Task { [weak self] in
+            var tries = 0
+            while !Task.isCancelled, let self {
+                if await self.connectIfNeeded() {
+                    tries = 0
+                    await self.checkLock()
+                    try? await Task.sleep(for: .seconds(3))
+                } else {
+                    tries += 1
+                    try? await Task.sleep(for: .seconds(tries < 4 ? 5 : 30))
+                }
+            }
+        }
+    }
+
+    private func connectIfNeeded() -> Bool {
+        if watch != nil { return true }
+        let watch = AwayWatch { [weak self] idle in
+            Task { await self?.idleChanged(idle) }
+        }
+        guard watch.start(after: awayAfter) else { return false }
+        self.watch = watch
+        return true
+    }
+
+    private func idleChanged(_ idle: Bool?) {
+        let was = isAway
+        if let idle {
+            self.idle = idle
+        } else {
+            watch = nil
+            self.idle = false
+        }
+        settle(was: was)
+    }
+
+    private func checkLock() async {
+        guard awayEnabled, saved.yield else {
+            locked = false
+            return
+        }
+        let locked = await Task.detached(priority: .utility) { AwayWatch.screenLocked() ?? false }.value
+        guard locked != self.locked else { return }
+        let was = isAway
+        self.locked = locked
+        settle(was: was)
+    }
+
+    /// Moves the work when away flipped: onto every core when the person left, back onto the
+    /// efficient ones when they came back.
+    private func settle(was: Bool) {
+        let now = isAway
+        guard now != was else { return }
+        awaySince = now ? Date() : nil
+        place(yield: !now)
+    }
+
+    func setAway(enabled: Bool?, after: Int?) -> MachineCores {
+        guard canYield else { return status() }
+        let was = isAway
+        if let enabled { saved.away = enabled }
+        if let after {
+            let chosen = Self.awayChoices.min { abs($0 - after) < abs($1 - after) } ?? Self.awayDefault
+            saved.awayAfter = chosen
+            idle = false
+            watch?.setAfter(chosen)
+        }
+        if !awayEnabled { locked = false }
+        write()
+        settle(was: was)
+        return status()
     }
 
     func status() -> MachineCores {
@@ -294,16 +412,28 @@ actor CoreService {
             let platform = "macos"
         #endif
         let yielding = saved.yield && canYield
+        let away = isAway
         return MachineCores(
             platform: platform, cpus: cpus, canYield: canYield, yielding: yielding,
-            agents: (yielding ? efficient : allowed).sorted(), probe: saved.probe)
+            agents: (yielding && !away ? efficient : allowed).sorted(), probe: saved.probe,
+            away: canYield
+                ? MachineCores.Away(
+                    available: watch != nil, enabled: awayEnabled, after: awayAfter, isAway: away,
+                    since: away ? awaySince : nil)
+                : nil)
     }
 
     func setYield(_ enabled: Bool) -> MachineCores {
         guard canYield else { return status() }
+        let wasAway = isAway
         saved.yield = enabled
         write()
-        place(yield: enabled)
+        if enabled && isAway {
+            awaySince = Date()
+        } else if !(wasAway && !enabled) {
+            place(yield: enabled)
+        }
+        if !isAway { awaySince = nil }
         return status()
     }
 
