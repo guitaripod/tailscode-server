@@ -219,6 +219,9 @@ let agentConversations = AgentConversations(
 await store.resolveAgentSessions { [agentConversations] id, agent in
     await agentConversations.sessionToResume(id, agent: agent)
 }
+await store.attach(agentHistory: { [agentConversations] id in
+    await agentConversations.latestHistory(of: id)?.messages
+})
 await agentConversations.observeInheritedMarks { marks in await store.inheritMarks(marks) }
 await observer.attach(conversations: agentConversations)
 Task { await agentConversations.run() }

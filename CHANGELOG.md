@@ -4,6 +4,11 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.52.6 — 2026-12-06
+
+- A chat with opencode no longer reads "Last turn failed" and leaves the working chats while opencode is still at the work. opencode can fail the request that started a turn while the turn itself goes on, most often after a long tool call or a workflow; the server used to end the turn there as failed, and the answer that came later was never shown. The server now asks opencode whether the work is still going, keeps the turn open while it is, and closes it with opencode's own copy of the answer once it is done. A turn that really failed still says so.
+- A message queued behind a running opencode turn starts its turn instead of failing with "This conversation is with opencode. Carry it to go on with another." The apps named opencode's model in a way the server took for another agent's.
+
 ## 1.52.5 — 2026-12-06
 
 - A background wait that can never end is ended within two minutes instead of holding the chat's background work open for half an hour. An agent waiting for a program with `while pgrep -f '<program>'` always finds its own shell, whose command line carries the pattern, so the wait went on long after the program had finished, until Claude Code's own limit stopped it. Once the pattern has found nothing but the wait itself on two checks a minute apart, the server ends it, says so in the chat, and tells the agent how to write a wait that finds only the program. A wait whose program is still running, or one whose pattern is built while it runs, is never touched.

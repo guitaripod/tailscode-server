@@ -252,6 +252,15 @@ actor AgentConversations {
         return history
     }
 
+    /// A conversation's history as its agent holds it right now, for a turn that closes on the
+    /// agent's own copy: its agent's newest page is listed first, and listed even when the row is
+    /// not known yet, as after a restart that nobody has looked at the machine since.
+    func latestHistory(of id: String) async -> History? {
+        if rows[id] == nil { await refresh(newestOnly: true) }
+        _ = await currentRow(id)
+        return await history(of: id)
+    }
+
     /// Keeps what a reading said the conversation runs on with its row, where nothing listed
     /// the row with that: the list then names the model a conversation was opened on, as the
     /// opened conversation does. Answers the row as it stands.

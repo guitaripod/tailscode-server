@@ -15,7 +15,7 @@ enum AgentRewindStyle: String, Sendable, Codable {
 /// prompt drops them. None of that is said over ACP, so it is asked of `opencode api`, which
 /// answers a request against a private server of its own and exits. The ACP process a
 /// conversation runs in reads the same store and honours a revert staged this way.
-struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily {
+struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily, AgentRunWatch {
     /// How one question is put to opencode: a request, answered with a status and a body.
     typealias Ask = @Sendable (_ method: String, _ path: String, _ body: Data?) async -> Answer?
 
@@ -102,15 +102,26 @@ struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily {
         return found
     }
 
+    /// opencode closes every run in a session's record with an `idle` record naming how it
+    /// ended; a newer record of any other kind is a run still going.
+    func run(in sessionID: String) async -> AgentRun? {
+        guard let page = try? await page(of: sessionID, after: nil, limit: 1) else { return nil }
+        guard let newest = page.data.first else { return .over(succeeded: true) }
+        guard newest.type == "idle" else { return .going }
+        return .over(succeeded: newest.outcome == nil || newest.outcome == "succeeded")
+    }
+
     func standing(in sessionID: String) async throws -> String? {
         let session: Envelope<Session> = try await answer("GET", "/api/session/\(sessionID)", nil)
         return session.data.revert?.messageID
     }
 
-    private func page(of sessionID: String, after cursor: String?) async throws -> Envelope<[Record]> {
+    private func page(
+        of sessionID: String, after cursor: String?, limit: Int = pageSize
+    ) async throws -> Envelope<[Record]> {
         var query = URLComponents()
         query.queryItems =
-            [URLQueryItem(name: "limit", value: "\(Self.pageSize)")]
+            [URLQueryItem(name: "limit", value: "\(limit)")]
             + (cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
         return try await answer(
             "GET", "/api/session/\(sessionID)/message?\(query.percentEncodedQuery ?? "")", nil)
@@ -176,6 +187,8 @@ struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily {
         var type: String?
         var text: String?
         var time: Time?
+        /// How a run ended, on the `idle` record that closes it.
+        var outcome: String?
 
         var prompt: AgentPrompt? {
             guard type == "user", let created = time?.created else { return nil }

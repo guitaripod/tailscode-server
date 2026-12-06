@@ -35,7 +35,8 @@ private struct AgentMachine {
         store = SessionStore(
             runner: runner,
             defaults: MachineDefaults(modelOverride: "sonnet", effortOverride: "medium", home: root.path),
-            storeURL: root.appendingPathComponent("sessions.json"), projectsDir: root.path)
+            storeURL: root.appendingPathComponent("sessions.json"), projectsDir: root.path,
+            agentFollowInterval: 0.05)
         await store.attach(agents: agents)
     }
 
@@ -157,6 +158,57 @@ struct AgentTurnTests {
         #expect(text(of: answer).contains("Carry it"))
         #expect(stored.agent == "fake")
         await machine.cleanUp()
+    }
+
+    @Test("A prompt that failed while the agent's run goes on keeps the turn open and closes it with the run's answer")
+    func followsARunPastItsPrompt() async throws {
+        let machine = try await AgentMachine()
+        let watch = ScriptedRunWatch([.going, .going, .going, .over(succeeded: true)])
+        await machine.store.attach(runWatches: { _ in watch })
+        let session = await machine.store.create(CreateRequest(directory: machine.root.path))
+        _ = await machine.store.send(session.id, request: SendRequest(text: "hi", model: "fake/fast"))
+        try await until(.seconds(20)) { await !machine.store.hasQueuedOrRunningTurn(session.id) }
+        await machine.store.attach(agentHistory: { _ in
+            [
+                Message(id: "u1", role: .user, parts: [.text("hi")], createdAt: Date()),
+                Message(id: "a1", role: .assistant, parts: [.text("hello")], createdAt: Date()),
+                Message(id: "u2", role: .user, parts: [.text("FAIL now")], createdAt: Date()),
+                Message(id: "a2", role: .assistant, parts: [.reasoning("looked")], createdAt: Date()),
+                Message(id: "a3", role: .assistant, parts: [.text("the run's own answer")], createdAt: Date()),
+            ]
+        })
+
+        _ = await machine.store.send(session.id, request: SendRequest(text: "FAIL now", model: "fake/fast"))
+        try await until(.seconds(5)) { await watch.readings >= 2 }
+        #expect(await machine.store.hasQueuedOrRunningTurn(session.id))
+        #expect(await machine.store.summary(session.id)?.active == true)
+        try await until(.seconds(20)) { await !machine.store.hasQueuedOrRunningTurn(session.id) }
+
+        let stored = try #require(await machine.store.get(session.id))
+        let answer = try #require(stored.messages.last { $0.role == .assistant })
+        #expect(text(of: answer) == "the run's own answer")
+        #expect(answer.parts.count == 2)
+        #expect(stored.messages.filter { $0.role == .assistant }.count == 2)
+        #expect(!text(of: answer).contains("told to fail"))
+        await machine.cleanUp()
+    }
+
+    @Test("A followed run that ends badly, or one already over when its prompt failed, says the prompt's failure")
+    func followedRunsThatFail() async throws {
+        for script in [[AgentRun.going, .over(succeeded: false)], [.over(succeeded: true)]] {
+            let machine = try await AgentMachine()
+            let watch = ScriptedRunWatch(script)
+            await machine.store.attach(runWatches: { _ in watch })
+            await machine.store.attach(agentHistory: { _ in nil })
+            let session = await machine.store.create(CreateRequest(directory: machine.root.path))
+            _ = await machine.store.send(session.id, request: SendRequest(text: "FAIL now", model: "fake/fast"))
+            try await until(.seconds(20)) { await !machine.store.hasQueuedOrRunningTurn(session.id) }
+            let stored = try #require(await machine.store.get(session.id))
+            let answer = try #require(stored.messages.last { $0.role == .assistant })
+            #expect(text(of: answer).contains("the fake agent was told to fail"))
+            #expect(await watch.readings == script.count)
+            await machine.cleanUp()
+        }
     }
 
     @Test("A hosted agent's model named by its bare id is the conversation's agent's, not another agent")
@@ -349,5 +401,19 @@ struct AgentTurnTests {
         #expect(recipe.args == ["--profile", "acp"])
         #expect(recipe.fallback == .npx(package: "@deepseek-ai/dsh", args: ["--profile", "acp"], env: [:]))
         #expect(recipe.keys.map(\.env) == ["DEEPSEEK_API_KEY"])
+    }
+}
+
+/// An agent's record of its runs, told in advance: each reading answers the next entry and the
+/// last one from then on.
+private actor ScriptedRunWatch: AgentRunWatch {
+    private let script: [AgentRun]
+    private(set) var readings = 0
+
+    init(_ script: [AgentRun]) { self.script = script }
+
+    func run(in sessionID: String) async -> AgentRun? {
+        defer { readings += 1 }
+        return script[min(readings, script.count - 1)]
     }
 }

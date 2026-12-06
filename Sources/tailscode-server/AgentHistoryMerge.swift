@@ -23,27 +23,39 @@ enum AgentHistoryMerge {
         return held + tail
     }
 
-    /// What the agent's copy holds after the last thing the person said here. That message is
-    /// found by its words, counted from the start, so the same words said twice ("continue")
-    /// name the right one.
+    /// The agent's answer to the last thing the person said here, in its copy: every message
+    /// after that prompt up to the next thing anybody said. Nil when the prompt is not in the
+    /// copy or nothing answered it there yet.
+    static func answer(after held: [Message], in read: [Message]) -> [Message]? {
+        guard let anchor = held.lastIndex(where: isPrompt), let found = found(held, anchor, in: read)
+        else { return nil }
+        let after = read[(found + 1)...]
+        let answer = after.prefix { $0.role != .user }
+        return answer.isEmpty ? nil : Array(answer)
+    }
+
+    /// What the agent's copy holds after the last thing the person said here.
     private static func tail(of read: [Message], after held: [Message]) -> [Message]? {
-        guard let anchor = held.lastIndex(where: isPrompt) else { return nil }
-        let words = text(of: held[anchor])
-        let occurrence = held[...anchor].filter { isPrompt($0) && text(of: $0) == words }.count
-        var seen = 0
-        var found: Int?
-        for (index, message) in read.enumerated() where isPrompt(message) && says(message, words) {
-            seen += 1
-            if seen == occurrence {
-                found = index
-                break
-            }
-        }
-        guard let found else { return nil }
+        guard let anchor = held.lastIndex(where: isPrompt), let found = found(held, anchor, in: read)
+        else { return nil }
         let after = read[(found + 1)...]
         let nextPrompt = after.firstIndex(where: { $0.role == .user }) ?? after.endIndex
         let answered = held[(anchor + 1)...].contains { $0.role == .assistant }
         return answered ? Array(after[nextPrompt...]) : Array(after)
+    }
+
+    /// Where the agent's copy holds the person's message at `anchor`. That message is found by
+    /// its words, counted from the start, so the same words said twice ("continue") name the
+    /// right one.
+    private static func found(_ held: [Message], _ anchor: Int, in read: [Message]) -> Int? {
+        let words = text(of: held[anchor])
+        let occurrence = held[...anchor].filter { isPrompt($0) && text(of: $0) == words }.count
+        var seen = 0
+        for (index, message) in read.enumerated() where isPrompt(message) && says(message, words) {
+            seen += 1
+            if seen == occurrence { return index }
+        }
+        return nil
     }
 
     private static func isPrompt(_ message: Message) -> Bool {

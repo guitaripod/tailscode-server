@@ -326,6 +326,12 @@ actor AgentService {
         return answers ? rewinder : nil
     }
 
+    /// What reads, from the agent's own record, whether a run is still going: the agents whose
+    /// rewinder keeps that record.
+    func runWatch(for id: String) async -> (any AgentRunWatch)? {
+        await rewinder(for: id) as? any AgentRunWatch
+    }
+
     /// Whether one copy of an agent answered when asked if it can wind conversations back.
     private struct RewindProof {
         var executable: String

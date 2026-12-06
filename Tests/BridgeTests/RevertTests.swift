@@ -548,6 +548,24 @@ struct OpencodeAPITests {
         #expect(script.asked == ["GET /api/session/ses_1/message?limit=50", "GET /api/session/ses_1/message?limit=50&cursor=c%201"])
     }
 
+    @Test("a run is going until an idle record closes it, and that record says how it ended")
+    func runs() async throws {
+        let script = Script()
+        let path = "GET /api/session/ses_1/message?limit=1"
+        script.answer(path, "{\"data\":[\(record("m5", "assistant", 5000))]}")
+        #expect(await script.rewinder.run(in: "ses_1") == .going)
+        script.answer(path, "{\"data\":[\(record("m6", "system", 6000))]}")
+        #expect(await script.rewinder.run(in: "ses_1") == .going)
+        script.answer(path, "{\"data\":[{\"id\":\"m7\",\"type\":\"idle\",\"outcome\":\"succeeded\"}]}")
+        #expect(await script.rewinder.run(in: "ses_1") == .over(succeeded: true))
+        script.answer(path, "{\"data\":[{\"id\":\"m8\",\"type\":\"idle\",\"outcome\":\"failed\"}]}")
+        #expect(await script.rewinder.run(in: "ses_1") == .over(succeeded: false))
+        script.answer(path, "{\"data\":[]}")
+        #expect(await script.rewinder.run(in: "ses_1") == .over(succeeded: true))
+        script.answer(path, "nope", succeeded: false)
+        #expect(await script.rewinder.run(in: "ses_1") == nil)
+    }
+
     @Test("a page that already reaches back far enough is the last one read")
     func stopsEarly() async throws {
         let script = Script()

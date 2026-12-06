@@ -167,6 +167,15 @@ actor SessionStore {
 
     func attach(agents: AgentService) { agentService = agents }
 
+    func attach(agentHistory: @escaping @Sendable (String) async -> [Message]?) {
+        self.agentHistory = agentHistory
+    }
+
+    /// Reads runs from somewhere other than the agents' own records, which a test scripts.
+    func attach(runWatches: @escaping @Sendable (String) async -> (any AgentRunWatch)?) {
+        self.runWatches = runWatches
+    }
+
     /// Told what the first ready agent would run, each time the agents change.
     func noteStandIn(_ model: String?) { standInModel = model }
 
@@ -258,6 +267,16 @@ actor SessionStore {
     /// How long a background shell past its budget must show no CPU time and no output before
     /// the bridge ends it. Zero leaves stuck shells to the person, reported but running.
     private let stallWindow: TimeInterval
+    /// How often the agent's own record is read while a run whose prompt failed is followed.
+    private let agentFollowInterval: TimeInterval
+    /// How long a run whose prompt failed is followed at most before the failure is said after all.
+    static let agentFollowLimit: TimeInterval = 86_400
+    /// Readings of the agent's record in a row that may go unanswered before the failure is said.
+    static let agentFollowPatience = 5
+    /// Reads a conversation's history from where its agent keeps it, by the agent's session id.
+    private var agentHistory: (@Sendable (String) async -> [Message]?)?
+    /// What reads an agent's runs in place of ``AgentService/runWatch(for:)``.
+    private var runWatches: (@Sendable (String) async -> (any AgentRunWatch)?)?
 
     private struct OpenTurn {
         var assembler: Assembler
@@ -265,6 +284,9 @@ actor SessionStore {
         let turnClaudeID: String
         let resume: String?
         var reportedSessionID: String?
+        /// The answer the turn closes with in place of what was assembled from its stream: the
+        /// agent's own copy of a run that went on after its stream had stopped.
+        var settled: [Message]? = nil
     }
 
     init(
@@ -273,9 +295,11 @@ actor SessionStore {
         devicePusher: DevicePusher = DevicePusher(client: nil, devicesURL: nil),
         autoResumeDefault: Bool = false, processTTL: TimeInterval = 1800, processPool: Int = 4,
         abortGrace: TimeInterval = 10, launchTimeout: TimeInterval = 300,
-        turnSilenceTTL: TimeInterval = 7200, stallWindow: TimeInterval = ClaudeProcess.stallWindow
+        turnSilenceTTL: TimeInterval = 7200, stallWindow: TimeInterval = ClaudeProcess.stallWindow,
+        agentFollowInterval: TimeInterval = 4
     ) {
         self.autoResumeDefault = autoResumeDefault
+        self.agentFollowInterval = agentFollowInterval
         self.stallWindow = stallWindow
         self.processTTL = processTTL
         self.processPool = max(1, processPool)
@@ -1322,7 +1346,7 @@ actor SessionStore {
         if retryWaits[id] != nil { publish(id, .retry(nil)) }
         turn.assembler.closeOpenCompaction(
             stopped: stoppedTurns.contains(id), emit: { self.publish(id, $0) })
-        var messages = turn.assembler.finalMessages()
+        var messages = turn.settled ?? turn.assembler.finalMessages()
         if let fallback, messages.count == 1, Self.isBlank(messages[0]) {
             messages[0] = Message(
                 id: messages[0].id, role: .assistant, parts: [.text(fallback)],
@@ -2145,8 +2169,10 @@ actor SessionStore {
         let model = turn.model
         let effort = turn.effort
         let prompt = turn.prompt
+        var running: AcpConnection?
         do {
             let connection = try await agentConnection(for: id, agent: agent)
+            running = connection
             guard var facts = agentSessionFacts[id] else { throw AcpFailure.notRunning }
             var choice = agentChoices[id] ?? AgentChoice()
             if let model, model != (choice.model ?? facts.currentModel), !facts.models.isEmpty {
@@ -2184,9 +2210,93 @@ actor SessionStore {
                 let name = sessions[id]?.agentName ?? agent
                 await agentService?.noteSignedOut(agent, failure: words)
                 words = Self.signedOutWords(name)
+            } else if let running, await followsAgentRun(id, turn, on: running, failure: words) {
+                return
             }
             agentPromptEnded(id, connection, stopReason: "end_turn", failure: words)
         }
+    }
+
+    /// Whether a prompt that failed left its run going, in which case the turn stays open and the
+    /// run is followed to its end. opencode fails a prompt whose ACP process lost its own feed of
+    /// the run (its event stream timing out across a long tool call, a catalog reload) while the
+    /// run goes on to its answer in the process beside it; the turn used to end there as failed,
+    /// the chat left the working ones, and the answer that came later was never shown. Only an
+    /// agent that keeps its own record of every run is followed, and only while the process that
+    /// carries the run is still there.
+    private func followsAgentRun(
+        _ id: String, _ turn: AgentTurn, on connection: AcpConnection, failure: String
+    ) async -> Bool {
+        guard agentQuestions[id] == nil, agentPromptWaiters[id] == nil,
+            agentPromptTurns[id] == turn.began, openTurns[id]?.startedAt == turn.began,
+            let agentSessionID = sessions[id]?.agentSessionID, await connection.isRunning,
+            let watch = await runWatch(for: turn.agent),
+            await watch.run(in: agentSessionID) == .going,
+            agentPromptTurns[id] == turn.began, openTurns[id]?.startedAt == turn.began
+        else { return false }
+        agentPromptTurns[id] = nil
+        Task {
+            await self.followAgentRun(
+                id, began: turn.began, agentSessionID: agentSessionID, watch: watch,
+                connection: connection, failure: failure)
+        }
+        return true
+    }
+
+    private func runWatch(for agent: String) async -> (any AgentRunWatch)? {
+        if let runWatches { return await runWatches(agent) }
+        return await agentService?.runWatch(for: agent)
+    }
+
+    /// Reads the agent's record until the run is over, then closes the turn with the agent's own
+    /// copy of its answer. A run that ended badly, a process that went away, a record that stops
+    /// answering or a day gone by closes it with the failure the prompt reported. A turn stopped
+    /// or closed meanwhile is left to whatever closed it.
+    private func followAgentRun(
+        _ id: String, began: Date, agentSessionID: String, watch: any AgentRunWatch,
+        connection: AcpConnection, failure: String
+    ) async {
+        let deadline = began.addingTimeInterval(Self.agentFollowLimit)
+        var unanswered = 0
+        following: while true {
+            try? await Task.sleep(for: .seconds(agentFollowInterval))
+            guard openTurns[id]?.startedAt == began else { return }
+            guard await connection.isRunning, Date() < deadline else { break following }
+            let run = await watch.run(in: agentSessionID)
+            guard openTurns[id]?.startedAt == began else { return }
+            switch run {
+            case .going?:
+                unanswered = 0
+            case .over(succeeded: true)?:
+                await settleFollowedRun(id, began: began, agentSessionID: agentSessionID)
+                return
+            case .over(succeeded: false)?:
+                break following
+            case nil:
+                unanswered += 1
+                if unanswered >= Self.agentFollowPatience { break following }
+            }
+        }
+        finishAgentTurn(id, nil, stopReason: "end_turn", failure: failure)
+    }
+
+    /// Closes a followed turn with the agent's own copy of its answer, read from where the agent
+    /// keeps the conversation. When the copy cannot be read the turn closes with what its stream
+    /// carried, still as the success the agent's record says it was.
+    private func settleFollowedRun(_ id: String, began: Date, agentSessionID: String) async {
+        let read = await agentHistory?(agentSessionID)
+        guard openTurns[id]?.startedAt == began else { return }
+        if let read, let held = sessions[id]?.messages,
+            let answer = AgentHistoryMerge.answer(after: held, in: read),
+            let streamed = openTurns[id]?.assembler.finalMessages(), streamed.count == 1
+        {
+            openTurns[id]?.settled = [
+                Message(
+                    id: streamed[0].id, role: .assistant, parts: answer.flatMap(\.parts),
+                    createdAt: streamed[0].createdAt)
+            ]
+        }
+        finishAgentTurn(id, nil, stopReason: "end_turn", failure: nil)
     }
 
     /// A way of working the agent does not offer was asked for: the conversation stays in the

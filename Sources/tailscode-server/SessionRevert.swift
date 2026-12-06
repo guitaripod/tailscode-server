@@ -67,6 +67,22 @@ protocol AgentTitler: Sendable {
     func retitle(_ sessionID: String, to title: String) async throws
 }
 
+/// Where a conversation's newest run stands in the agent's own record.
+enum AgentRun: Sendable, Equatable {
+    /// The run is still going.
+    case going
+    /// The run is over, and whether it ended well.
+    case over(succeeded: Bool)
+}
+
+/// What an agent that keeps its own record of every run lends the bridge: whether the work a
+/// prompt started is still going, read from that record rather than from the prompt, which can
+/// fail while the run goes on.
+protocol AgentRunWatch: Sendable {
+    /// Nil when the agent could not be asked.
+    func run(in sessionID: String) async -> AgentRun?
+}
+
 /// A session an agent started for a subagent, as the agent's own record names it.
 struct AgentChild: Sendable, Equatable {
     var id: String
