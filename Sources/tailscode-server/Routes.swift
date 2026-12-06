@@ -1308,10 +1308,11 @@ func registerRoutes(
 
     router.post("sessions/:id/message") { request, context in
         let id = context.parameters.get("id") ?? ""
-        guard let body = try? await decodeBody(SendRequest.self, request, limit: 32 << 20) else {
+        guard var body = try? await decodeBody(SendRequest.self, request, limit: 32 << 20) else {
             return jsonResponse(["error": "bad request"], status: .badRequest)
         }
         await adoptIfNeeded(id)
+        body.model = await store.agentModel(body.model, in: id)
         let claudeID = (await store.get(id))?.claudeSessionID ?? id
         if await !store.recentRunnerActivity(claudeSessionID: claudeID, within: 45),
             await index.isWriting(
@@ -1360,10 +1361,11 @@ func registerRoutes(
 
     router.post("sessions/:id/queue") { request, context in
         let id = context.parameters.get("id") ?? ""
-        guard let body = try? await decodeBody(EnqueueRequest.self, request, limit: 32 << 20) else {
+        guard var body = try? await decodeBody(EnqueueRequest.self, request, limit: 32 << 20) else {
             return jsonResponse(["error": "bad request"], status: .badRequest)
         }
         await adoptIfNeeded(id)
+        body.model = await store.agentModel(body.model, in: id)
         switch await store.enqueue(id, request: body) {
         case .unknownSession:
             return jsonResponse(["error": "not found"], status: .notFound)
@@ -1383,9 +1385,10 @@ func registerRoutes(
     router.patch("sessions/:id/queue/:qid") { request, context in
         let id = context.parameters.get("id") ?? ""
         let itemID = context.parameters.get("qid") ?? ""
-        guard let body = try? await decodeBody(EditQueuedRequest.self, request) else {
+        guard var body = try? await decodeBody(EditQueuedRequest.self, request) else {
             return jsonResponse(["error": "bad request"], status: .badRequest)
         }
+        body.model = await store.agentModel(body.model, in: id)
         return queueResponse(await store.editQueued(id, itemID: itemID, request: body))
     }
 

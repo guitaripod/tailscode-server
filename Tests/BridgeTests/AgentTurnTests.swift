@@ -159,6 +159,32 @@ struct AgentTurnTests {
         await machine.cleanUp()
     }
 
+    @Test("A hosted agent's model named by its bare id is the conversation's agent's, not another agent")
+    func bareAgentModel() async throws {
+        let machine = try await AgentMachine()
+        let session = await machine.store.create(CreateRequest(directory: machine.root.path))
+        #expect(await machine.store.agentModel("vendor/deep", in: session.id) == "vendor/deep")
+        _ = await machine.store.send(session.id, request: SendRequest(text: "hi", model: "fake/fast"))
+        try await until(.seconds(20)) {
+            await !machine.store.hasQueuedOrRunningTurn(session.id)
+        }
+        #expect(await machine.store.agentModel("vendor/deep", in: session.id) == "fake/vendor/deep")
+        #expect(await machine.store.agentModel("fake/deep", in: session.id) == "fake/deep")
+        #expect(await machine.store.agentModel("opus", in: session.id) == "opus")
+        #expect(await machine.store.agentModel(nil, in: session.id) == nil)
+
+        let queued = await machine.store.agentModel("vendor/deep", in: session.id)
+        _ = await machine.store.send(session.id, request: SendRequest(text: "queued next", model: queued))
+        try await until(.seconds(20)) {
+            await !machine.store.hasQueuedOrRunningTurn(session.id)
+        }
+        let stored = try #require(await machine.store.get(session.id))
+        let answer = try #require(stored.messages.last { $0.role == .assistant })
+        #expect(!text(of: answer).contains("Carry it"))
+        #expect(stored.agent == "fake")
+        await machine.cleanUp()
+    }
+
     @Test("An older client naming a Claude model in an agent's chat keeps talking to the agent")
     func olderClient() async throws {
         let machine = try await AgentMachine()

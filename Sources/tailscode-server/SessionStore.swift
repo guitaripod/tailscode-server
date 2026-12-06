@@ -2021,6 +2021,21 @@ actor SessionStore {
         return String(model[..<slash])
     }
 
+    /// A model a client named for this conversation, read in the conversation's own terms. A
+    /// client queues a hosted agent's model by its bare id when it is older than CodingAgentKit
+    /// 0.86.2, or sends one by it before it has read the machine's agent models:
+    /// `opencode-go/deepseek-v4.1-flash` for opencode's, which names no agent this machine hosts
+    /// and was refused as another agent's, failing the turn a queued message started. A model
+    /// whose first part is an agent here, or that is the conversation's own agent's already,
+    /// keeps its name, so a model of another agent is still refused as one.
+    func agentModel(_ model: String?, in id: String) async -> String? {
+        guard let model, let agent = sessions[id]?.agent,
+            let named = Self.agentID(inModel: model), named != agent
+        else { return model }
+        if await agentService?.isAgent(named) == true { return model }
+        return "\(agent)/\(model)"
+    }
+
     static func agentModel(inModel model: String) -> String? {
         guard let slash = model.firstIndex(of: "/") else { return nil }
         let rest = String(model[model.index(after: slash)...])
