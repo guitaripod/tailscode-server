@@ -33,6 +33,7 @@ private struct StdinClaude {
                     $P '%s\\n' "{\\"type\\":\\"control_response\\",\\"response\\":{\\"subtype\\":\\"error\\",\\"request_id\\":\\"$rid\\",\\"error\\":\\"stop_task is not supported in this context\\"}}"
                   else
                     pkill -KILL -f "sleep 900; echo \(root.lastPathComponent)" >/dev/null 2>&1
+                    pkill -KILL -f "chase-\(root.lastPathComponent)" >/dev/null 2>&1
                     $P '%s\\n' "{\\"type\\":\\"control_response\\",\\"response\\":{\\"subtype\\":\\"success\\",\\"request_id\\":\\"$rid\\",\\"response\\":{}}}"
                     $P '%s\\n' '{"type":"system","subtype":"background_tasks_changed","tasks":[]}'
                   fi
@@ -87,6 +88,14 @@ private struct StdinClaude {
                           $P '%s\\n' '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"h2","task_type":"local_bash","description":"Look for the widget"}]}'
                           $P '%s\\n' '{"type":"system","subtype":"task_updated","task_id":"h2","patch":{"is_backgrounded":true}}'
                           $P '%s\\n' '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu-h2","content":"Command did not complete within its 5s timeout and was moved to the background (ID: h2). Output is being written to: \(root.appendingPathComponent("h2.output").path)."}]}}'
+                          ;;
+                        *chase*)
+                          $P '%s\\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu-c2","name":"Bash","input":{"command":"while pgrep -f chase-\(root.lastPathComponent) >/dev/null; do sleep 1; done","timeout":1000}}]}}'
+                          case "$line" in *real*) /bin/sh -c "sleep 900; echo chase-\(root.lastPathComponent)" < /dev/null > /dev/null 2>&1 & ;; esac
+                          /bin/sh -c "while pgrep -f chase-\(root.lastPathComponent) >/dev/null; do sleep 1; done" < /dev/null > /dev/null 2>&1 &
+                          $P '%s\\n' '{"type":"system","subtype":"task_started","task_id":"c2","tool_use_id":"tu-c2","task_type":"local_bash","description":"Wait for the build","is_backgrounded":true}'
+                          $P '%s\\n' '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"c2","task_type":"local_bash","description":"Wait for the build"}]}'
+                          $P '%s\\n' '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu-c2","content":"Command running in background with ID: c2. Output is being written to: \(root.appendingPathComponent("c2.output").path). You will be notified when it completes."}]}}'
                           ;;
                         *delegate*)
                           $P '%s\\n' '{"type":"system","subtype":"task_started","task_id":"a1","task_type":"local_agent","description":"Explore the repository","is_backgrounded":true}'
@@ -182,6 +191,17 @@ private func shellAlive(_ needle: String) -> Bool {
     let own = String(ProcessInfo.processInfo.processIdentifier)
     return String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline)
         .contains { $0.trimmingCharacters(in: .whitespaces) != own }
+}
+
+/// Ends every process a chase test started, whatever became of the test.
+private func endChase(_ fake: StdinClaude) {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+    process.arguments = ["-KILL", "-f", "chase-\(fake.root.lastPathComponent)"]
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    guard (try? process.runAllowingBusyExecutable()) != nil else { return }
+    process.waitUntilExit()
 }
 
 private func waitUntil(
@@ -406,6 +426,67 @@ struct PersistentProcessTests {
 
         await store.reapIdleProcesses(now: later.addingTimeInterval(ClaudeProcess.stallWindow + 60))
         #expect(await store.backgroundWork(for: session.id) == nil)
+    }
+
+    /// A wait written as `while pgrep -f X` always finds its own shell, whose command line carries
+    /// X, and it spends CPU on every pass, so the silence the stall check waits for never comes.
+    /// Once the pattern has matched nothing but the loop's own tree on two readings a reaper pass
+    /// apart, the bridge ends it and tells the model how to write the wait instead.
+    @Test("A wait whose pgrep only ever finds its own shell is ended and explained")
+    func selfChasingWaitIsEnded() async throws {
+        let fake = try StdinClaude()
+        defer {
+            endChase(fake)
+            fake.cleanUp()
+        }
+        let store = makeStore(fake)
+        let session = await store.create(CreateRequest(directory: fake.root.path))
+        let loop = "while pgrep -f chase-\(fake.root.lastPathComponent)"
+
+        _ = await store.send(session.id, request: SendRequest(text: "chase yourself"))
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
+        await waitUntil { shellAlive(loop) }
+        #expect(shellAlive(loop))
+
+        let later = Date().addingTimeInterval(3600)
+        await store.reapIdleProcesses(now: later)
+        #expect(shellAlive(loop))
+        #expect(await store.backgroundWork(for: session.id)?.stalled == nil)
+
+        await store.reapIdleProcesses(now: later.addingTimeInterval(60))
+        await waitUntil(.seconds(3)) { !shellAlive(loop) }
+        #expect(!shellAlive(loop))
+        let notice = await assistantTexts(store, session.id).last ?? ""
+        #expect(notice.contains("Ended a wait that could never finish"))
+        let written = (try? String(contentsOf: fake.root.appendingPathComponent("c2.output"), encoding: .utf8)) ?? ""
+        #expect(written.contains("[tailscode-server] Ended this command"))
+        #expect(written.contains("pgrep -f '[c]hase-\(fake.root.lastPathComponent)'"))
+    }
+
+    @Test("A wait whose pgrep still finds the work it waits on is left alone")
+    func soundWaitIsLeftAlone() async throws {
+        let fake = try StdinClaude()
+        defer {
+            endChase(fake)
+            fake.cleanUp()
+        }
+        let store = makeStore(fake)
+        let session = await store.create(CreateRequest(directory: fake.root.path))
+        let loop = "while pgrep -f chase-\(fake.root.lastPathComponent)"
+        let work = "sleep 900; echo chase-\(fake.root.lastPathComponent)"
+
+        _ = await store.send(session.id, request: SendRequest(text: "chase a real one"))
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
+        await waitUntil { shellAlive(loop) && shellAlive(work) }
+        #expect(shellAlive(work))
+
+        let later = Date().addingTimeInterval(3600)
+        for pass in 0..<3 {
+            await store.reapIdleProcesses(now: later.addingTimeInterval(Double(pass) * 60))
+        }
+        #expect(shellAlive(loop))
+        #expect(await store.backgroundWork(for: session.id)?.stalled == nil)
+        _ = await store.stopBackgroundWork(session.id)
     }
 
     @Test("A shell that keeps producing is never mistaken for a stuck one")

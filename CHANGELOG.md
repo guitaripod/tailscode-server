@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.52.5 — 2026-12-06
+
+- A background wait that can never end is ended within two minutes instead of holding the chat's background work open for half an hour. An agent waiting for a program with `while pgrep -f '<program>'` always finds its own shell, whose command line carries the pattern, so the wait went on long after the program had finished, until Claude Code's own limit stopped it. Once the pattern has found nothing but the wait itself on two checks a minute apart, the server ends it, says so in the chat, and tells the agent how to write a wait that finds only the program. A wait whose program is still running, or one whose pattern is built while it runs, is never touched.
+
 ## 1.52.4 — 2026-12-06
 
 - A Live Activity wears the ultracode rainbow for a turn with opencode or Oh My Pi too. The card this server pushes to a sleeping phone marked ultracode only for Claude Code's turns, so a turn sent at ultracode to a model of another agent drew a plain card while the chat itself was lit.

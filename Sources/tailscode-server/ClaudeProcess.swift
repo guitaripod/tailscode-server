@@ -61,8 +61,11 @@ actor ClaudeProcess {
         /// The last reading of the shell's work and when that reading last moved.
         var watch: StallWatch?
         /// Set once the machine has found the shell stuck: past its budget with nothing moving
-        /// for a whole window. Reported, and — where the policy is on — acted on.
+        /// for a whole window, or waiting on a pattern only it matches. Reported, and — where the
+        /// policy is on — acted on.
         var stalled = false
+        /// When the shell was first found waiting on nothing but itself (`SelfChase`).
+        var chasingSince: Date?
 
         var isShell: Bool { ClaudeProcess.shellKinds.contains(kind ?? "") }
 
@@ -112,6 +115,15 @@ actor ClaudeProcess {
         var ranFor: TimeInterval
         var budget: TimeInterval
         var silentFor: TimeInterval
+        var cause: StallCause = .silent
+    }
+
+    /// Why a shell was found stuck.
+    enum StallCause: Sendable, Equatable {
+        /// Nothing moved — no CPU time, no output — for a whole window past its budget.
+        case silent
+        /// It waits on a `pgrep -f` pattern that only its own shell matches (`SelfChase`).
+        case chasesItself(pattern: String)
     }
 
     /// How long a shell past its budget must show no CPU time and no output before it is stuck.
@@ -199,18 +211,38 @@ actor ClaudeProcess {
             }
             let ranFor = now.timeIntervalSince(task.seenAt)
             let silentFor = now.timeIntervalSince(next.watch?.changedAt ?? now)
-            next.stalled = ranFor > budget && silentFor >= window
+            var cause: StallCause?
+            next.chasingSince = nil
+            if ranFor > budget, silentFor >= window {
+                cause = .silent
+            } else if ranFor > budget, let pattern = chasedPattern(task, pids: pids) {
+                let since = task.chasingSince ?? now
+                next.chasingSince = since
+                if now.timeIntervalSince(since) >= SelfChase.confirm {
+                    cause = .chasesItself(pattern: pattern)
+                }
+            }
+            next.stalled = cause != nil
             liveTasks[id] = next
-            if next.stalled {
+            if let cause {
                 stalled.append(
                     StalledShell(
                         taskID: id, description: task.description,
                         command: task.shell?.command ?? task.description ?? "",
                         pids: pids, outputFile: task.shell?.outputFile, ranFor: ranFor,
-                        budget: budget, silentFor: silentFor))
+                        budget: budget, silentFor: silentFor, cause: cause))
             }
         }
         return stalled
+    }
+
+    /// The pattern a shell's command waits on that only the shell itself matches, read against
+    /// the shell's tree as it stands once the pattern has been matched.
+    private func chasedPattern(_ task: LiveTask, pids: [Int32]) -> String? {
+        guard let command = task.shell?.command else { return nil }
+        return SelfChase.chasedPattern(in: command) {
+            Set(pids).union(pids.flatMap { ProcessProbe.descendants(of: $0) })
+        }
     }
 
     /// Ends the shells named, hard. A shell that has shown nothing for a window will not answer

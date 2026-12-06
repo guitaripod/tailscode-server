@@ -1625,11 +1625,21 @@ actor SessionStore {
     }
 
     static func stallReason(_ shell: ClaudeProcess.StalledShell) -> String {
-        "[\(ServerIdentity.program)] Ended this command: it ran \(Self.clock(shell.ranFor)) — past the "
-            + "\(Self.clock(shell.budget)) it was given — and spent no CPU time and wrote no output "
-            + "for \(Self.clock(shell.silentFor)), so it was blocked (most often on stdin, when a "
-            + "command that reads input is run with no file). Do not run it again as it was; if "
-            + "it must not read input, add `< /dev/null`."
+        switch shell.cause {
+        case .silent:
+            return "[\(ServerIdentity.program)] Ended this command: it ran \(Self.clock(shell.ranFor)) — past the "
+                + "\(Self.clock(shell.budget)) it was given — and spent no CPU time and wrote no output "
+                + "for \(Self.clock(shell.silentFor)), so it was blocked (most often on stdin, when a "
+                + "command that reads input is run with no file). Do not run it again as it was; if "
+                + "it must not read input, add `< /dev/null`."
+        case .chasesItself(let pattern):
+            return "[\(ServerIdentity.program)] Ended this command after \(Self.clock(shell.ranFor)): it waits "
+                + "on `pgrep -f '\(pattern)'`, and the only processes that pattern matches are this "
+                + "command's own shell, whose command line carries the pattern, so the wait could "
+                + "never end. Do not run it again as it was: write the pattern so it cannot match its "
+                + "own text (`pgrep -f '\(SelfChase.bracketed(pattern))'`), or wait on the PID you "
+                + "started (`tail --pid=\"$pid\" -f /dev/null`)."
+        }
     }
 
     static let stopReason =
@@ -1638,9 +1648,15 @@ actor SessionStore {
     static func stallNotice(_ shells: [ClaudeProcess.StalledShell]) -> String {
         let lines = shells.map { shell -> String in
             let name = shell.description ?? shell.command
-            return "⏹ Ended a stuck shell after \(Self.clock(shell.ranFor)) — no output and no CPU time "
-                + "for \(Self.clock(shell.silentFor)) past its \(Self.clock(shell.budget)) budget: "
-                + "`\(Self.oneLine(name))`"
+            switch shell.cause {
+            case .silent:
+                return "⏹ Ended a stuck shell after \(Self.clock(shell.ranFor)) — no output and no CPU time "
+                    + "for \(Self.clock(shell.silentFor)) past its \(Self.clock(shell.budget)) budget: "
+                    + "`\(Self.oneLine(name))`"
+            case .chasesItself:
+                return "⏹ Ended a wait that could never finish after \(Self.clock(shell.ranFor)) — its "
+                    + "`pgrep -f` only ever found its own shell: `\(Self.oneLine(name))`"
+            }
         }
         return lines.joined(separator: "\n")
     }
