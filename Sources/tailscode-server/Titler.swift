@@ -247,8 +247,10 @@ enum Titler {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()
-                process.executableURL = URL(fileURLWithPath: binary)
-                process.arguments = arguments(prompt: prompt)
+                let entered = WorkSeat.take("titler", executable: binary, arguments: arguments(prompt: prompt))
+                defer { entered.seat.leave() }
+                process.executableURL = URL(fileURLWithPath: entered.executable)
+                process.arguments = entered.arguments
                 process.currentDirectoryURL = URL(fileURLWithPath: cwd)
                 var environment = ProcessInfo.processInfo.environment
                 environment["CLAUDE_CODE_ENTRYPOINT"] = "\(ServerIdentity.program)-titler"

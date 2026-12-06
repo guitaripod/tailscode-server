@@ -1149,6 +1149,7 @@ actor SessionStore {
             return
         }
         registerTurnProcess(id, pid: pid)
+        let prompt = briefed(id, prompt)
         do {
             try await process.send(prompt)
         } catch {
@@ -1205,6 +1206,7 @@ actor SessionStore {
         let process = ClaudeProcess(
             claudePath: runner.claudePath, permissionMode: runner.permissionMode,
             clientNote: runner.appendsClientNote, launch: launch, model: model, effort: effort,
+            workLabel: id,
             sink: { [weak self] process, line in await self?.ingest(id, from: process, line: line) },
             onExit: { [weak self] process in await self?.processExited(id, process) },
             onTasksChanged: { [weak self] process, work in
@@ -1738,6 +1740,46 @@ actor SessionStore {
         for (_, connection) in agents { await connection.close() }
     }
 
+    /// Forgets every process without ending one. What ends them next is not a turn finishing, so
+    /// none may be closed as finished by its process going: the journal keeps each open turn for
+    /// the next start to call interrupted.
+    func letGoOfProcesses() {
+        processes = [:]
+        agentConnections = [:]
+    }
+
+    /// Answered by crossing the actor, which is the whole of what it says: the store is running.
+    func pulse() {}
+
+    /// Takes the actor and never gives it back (``Rehearsal``).
+    func holdForGood() {
+        while true { Thread.sleep(forTimeInterval: 3600) }
+    }
+
+    /// What the model is told at the head of its next message, by conversation, after the server
+    /// ended that conversation's work.
+    private var reliefBriefs: [String: String] = [:]
+
+    /// The server ended a conversation's processes to keep the machine answering. The model is
+    /// told at its next message and the person in the chat, once the turn the processes carried
+    /// has closed so the line lands after what the turn had said.
+    func workEnded(_ event: ReliefEvent) async {
+        guard event.kind == "ended" || event.kind == "out-of-memory", let label = event.label,
+            let id = sessions[label] != nil ? label : sessions.keys.first(where: { WorkGroups.leafName($0) == label })
+        else { return }
+        reliefBriefs[id] = Warden.brief(event)
+        for _ in 0..<25 where openTurns[id] != nil {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        note(id, Warden.notice(event))
+    }
+
+    /// `prompt` with what the server owes the model about this conversation ahead of it, once.
+    private func briefed(_ id: String, _ prompt: String) -> String {
+        guard let brief = reliefBriefs.removeValue(forKey: id) else { return prompt }
+        return "\(brief)\n\n\(prompt)"
+    }
+
     private func dropProcess(_ id: String) {
         guard let process = processes.removeValue(forKey: id) else { return }
         setBackgroundWork(id, nil)
@@ -2199,7 +2241,7 @@ actor SessionStore {
             }
             agentChoices[id] = choice
             if agentConnections[id] === connection { agentSessionFacts[id] = facts }
-            let text = agentPrompt(id, prompt)
+            let text = agentPrompt(id, briefed(id, prompt))
             agentPromptTurns[id] = turn.began
             let stop = try await connection.prompt(text)
             agentPromptEnded(id, connection, stopReason: stop, failure: nil)
@@ -2359,7 +2401,7 @@ actor SessionStore {
             persist()
         }
         let connection = AcpConnection(
-            launch: launch,
+            launch: launch, workLabel: id,
             onUpdate: { [weak self] connection, data in
                 await self?.agentUpdate(id, connection, data)
             },

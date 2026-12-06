@@ -63,8 +63,10 @@ enum CommandRunner {
         defer { try? FileManager.default.removeItem(at: capture) }
         var merged = ProcessInfo.processInfo.environment
         for (key, value) in environment { merged[key] = value }
-        var program = executable
-        var words = [executable] + arguments
+        let entered = WorkSeat.take("experts", executable: executable, arguments: arguments)
+        defer { entered.seat.leave() }
+        var program = entered.executable
+        var words = [entered.executable] + entered.arguments
         #if !os(macOS)
             if let directory, LinuxSpawn.addChdir == nil {
                 program = "/bin/sh"

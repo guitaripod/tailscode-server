@@ -51,6 +51,8 @@ func startExternalIdleSweep(index: TranscriptIndex, store: SessionStore) {
     }
 }
 
+if WorkEntry.isRequest(CommandLine.arguments) { WorkEntry.run() }
+
 if BridgeVersion.isVersionRequest(CommandLine.arguments) {
     print(BridgeVersion.versionLine())
     exit(0)
@@ -80,6 +82,10 @@ signal(SIGPIPE, SIG_IGN)
 
 let home = FileManager.default.homeDirectoryForCurrentUser.path
 await InstallMoveHandOver.atStartup(home: home)
+if ServiceSettings.bringUpToDate(home: home, stateDirectory: ServerIdentity.homeFolder(home: home)) {
+    exit(0)
+}
+let workGroups = WorkGroups.arrange()
 let port = Int(env("BRIDGE_PORT", "4098")) ?? 4098
 let bindAddress = env("BRIDGE_BIND", "127.0.0.1")
 let password = env("BRIDGE_PASSWORD", "")
@@ -96,6 +102,12 @@ let machineDefaults = MachineDefaults(
 let storeURL = URL(fileURLWithPath: env("BRIDGE_STORE", "\(ServerIdentity.homeFolder(home: home))/sessions.json"))
 let permissionMode = env("BRIDGE_PERMISSION", "bypassPermissions")
 let projectsDir = env("BRIDGE_PROJECTS", "\(home)/.claude/projects")
+
+Watchdog.shared.start(
+    Watchdog.Settings(
+        port: port, address: bindAddress, password: password,
+        limit: Watchdog.Settings.limit(environment: ProcessInfo.processInfo.environment),
+        stateDirectory: storeURL.deletingLastPathComponent().path))
 
 let tailnetPolicy = TailnetPolicy.parse(ProcessInfo.processInfo.environment["BRIDGE_TAILNET_AUTH"])
 let tailscaleCLI = TailnetGate.locateCLI(override: env("BRIDGE_TAILSCALE", ""))
@@ -147,13 +159,26 @@ let store = SessionStore(
         client: apnsClient,
         devicesURL: storeURL.deletingLastPathComponent().appendingPathComponent("devices.json"),
         desks: desks),
-    autoResumeDefault: env("BRIDGE_AUTO_RESUME", "0") == "1",
+    autoResumeDefault: env("BRIDGE_AUTO_RESUME", "0") == "1"
+        || OwnEndings.owesResume(
+            OwnEndings.read(stateDirectory: storeURL.deletingLastPathComponent().path)),
     processTTL: Double(env("BRIDGE_PROCESS_TTL", "1800")) ?? 1800,
     processPool: Int(env("BRIDGE_PROCESS_POOL", "4")) ?? 4,
     launchTimeout: Double(env("BRIDGE_LAUNCH_TIMEOUT", "300")) ?? 300,
     turnSilenceTTL: Double(env("BRIDGE_TURN_SILENCE_TTL", "7200")) ?? 7200,
     stallWindow: Double(env("BRIDGE_STALL_WINDOW", "600")) ?? 600)
 await store.startReaper()
+Task.detached {
+    while true {
+        await store.pulse()
+        Watchdog.shared.beat()
+        try? await Task.sleep(for: .seconds(2))
+    }
+}
+Rehearsal.wedge(store)
+let warden = workGroups.map { Warden(groups: $0) }
+warden?.observe { event in Task { await store.workEnded(event) } }
+warden?.start()
 
 let router = Router(context: BridgeRequestContext.self)
 let tailnetGate: TailnetGate? =
@@ -230,6 +255,7 @@ let scheduler = Scheduler(
 await scheduler.start()
 registerMachineRoutes(
     router, agents: agentService, conversations: agentConversations, scheduler: scheduler)
+registerRecoveryRoutes(router, groups: workGroups, warden: warden)
 let formerServers = FormerServerDesk.machine(home: home)
 let formerRetirement = FormerServerRetirement(
     desk: formerServers, pulse: .machine(desk: formerServers),
@@ -291,13 +317,28 @@ let app = Application(
     router: router,
     configuration: .init(address: .hostname(bindAddress, port: port), serverName: ServerIdentity.program))
 
+/// What ending costs, paid in the order that matters: everything this process knows goes to disk
+/// first, then the work is ended, all of it at once where it stands in a group of its own and one
+/// process at a time elsewhere. The turns that were open stay in the journal, which is what the
+/// next start reads to say they were interrupted.
+@Sendable func farewell() async {
+    await store.flush()
+    if let workGroups {
+        await store.letGoOfProcesses()
+        workGroups.endAll()
+    } else {
+        await store.shutdownProcesses()
+    }
+    await store.flush()
+}
+
+StopRequest.answer(with: farewell)
+
 print("\(ServerIdentity.program) listening on \(bindAddress):\(port) — workdir \(workdir), claude \(claudePath)")
 do {
     try await app.runService()
-    await store.shutdownProcesses()
-    await store.flush()
+    await farewell()
 } catch {
-    await store.shutdownProcesses()
-    await store.flush()
+    await farewell()
     throw error
 }

@@ -12,7 +12,7 @@ import Foundation
 /// numbered heading of CHANGELOG.md (an `Unreleased` section above it does not count), and
 /// `VersionTests` fails the build of any release that forgot to move it.
 enum BridgeVersion {
-    static let fallback = "1.52.6"
+    static let fallback = "1.53.0"
 
     /// Whether the command line only asks which build this is. Answered before anything else
     /// starts, so a script can ask an installed binary what it is without a port being bound or a
@@ -551,7 +551,10 @@ struct UpdateHooks: Sendable {
 
     static let live = UpdateHooks(
         manager: { UpdateService.serviceManager() }, stamp: { BridgeVersion.running },
-        terminate: { exit(0) }, home: FileManager.default.homeDirectoryForCurrentUser.path)
+        terminate: {
+            WorkGroups.current?.endAll()
+            exit(0)
+        }, home: FileManager.default.homeDirectoryForCurrentUser.path)
 }
 
 /// The bridge updating itself: fetch, rebuild, restart.

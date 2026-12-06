@@ -528,6 +528,9 @@ actor ClaudeProcess {
     private let claudePath: String
     private let permissionMode: String
     private let clientNote: Bool
+    /// Whose work this process is, where the server keeps each conversation's in a group of its
+    /// own (``WorkGroups``).
+    private let workLabel: String?
     private let process = Process()
     private let stdinPipe = Spawning.pipe()
     private let stdoutPipe = Spawning.pipe()
@@ -554,7 +557,7 @@ actor ClaudeProcess {
 
     init(
         claudePath: String, permissionMode: String, clientNote: Bool, launch: ClaudeLaunch,
-        model: String, effort: String,
+        model: String, effort: String, workLabel: String? = nil,
         sink: @escaping @Sendable (ClaudeProcess, String) async -> Void,
         onExit: @escaping @Sendable (ClaudeProcess) async -> Void,
         onTasksChanged: @escaping @Sendable (ClaudeProcess, BackgroundWork?) async -> Void = {
@@ -567,6 +570,7 @@ actor ClaudeProcess {
         self.launch = launch
         self.model = model
         self.effort = effort
+        self.workLabel = workLabel
         self.sink = sink
         self.onExit = onExit
         self.onTasksChanged = onTasksChanged
@@ -623,10 +627,13 @@ actor ClaudeProcess {
 
     func start() throws {
         _ = Self.ignoringBrokenPipes
-        process.executableURL = URL(fileURLWithPath: claudePath)
-        process.arguments = Self.arguments(
-            launch: launch, model: model, effort: effort, permissionMode: permissionMode,
-            clientNote: clientNote)
+        let entered = WorkSeat.take(
+            workLabel, executable: claudePath,
+            arguments: Self.arguments(
+                launch: launch, model: model, effort: effort, permissionMode: permissionMode,
+                clientNote: clientNote))
+        process.executableURL = URL(fileURLWithPath: entered.executable)
+        process.arguments = entered.arguments
         process.currentDirectoryURL = URL(fileURLWithPath: launch.directory)
         var environment = ProcessInfo.processInfo.environment
         environment["CLAUDE_CODE_ENTRYPOINT"] = ServerIdentity.program
@@ -637,9 +644,15 @@ actor ClaudeProcess {
         let latch = exit
         process.terminationHandler = { finished in
             finished.releaseFinished()
+            entered.seat.leave()
             latch.signal()
         }
-        try process.runAllowingBusyExecutable()
+        do {
+            try process.runAllowingBusyExecutable()
+        } catch {
+            entered.seat.leave()
+            throw error
+        }
         pid = process.processIdentifier
         isRunning = true
         lastActivityAt = Date()

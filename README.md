@@ -136,6 +136,9 @@ Everything is environment variables. Empty values fall back to the default.
 | `BRIDGE_LAUNCH_TIMEOUT` | `300` | Seconds a process that has never written a line gets before its launch is called failed |
 | `BRIDGE_TURN_SILENCE_TTL` | `7200` | Seconds an open turn may go without a line from its process before it is ended |
 | `BRIDGE_STALL_WINDOW` | `600` | Seconds a background shell past its budget must show no CPU and no output before it is ended; `0` leaves it to the person |
+| `BRIDGE_WORK_MEMORY_HIGH` | 60% of memory | Linux under systemd: memory past which the work the server started is held back, apart from the server itself. With `BRIDGE_WORK_MEMORY_MAX` (80%), `BRIDGE_WORK_SWAP_MAX` (half the high limit) and `BRIDGE_WORK_CPU` (`100`, or `idle`), in [docs/recovery.md](docs/recovery.md) |
+| `BRIDGE_RELIEF` | `1` | `0` stops the server ending the one chat that holds the most memory when the machine stalls on it |
+| `BRIDGE_WATCHDOG` | `90` | Seconds the server may go without answering before it ends itself to be started again; `0` leaves it unwatched |
 | `BRIDGE_STORE` | `~/.tailscode-server/sessions.json` | Session persistence. From 1.19 this file is an index of every conversation without its messages; each conversation's messages live in `conversations/<id>.json` beside it |
 | `BRIDGE_PROJECTS` | `~/.claude/projects` | Claude Code CLI transcript root scanned for discoverable sessions |
 | `BRIDGE_RELEASE_BASE` | the project's `releases/latest/download` | Installer only: where `latest.txt`, the archives and `CHANGELOG-<version>.md` are served from. A prebuilt install records the one it used in `install.json` and the bridge reads it from there |
@@ -146,6 +149,14 @@ Everything is environment variables. Empty values fall back to the default.
 | `BRIDGE_APNS_TEAM_ID` | empty | Apple developer team id |
 | `BRIDGE_APNS_TOPIC` | `com.guitaripod.tailscode.push-type.liveactivity` | Live Activity push topic; set it to your own bundle id + `.push-type.liveactivity` if you ship a different client |
 
+
+## Staying up
+
+The server keeps itself apart from the work its agents start, ends the one chat whose work
+stalls the machine instead of leaving a person to restart everything, ends itself when it has
+stopped answering so the service manager starts it again, and stops in seconds when asked.
+[docs/recovery.md](docs/recovery.md) says how, what it needs of the machine, and how it is
+proved (`scripts/test-recovery.sh`).
 
 ## Security
 

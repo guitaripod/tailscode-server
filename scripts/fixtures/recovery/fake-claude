@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""A stand-in for the claude CLI that the recovery test drives: it speaks enough of the
+stream-json protocol to hold a turn open, and a prompt that says `hog <megabytes> <spinners>
+<seconds>` makes it start a child that holds that much memory and that many busy processes."""
+import json
+import os
+import subprocess
+import sys
+import uuid
+
+RIG = os.environ["RECOVERY_RIG"]
+SESSION = str(uuid.uuid4())
+
+
+def say(line):
+    sys.stdout.write(json.dumps(line) + "\n")
+    sys.stdout.flush()
+
+
+def facts():
+    ignored = "0"
+    for row in open("/proc/self/status"):
+        if row.startswith("SigIgn:"):
+            ignored = row.split()[1]
+    return {
+        "pid": os.getpid(),
+        "cgroup": open("/proc/self/cgroup").read().strip(),
+        "oom_score_adj": int(open("/proc/self/oom_score_adj").read()),
+        "ignores_sigterm": bool(int(ignored, 16) & (1 << 14)),
+    }
+
+
+with open(os.path.join(RIG, "claude-facts.jsonl"), "a") as out:
+    out.write(json.dumps(facts()) + "\n")
+say({"type": "system", "subtype": "init", "session_id": SESSION})
+for raw in sys.stdin:
+    try:
+        message = json.loads(raw)
+    except ValueError:
+        continue
+    if message.get("type") != "user":
+        continue
+    content = message["message"]["content"]
+    text = content if isinstance(content, str) else " ".join(
+        part.get("text", "") for part in content if isinstance(part, dict))
+    with open(os.path.join(RIG, "prompts.log"), "a") as out:
+        out.write(json.dumps({"pid": os.getpid(), "text": text}) + "\n")
+    words = text.split()
+    if "hog" in words:
+        at = words.index("hog")
+        hog = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hog.py")
+        subprocess.call([sys.executable, hog] + words[at + 1:at + 4])
+    say({
+        "type": "assistant", "session_id": SESSION,
+        "message": {
+            "id": "msg_" + uuid.uuid4().hex, "type": "message", "role": "assistant",
+            "model": "fake", "content": [{"type": "text", "text": "done"}],
+        },
+    })
+    say({
+        "type": "result", "subtype": "success", "is_error": False, "result": "done",
+        "session_id": SESSION, "total_cost_usd": 0, "duration_ms": 1, "num_turns": 1,
+    })

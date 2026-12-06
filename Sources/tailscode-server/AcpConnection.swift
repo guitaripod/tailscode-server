@@ -194,6 +194,7 @@ actor AcpConnection {
     /// The slash commands the agent last said it takes, once it has said.
     private(set) var commands: [AgentCommand]?
 
+    private let workLabel: String?
     private let process = Process()
     private let stdinPipe = Spawning.pipe()
     private let stdoutPipe = Spawning.pipe()
@@ -224,12 +225,14 @@ actor AcpConnection {
     /// anybody answered. A connection given neither says it shows no forms and answers a
     /// permission question itself.
     init(
-        launch: Launch, onUpdate: @escaping @Sendable (AcpConnection, Data) async -> Void = { _, _ in },
+        launch: Launch, workLabel: String? = "agents",
+        onUpdate: @escaping @Sendable (AcpConnection, Data) async -> Void = { _, _ in },
         onExit: @escaping @Sendable (AcpConnection) async -> Void = { _ in },
         onAsk: (@Sendable (AcpConnection, AcpAsk) async -> Void)? = nil,
         onWithdrawn: (@Sendable (AcpConnection, AcpAsk.ID) async -> Void)? = nil
     ) {
         self.launch = launch
+        self.workLabel = workLabel
         self.onUpdate = onUpdate
         self.onExit = onExit
         self.onAsk = onAsk
@@ -238,8 +241,9 @@ actor AcpConnection {
 
     func start() throws {
         signal(SIGPIPE, SIG_IGN)
-        process.executableURL = URL(fileURLWithPath: launch.executable)
-        process.arguments = launch.arguments
+        let entered = WorkSeat.take(workLabel, executable: launch.executable, arguments: launch.arguments)
+        process.executableURL = URL(fileURLWithPath: entered.executable)
+        process.arguments = entered.arguments
         process.currentDirectoryURL = URL(fileURLWithPath: Self.startDirectory(launch.directory))
         var environment = ProcessInfo.processInfo.environment
         for (key, value) in launch.environment { environment[key] = value }
@@ -250,6 +254,7 @@ actor AcpConnection {
         let latch = exit
         process.terminationHandler = { finished in
             finished.releaseFinished()
+            entered.seat.leave()
             latch.signal()
         }
         let tail = errorTail
@@ -261,7 +266,12 @@ actor AcpConnection {
                 tail.append(chunk)
             }
         }
-        try process.runAllowingBusyExecutable()
+        do {
+            try process.runAllowingBusyExecutable()
+        } catch {
+            entered.seat.leave()
+            throw error
+        }
         pid = process.processIdentifier
         isRunning = true
         lastActivityAt = Date()

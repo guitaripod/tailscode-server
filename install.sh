@@ -556,6 +556,10 @@ ExecStart=$RUNNER
 Restart=always
 RestartSec=3
 TimeoutStopSec=15
+Delegate=yes
+NotifyAccess=main
+WatchdogSignal=SIGKILL
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target

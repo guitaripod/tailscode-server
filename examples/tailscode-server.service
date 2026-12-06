@@ -13,6 +13,13 @@ Environment=BRIDGE_PORT=4098
 Environment=BRIDGE_MODEL=sonnet
 Restart=always
 RestartSec=3
+TimeoutStopSec=15
+# The server keeps itself apart from the work its agents start, tells systemd it is alive, and
+# is not stopped because one process of a turn ran out of memory (docs/recovery.md).
+Delegate=yes
+NotifyAccess=main
+WatchdogSignal=SIGKILL
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target
