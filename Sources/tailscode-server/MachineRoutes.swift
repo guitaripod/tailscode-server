@@ -20,10 +20,10 @@ struct AgentInstallRequest: Codable, Sendable {
 }
 
 /// The routes that are about the machine rather than one conversation: the ACP agents it hosts
-/// beside Claude, and the schedules it keeps.
+/// beside Claude, the schedules it keeps, and the cores its work runs on.
 func registerMachineRoutes(
     _ router: Router<BridgeRequestContext>, agents: AgentService, conversations: AgentConversations,
-    scheduler: Scheduler
+    scheduler: Scheduler, cores: CoreService
 ) {
     @Sendable func failure(_ error: Error) -> Response {
         jsonResponse(["error": String(describing: error)], status: .unprocessableContent)
@@ -136,6 +136,24 @@ func registerMachineRoutes(
     router.post("agents/:id/signin/cancel") { _, context in
         await agents.cancelSignIn(agentID(context))
         return jsonResponse(["ok": true])
+    }
+
+    router.get("cores") { _, _ in
+        jsonResponse(await cores.status())
+    }
+
+    /// Whether this server's work leaves the fast cores to the person. The machine's setting, so
+    /// every client reads back the same answer.
+    router.post("cores/yield") { request, _ in
+        guard let body = try? await decodeBody(CoreYieldRequest.self, request) else {
+            return jsonResponse(["error": "Say whether to yield: {\"enabled\": true}"], status: .badRequest)
+        }
+        return jsonResponse(await cores.setYield(body.enabled))
+    }
+
+    /// Times every core alone, a few seconds in all, and answers with the whole picture.
+    router.post("cores/probe") { _, _ in
+        jsonResponse(await cores.probe())
     }
 
     router.get("schedules") { _, _ in

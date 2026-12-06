@@ -4,6 +4,11 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.54.0 — 2026-12-06
+
+- Agents can leave a hybrid processor's fast cores to you. On a machine with fast and efficient cores (Intel P- and E-cores, Arm big.LITTLE), the apps show every core under a switch, Leave my fast cores free; with it on, the server and everything it runs move to the efficient cores, so a game or an editor keeps the fast ones. Measure times each core alone in about two seconds and says what an efficient core does against a fast one on that machine (65% on an i7-14700K). The switch is the machine's own and survives restarts.
+- The server and its agents run at a lower priority (nice 10), so where nothing else ranks them, a program you start yourself gets a busy core first. On an idle machine they run exactly as fast as before.
+
 ## 1.53.1 — 2026-12-06
 
 - The watchdog of 1.53.0 now sees a server whose listener answers while nothing behind it runs. It asked the store by crossing into it, and the released build, being optimized, dropped a crossing that touched nothing there, so a store that never ran again still read as well and only a listener that had stopped answering ended the server. The crossing now counts in the store's own state, and `scripts/test-recovery.sh` proves every stage on the release build instead of the debug one, which is how this got out.

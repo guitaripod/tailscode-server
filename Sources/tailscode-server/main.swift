@@ -100,6 +100,8 @@ let machineDefaults = MachineDefaults(
     },
     home: home)
 let storeURL = URL(fileURLWithPath: env("BRIDGE_STORE", "\(ServerIdentity.homeFolder(home: home))/sessions.json"))
+let cores = CoreService(file: storeURL.deletingLastPathComponent().appendingPathComponent("cores.json"))
+await cores.start()
 let permissionMode = env("BRIDGE_PERMISSION", "bypassPermissions")
 let projectsDir = env("BRIDGE_PROJECTS", "\(home)/.claude/projects")
 
@@ -254,7 +256,8 @@ let scheduler = Scheduler(
     url: stateDirectory.appendingPathComponent("schedules.json"), store: store)
 await scheduler.start()
 registerMachineRoutes(
-    router, agents: agentService, conversations: agentConversations, scheduler: scheduler)
+    router, agents: agentService, conversations: agentConversations, scheduler: scheduler,
+    cores: cores)
 registerRecoveryRoutes(router, groups: workGroups, warden: warden)
 let formerServers = FormerServerDesk.machine(home: home)
 let formerRetirement = FormerServerRetirement(

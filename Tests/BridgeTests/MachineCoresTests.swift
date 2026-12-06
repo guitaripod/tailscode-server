@@ -1,0 +1,92 @@
+import Foundation
+import Testing
+
+@testable import tailscode_server
+
+/// Which cores are fast and which efficient is read from sysfs, and leaving the fast ones to the
+/// person moves this server and everything it already started, and only that, onto the others.
+@Suite struct MachineCoresTests {
+    private func sysfs(online: String, core: String? = nil, atom: String? = nil, capacities: [Int: Int] = [:], siblings: [Int: String] = [:]) throws -> String {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cores-\(UUID().uuidString)").path
+        func write(_ path: String, _ text: String) throws {
+            let url = URL(fileURLWithPath: root + path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try (text + "\n").write(to: url, atomically: true, encoding: .utf8)
+        }
+        try write("/devices/system/cpu/online", online)
+        if let core { try write("/devices/cpu_core/cpus", core) }
+        if let atom { try write("/devices/cpu_atom/cpus", atom) }
+        for (id, capacity) in capacities { try write("/devices/system/cpu/cpu\(id)/cpu_capacity", String(capacity)) }
+        for (id, list) in siblings { try write("/devices/system/cpu/cpu\(id)/topology/thread_siblings_list", list) }
+        return root
+    }
+
+    @Test func readsKernelCPULists() {
+        #expect(CoreTopology.cpuList("0-3,8,10-11\n") == [0, 1, 2, 3, 8, 10, 11])
+        #expect(CoreTopology.cpuList("") == [])
+        #expect(CoreTopology.cpuList("5-2") == [])
+    }
+
+    @Test func anIntelHybridPartNamesItsAtomCoresEfficient() throws {
+        let root = try sysfs(
+            online: "0-5", core: "0-3", atom: "4-5",
+            siblings: [0: "0-1", 1: "0-1", 2: "2-3", 3: "2-3", 4: "4", 5: "5"])
+        let cpus = CoreTopology.read(sysfs: root)
+        #expect(cpus.map(\.kind) == ["fast", "fast", "fast", "fast", "efficient", "efficient"])
+        #expect(cpus.map(\.core) == [0, 0, 2, 2, 4, 5])
+    }
+
+    @Test func anArmPartIsSplitByCapacity() throws {
+        let root = try sysfs(online: "0-3", capacities: [0: 446, 1: 446, 2: 1024, 3: 1024])
+        #expect(CoreTopology.read(sysfs: root).map(\.kind) == ["efficient", "efficient", "fast", "fast"])
+    }
+
+    @Test func oneKindOfCoreHasNothingToYield() async throws {
+        let root = try sysfs(online: "0-3", capacities: [0: 1024, 1: 1024, 2: 1024, 3: 1024])
+        #expect(CoreTopology.read(sysfs: root).allSatisfy { $0.kind == "fast" })
+        let file = URL(fileURLWithPath: root).appendingPathComponent("cores.json")
+        let service = CoreService(file: file, sysfs: root)
+        #expect(await service.status().canYield == false)
+        #expect(await service.setYield(true).yielding == false)
+    }
+
+    #if os(Linux)
+        /// A child started before the switch is moved to the efficient cores, and moved back after.
+        @Test func yieldingMovesWorkAlreadyRunningAndGivesItBack() async throws {
+            let allowed = try #require(Affinity.get()).sorted()
+            guard allowed.count >= 2 else { return }
+            let efficient = Array(allowed.suffix(allowed.count / 2))
+            let fast = Array(allowed.prefix(allowed.count - efficient.count))
+            let list = { (ids: [Int]) in ids.map(String.init).joined(separator: ",") }
+            let root = try sysfs(online: list(allowed), core: list(fast), atom: list(efficient))
+            let file = URL(fileURLWithPath: root).appendingPathComponent("cores.json")
+            let child = Process()
+            child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            child.arguments = ["30"]
+            try child.run()
+            defer { child.terminate() }
+            let pid = child.processIdentifier
+            let service = CoreService(file: file, sysfs: root) { [pid] }
+
+            let on = await service.setYield(true)
+            #expect(on.yielding)
+            #expect(on.agents == efficient)
+            #expect(Affinity.get(child.processIdentifier) == Set(efficient))
+
+            let off = await service.setYield(false)
+            #expect(!off.yielding)
+            #expect(Affinity.get(child.processIdentifier) == Set(allowed))
+            let saved = try String(contentsOf: file, encoding: .utf8)
+            #expect(saved.contains("\"yield\":false"))
+        }
+
+        @Test func theProbeScoresEveryCoreAgainstTheFastest() async throws {
+            let allowed = try #require(Affinity.get()).sorted()
+            let scores = await CoreProbe.run(Array(allowed.prefix(2)))
+            #expect(scores.map(\.id) == Array(allowed.prefix(2)))
+            #expect(scores.map(\.score).max() == 1)
+            #expect(scores.allSatisfy { $0.score > 0 && $0.score <= 1 })
+            #expect(Affinity.get() == Set(allowed))
+        }
+    #endif
+}
