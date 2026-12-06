@@ -18,6 +18,14 @@ struct UltracodeTests {
         #expect(!SessionStore.invokesUltracode(""))
     }
 
+    @Test("A turn runs at ultracode by its level or by the word, whichever agent answers it")
+    func turnRuns() {
+        #expect(SessionStore.runsUltracode(effort: "ultracode", prompt: "count the files"))
+        #expect(SessionStore.runsUltracode(effort: "max", prompt: "ultracode: count the files"))
+        #expect(SessionStore.runsUltracode(effort: "", prompt: "ultracode: count the files"))
+        #expect(!SessionStore.runsUltracode(effort: "max", prompt: "count the files"))
+    }
+
     @Test("The transcript's xhigh confirms ultracode rather than erasing it")
     func transcriptCannotDemoteUltracode() {
         #expect(SessionStore.reconciledEffort(stored: "ultracode", observed: "xhigh") == "ultracode")

@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.52.4 — 2026-12-06
+
+- A Live Activity wears the ultracode rainbow for a turn with opencode or Oh My Pi too. The card this server pushes to a sleeping phone marked ultracode only for Claude Code's turns, so a turn sent at ultracode to a model of another agent drew a plain card while the chat itself was lit.
+
 ## 1.52.3 — 2026-12-05
 
 - A machine that has the Codex CLI now says so. Codex speaks to this server through an adapter, and only the adapter was looked for, so a machine where `codex` was installed and signed in listed no Codex at all and a first run on a machine with nothing else ended at "no coding agent yet". `codex` on the PATH now lists Codex as found, the app offers it like any agent it finds, and it runs through the adapter that `npx` fetches.

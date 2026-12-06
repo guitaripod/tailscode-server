@@ -1059,7 +1059,7 @@ actor SessionStore {
         let model = session.model.isEmpty ? defaults.model() : session.model
         let requestedEffort = session.effort.isEmpty ? defaults.effort() : session.effort
         let text = queued.prompt
-        let ultracode = requestedEffort == Self.ultracodeEffort || Self.invokesUltracode(text)
+        let ultracode = Self.runsUltracode(effort: requestedEffort, prompt: text)
         let effort =
             requestedEffort == Self.ultracodeEffort ? Self.ultracodeRunsAs : requestedEffort
         let fork = session.pendingFork == true
@@ -1087,12 +1087,12 @@ actor SessionStore {
         openTurns[id] = OpenTurn(
             assembler: Assembler(messageID: messageID), startedAt: Date(),
             turnClaudeID: turnClaudeID, resume: resume, reportedSessionID: resume)
+        toCard { await $0.noteTurn(sessionID: id, ultracode: ultracode) }
         publish(id, .status("running"))
         publish(
             id,
             .messageUpserted(
                 Message(id: messageID, role: .assistant, parts: [.text("")], createdAt: Date())))
-        toCard { await $0.noteTurn(sessionID: id, ultracode: ultracode) }
         Task {
             await self.launchTurn(
                 id, prompt: text, launch: launch, model: model, effort: effort)
@@ -2054,6 +2054,8 @@ actor SessionStore {
             markAnswer(id, to: question.callID)
         } else {
             agentTranslators[id] = AcpTranslator()
+            let ultracode = Self.runsUltracode(effort: session.effort, prompt: queued.prompt)
+            toCard { await $0.noteTurn(sessionID: id, ultracode: ultracode) }
         }
         publish(id, .status("running"))
         publish(
@@ -3914,6 +3916,14 @@ actor SessionStore {
     private func moveToFront(_ id: String) {
         order.removeAll { $0 == id }
         order.insert(id, at: 0)
+    }
+
+    /// Whether a turn runs at ultracode, which is what its Live Activity wears the rainbow for: the
+    /// level asked for, or the word in the prompt. The word is the whole of it for a hosted agent,
+    /// whose own plugin answers it and whose level is one of its model's, so a turn with opencode
+    /// or Oh My Pi is read by exactly the rule a Claude Code turn is.
+    static func runsUltracode(effort: String, prompt: String) -> Bool {
+        effort == ultracodeEffort || invokesUltracode(prompt)
     }
 
     /// The CLI's own "ultracode" prompt keyword never fires in print mode — it only trusts
