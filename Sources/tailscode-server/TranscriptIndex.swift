@@ -992,9 +992,7 @@ actor TranscriptIndex {
     private nonisolated static func advance(
         _ prior: FoldState?, path: String, includeSidechain: Bool
     ) -> FoldState? {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
-        let size = (try? handle.seekToEnd()).map(Int.init) ?? 0
+        guard let size = statSize(path) else { return nil }
         let session = sessionID(forTranscriptPath: path)
         var state =
             prior
@@ -1012,13 +1010,9 @@ actor TranscriptIndex {
             state.lastChanged = []
             return state
         }
-        try? handle.seek(toOffset: UInt64(state.offset))
-        guard let data = try? handle.read(upToCount: size - state.offset), !data.isEmpty else {
-            state.lastChanged = []
-            return state
-        }
-        state.lastChanged = state.fold.consume(data)
-        state.offset += data.count
+        let advanced = state.fold.consume(path: path, from: state.offset, upTo: size)
+        state.lastChanged = advanced.changed
+        state.offset += advanced.read
         return state
     }
 
@@ -1588,11 +1582,11 @@ enum TranscriptParser {
 
     /// Full parse: folds transcript lines into the bridge's message model.
     static func messages(at file: URL, includeSidechain: Bool = false) -> [Message] {
-        guard let data = try? Data(contentsOf: file) else { return [] }
+        guard let size = TranscriptIndex.statSize(file.path) else { return [] }
         var fold = TranscriptFold(
             includeSidechain: includeSidechain,
             sessionID: TranscriptIndex.sessionID(forTranscriptPath: file.path))
-        _ = fold.consume(data)
+        _ = fold.consume(path: file.path, from: 0, upTo: size)
         return fold.snapshot
     }
 

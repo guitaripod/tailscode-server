@@ -88,10 +88,33 @@ struct TranscriptFold: Sendable {
         self = TranscriptFold(includeSidechain: includeSidechain, sessionID: sessionID)
     }
 
+    /// How much of a transcript is read at a time. Transcripts run to hundreds of megabytes, and
+    /// reading one whole to fold it held all of it in memory twice over, the file and the fold's
+    /// copy of it, for every conversation opened at once.
+    static let readChunk = 4 << 20
+
+    /// Folds the file at `path` from byte `offset` up to `end` a chunk at a time, and says what
+    /// changed and how many bytes it read.
+    mutating func consume(path: String, from offset: Int, upTo end: Int) -> (changed: Set<String>, read: Int) {
+        guard end > offset, let handle = FileHandle(forReadingAtPath: path) else { return ([], 0) }
+        defer { try? handle.close() }
+        guard (try? handle.seek(toOffset: UInt64(offset))) != nil else { return ([], 0) }
+        var changed = Set<String>()
+        var read = 0
+        while read < end - offset {
+            guard let chunk = try? handle.read(upToCount: min(Self.readChunk, end - offset - read)),
+                !chunk.isEmpty
+            else { break }
+            read += chunk.count
+            changed.formUnion(consume(chunk))
+        }
+        return (changed, read)
+    }
+
     /// Scans with a cursor and trims the consumed prefix once at the end —
     /// removing each line from the front of a whole-file feed is quadratic.
     mutating func consume(_ data: Data) -> Set<String> {
-        pending.append(data)
+        if pending.isEmpty { pending = data } else { pending.append(data) }
         var changed = Set<String>()
         var start = pending.startIndex
         while let newline = pending[start...].firstIndex(of: 0x0A) {

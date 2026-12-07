@@ -114,9 +114,8 @@ actor TranscriptWatcher {
                 continue
             }
 
-            let chunk = readChunk(path, from: offset, count: size - offset)
-            offset += chunk.count
-            let changed = fold.consume(chunk)
+            let (changed, read) = fold.consume(path: path, from: offset, upTo: size)
+            offset += read
             if !changed.isEmpty { lastGrowth = Date() }
             emitGoalIfChanged()
 
@@ -158,12 +157,5 @@ actor TranscriptWatcher {
 
     private nonisolated func mtime(_ path: String) -> Date? {
         TranscriptIndex.statMtime(path)
-    }
-
-    private nonisolated func readChunk(_ path: String, from offset: Int, count: Int) -> Data {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return Data() }
-        defer { try? handle.close() }
-        guard (try? handle.seek(toOffset: UInt64(offset))) != nil else { return Data() }
-        return (try? handle.read(upToCount: count)) ?? Data()
     }
 }
