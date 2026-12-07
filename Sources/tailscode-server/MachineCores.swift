@@ -40,6 +40,11 @@ struct MachineCores: Codable, Sendable, Equatable {
     /// The second switch: while the person is away, agents get every core. Absent where the
     /// machine has nothing to yield.
     var away: Away?
+    /// Fast physical cores agents may also use while the person is here, counted from the last
+    /// one, so the first fast cores always stay theirs. 0 leaves every fast core to the person.
+    var lend: Int?
+    /// Fast physical cores this server could lend: the most `lend` can be.
+    var fastCores: Int?
 
     /// Away is what the desktop says: nobody at the keyboard, mouse or pad for `after` seconds
     /// with nothing holding the screen awake, or a locked screen.
@@ -51,6 +56,13 @@ struct MachineCores: Codable, Sendable, Equatable {
         /// Away right now, so agents run on every core.
         var isAway: Bool
         var since: Date?
+        /// A locked screen counts as away at once.
+        var onLock: Bool?
+        /// A film or game holding the screen awake counts as the person being here.
+        var holds: Bool?
+        /// The desktop can tell input apart from something holding the screen awake, so `holds`
+        /// can be turned off.
+        var canIgnoreHolds: Bool?
     }
 
     static let fast = "fast"
@@ -58,12 +70,15 @@ struct MachineCores: Codable, Sendable, Equatable {
 }
 
 struct CoreYieldRequest: Decodable {
-    let enabled: Bool
+    let enabled: Bool?
+    let lend: Int?
 }
 
 struct CoreAwayRequest: Decodable {
     let enabled: Bool?
     let after: Int?
+    let onLock: Bool?
+    let holds: Bool?
 }
 
 /// Reads which logical processors are fast and which efficient from sysfs: Intel hybrid parts
@@ -268,10 +283,13 @@ actor CoreService {
         var probe: MachineCores.Probe?
         var away: Bool?
         var awayAfter: Int?
+        var lend: Int?
+        var awayOnLock: Bool?
+        var awayHolds: Bool?
     }
 
     /// The choices for how long counts as away, shortest to longest; five minutes unless chosen.
-    static let awayChoices = [60, 120, 300, 600, 900, 1800, 3600]
+    static let awayChoices = [60, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200]
     static let awayDefault = 300
 
     private let file: URL
@@ -286,6 +304,8 @@ actor CoreService {
     private var locked = false
     private var awaySince: Date?
     private var watching: Task<Void, Never>?
+    /// Where this server last put its work; every core until it moves anything.
+    private var placed: Set<Int>
 
     /// `members` names the processes a choice moves; a test hands its own child so the switch
     /// never reaches the test runner's other work.
@@ -299,6 +319,7 @@ actor CoreService {
         self.cpus = cpus
         self.members = members ?? { Self.family() }
         allowed = Affinity.get() ?? Set(cpus.map(\.id))
+        placed = allowed
         saved =
             (try? Data(contentsOf: file)).flatMap { try? JSONCoding.decoder.decode(Saved.self, from: $0) }
             ?? Saved(yield: false, probe: nil)
@@ -315,16 +336,38 @@ actor CoreService {
     /// Applies the saved choice, called before anything is started so nothing escapes it.
     func start() {
         Affinity.lowerPriority()
-        if saved.yield, canYield { place(yield: true) }
+        if saved.yield, canYield { place() }
         if canYield { watchForAway() }
     }
 
     private var awayEnabled: Bool { saved.away ?? false }
     private var awayAfter: Int { saved.awayAfter ?? Self.awayDefault }
+    private var awayOnLock: Bool { saved.awayOnLock ?? true }
+    private var awayHolds: Bool { saved.awayHolds ?? true }
 
     /// Away counts only while both switches are on.
     private var isAway: Bool {
-        saved.yield && canYield && awayEnabled && watch != nil && (idle || locked)
+        saved.yield && canYield && awayEnabled && watch != nil && (idle || (awayOnLock && locked))
+    }
+
+    /// Fast cores by physical core, last first: the ones lent go from the end, so the person
+    /// keeps the first ones whatever they lend.
+    private var fastPhysical: [[Int]] {
+        let fast = cpus.filter { $0.kind == MachineCores.fast && allowed.contains($0.id) }
+        return Dictionary(grouping: fast, by: \.core).sorted { $0.key > $1.key }.map { $0.value.map(\.id) }
+    }
+
+    private var lend: Int { min(max(saved.lend ?? 0, 0), max(fastPhysical.count - 1, 0)) }
+
+    /// Where agents run while the person is here: the efficient cores and whatever fast cores
+    /// they chose to lend.
+    private var shared: Set<Int> {
+        efficient.union(fastPhysical.prefix(lend).flatMap { $0 })
+    }
+
+    /// Where this server's work belongs right now.
+    private var target: Set<Int> {
+        saved.yield && canYield && !isAway ? shared : allowed
     }
 
     /// Keeps a line open to the desktop for as long as the server runs: tries a session every half
@@ -352,7 +395,7 @@ actor CoreService {
         let watch = AwayWatch { [weak self] idle in
             Task { await self?.idleChanged(idle) }
         }
-        guard watch.start(after: awayAfter) else { return false }
+        guard watch.start(after: awayAfter, inputOnly: !awayHolds) else { return false }
         self.watch = watch
         return true
     }
@@ -381,15 +424,15 @@ actor CoreService {
     }
 
     /// Moves the work when away flipped: onto every core when the person left, back onto the
-    /// efficient ones when they came back.
+    /// shared ones when they came back.
     private func settle(was: Bool) {
         let now = isAway
         guard now != was else { return }
         awaySince = now ? Date() : nil
-        place(yield: !now)
+        place()
     }
 
-    func setAway(enabled: Bool?, after: Int?) -> MachineCores {
+    func setAway(enabled: Bool?, after: Int?, onLock: Bool? = nil, holds: Bool? = nil) -> MachineCores {
         guard canYield else { return status() }
         let was = isAway
         if let enabled { saved.away = enabled }
@@ -398,6 +441,12 @@ actor CoreService {
             saved.awayAfter = chosen
             idle = false
             watch?.setAfter(chosen)
+        }
+        if let onLock { saved.awayOnLock = onLock }
+        if let holds, holds != awayHolds {
+            saved.awayHolds = holds
+            idle = false
+            watch?.setInputOnly(!holds)
         }
         if !awayEnabled { locked = false }
         write()
@@ -415,25 +464,27 @@ actor CoreService {
         let away = isAway
         return MachineCores(
             platform: platform, cpus: cpus, canYield: canYield, yielding: yielding,
-            agents: (yielding && !away ? efficient : allowed).sorted(), probe: saved.probe,
+            agents: target.sorted(), probe: saved.probe,
             away: canYield
                 ? MachineCores.Away(
                     available: watch != nil, enabled: awayEnabled, after: awayAfter, isAway: away,
-                    since: away ? awaySince : nil)
-                : nil)
+                    since: away ? awaySince : nil, onLock: awayOnLock, holds: awayHolds,
+                    canIgnoreHolds: watch?.hearsInputOnly ?? false)
+                : nil,
+            lend: canYield ? lend : nil, fastCores: canYield ? fastPhysical.count : nil)
     }
 
-    func setYield(_ enabled: Bool) -> MachineCores {
+    func setYield(_ enabled: Bool?, lend: Int? = nil) -> MachineCores {
         guard canYield else { return status() }
-        let wasAway = isAway
-        saved.yield = enabled
+        if let enabled { saved.yield = enabled }
+        if let lend { saved.lend = min(max(lend, 0), max(fastPhysical.count - 1, 0)) }
         write()
-        if enabled && isAway {
-            awaySince = Date()
-        } else if !(wasAway && !enabled) {
-            place(yield: enabled)
+        if isAway {
+            if awaySince == nil { awaySince = Date() }
+        } else {
+            awaySince = nil
         }
-        if !isAway { awaySince = nil }
+        place()
         return status()
     }
 
@@ -453,16 +504,20 @@ actor CoreService {
         return status()
     }
 
-    /// Every thread of this server and of the processes it started moves to the efficient cores,
-    /// or back to what this server was allowed at start. Going back only touches a thread still on
-    /// exactly the efficient cores, so a choice somebody else made for one is kept.
-    private func place(yield: Bool) {
-        let target = yield ? efficient : allowed
+    /// Every thread of this server and of the processes it started moves to where its work
+    /// belongs now. A thread only moves from where this server last put things, from every core,
+    /// or from the efficient cores alone, so a choice somebody else made for one is kept.
+    private func place() {
+        let target = self.target
+        guard target != placed else { return }
+        let movable: Set<Set<Int>> = [placed, allowed, efficient]
         for pid in members() {
             for tid in Affinity.threads(of: pid) {
-                if yield || Affinity.get(tid) == efficient { Affinity.set(tid, target) }
+                guard let current = Affinity.get(tid), movable.contains(current) else { continue }
+                Affinity.set(tid, target)
             }
         }
+        placed = target
     }
 
     /// This process, every descendant, and every process in its own service's control group,

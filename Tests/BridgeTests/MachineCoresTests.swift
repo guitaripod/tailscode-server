@@ -69,13 +69,53 @@ import Testing
 
         let on = try #require(await service.setAway(enabled: true, after: 400).away)
         #expect(on.enabled && on.after == 300 && !on.isAway)
-        #expect(try #require(await service.setAway(enabled: nil, after: 5000).away).after == 3600)
+        #expect(try #require(await service.setAway(enabled: nil, after: 5000).away).after == 5400)
+        #expect(try #require(await service.setAway(enabled: nil, after: 99_999).away).after == 7200)
         #expect(try #require(await service.setAway(enabled: nil, after: 0).away).after == 60)
 
         let saved = try String(contentsOf: file, encoding: .utf8)
         #expect(saved.contains("\"away\":true") && saved.contains("\"awayAfter\":60"))
         let again = CoreService(file: file, sysfs: root) { [] }
-        #expect(await again.status().away == MachineCores.Away(available: false, enabled: true, after: 60, isAway: false))
+        #expect(
+            await again.status().away
+                == MachineCores.Away(
+                    available: false, enabled: true, after: 60, isAway: false, onLock: true, holds: true,
+                    canIgnoreHolds: false))
+    }
+
+    @Test func theLockAndWakeHoldChoicesAreKept() async throws {
+        let root = try hybridWithinReach()
+        let file = URL(fileURLWithPath: root).appendingPathComponent("cores.json")
+        let service = CoreService(file: file, sysfs: root) { [] }
+        let changed = try #require(await service.setAway(enabled: nil, after: nil, onLock: false, holds: false).away)
+        #expect(changed.onLock == false && changed.holds == false && !changed.enabled && changed.after == 300)
+        let again = try #require(await CoreService(file: file, sysfs: root) { [] }.status().away)
+        #expect(again.onLock == false && again.holds == false)
+    }
+
+    @Test func lendingGivesAgentsTheLastFastCoresAndNeverTheFirst() async throws {
+        let allowed = (Affinity.get() ?? [0, 1, 2, 3]).sorted()
+        guard allowed.count >= 4 else { return }
+        let root = try hybridWithinReach()
+        let file = URL(fileURLWithPath: root).appendingPathComponent("cores.json")
+        let service = CoreService(file: file, sysfs: root) { [] }
+        let efficient = Array(allowed.suffix(max(1, allowed.count / 2)))
+        let fast = Array(allowed.prefix(allowed.count - efficient.count))
+
+        let on = await service.setYield(true, lend: 1)
+        #expect(on.lend == 1 && on.fastCores == fast.count)
+        #expect(on.agents == (efficient + [fast.last!]).sorted())
+
+        let most = await service.setYield(nil, lend: 99)
+        #expect(most.lend == fast.count - 1)
+        #expect(!most.agents.contains(fast[0]))
+
+        let none = await service.setYield(nil, lend: -3)
+        #expect(none.lend == 0 && none.agents == efficient)
+        #expect(try String(contentsOf: file, encoding: .utf8).contains("\"lend\":0"))
+
+        let off = await service.setYield(false)
+        #expect(off.agents == allowed && off.lend == 0)
     }
 
     @Test func aProcessorOfOneKindOffersNoAwaySwitch() async throws {

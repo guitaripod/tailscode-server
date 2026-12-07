@@ -6,9 +6,10 @@ import Foundation
 /// The compositor says when nobody has touched a key, the mouse or a pad for a while, and says it
 /// again the moment somebody does (ext-idle-notify, which KDE, GNOME 48 and later, Sway, Hyprland
 /// and the rest of Wayland speak). It holds its answer while a game or a film keeps the screen
-/// awake, so someone watching or playing never counts as away. A locked screen counts as away at
-/// once. Nothing is polled while the person is idle-tracked by the compositor; the lock is asked
-/// every few seconds while the switch is on.
+/// awake, so someone watching or playing never counts as away, unless the person chose to count
+/// input alone, which compositors speaking ext-idle-notify version 2 offer. A locked screen
+/// counts as away at once when the person wants it to. Nothing is polled while the person is
+/// idle-tracked by the compositor; the lock is asked every few seconds while the switch is on.
 final class AwayWatch: @unchecked Sendable {
     private let changed: @Sendable (Bool?) -> Void
 
@@ -19,9 +20,9 @@ final class AwayWatch: @unchecked Sendable {
     }
 
     /// Starts listening; false when there is no Wayland session that offers idle notices.
-    func start(after seconds: Int) -> Bool {
+    func start(after seconds: Int, inputOnly: Bool) -> Bool {
         let context = Unmanaged.passRetained(self).toOpaque()
-        let started = tsc_idle_watch_start(Self.milliseconds(seconds), { raw, idle in
+        let started = tsc_idle_watch_start(Self.milliseconds(seconds), inputOnly ? 1 : 0, { raw, idle in
             guard let raw else { return }
             let watch = Unmanaged<AwayWatch>.fromOpaque(raw)
             watch.takeUnretainedValue().changed(idle < 0 ? nil : idle == 1)
@@ -34,6 +35,13 @@ final class AwayWatch: @unchecked Sendable {
     func setAfter(_ seconds: Int) {
         tsc_idle_watch_set_timeout(Self.milliseconds(seconds))
     }
+
+    func setInputOnly(_ inputOnly: Bool) {
+        tsc_idle_watch_set_input_only(inputOnly ? 1 : 0)
+    }
+
+    /// Whether this desktop can tell input apart from a film or game holding the screen awake.
+    var hearsInputOnly: Bool { tsc_idle_watch_hears_input_only() != 0 }
 
     private static func milliseconds(_ seconds: Int) -> UInt32 {
         UInt32(clamping: seconds * 1000)

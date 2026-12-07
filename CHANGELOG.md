@@ -4,6 +4,11 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.58.0 — 2026-12-07
+
+- Finer control over your cores. "Leave my fast cores free" can now lend agents some of your fast cores while you're here, counted from the last one, so the first ones always stay yours. "Use every core while I'm away" offers more times, from 1 minute to 2 hours, and you choose whether locking the screen counts as leaving and whether a film or game keeping the screen awake counts as you being there (on desktops that can tell the two apart).
+- Switching these settings now moves only threads the server placed itself, so an affinity something else set on an agent's process is kept.
+
 ## 1.57.0 — 2026-12-07
 
 - An opencode workflow or agent no longer looks stalled while it works. opencode holds the turn until its agents finish, so the chat used to say nothing for half an hour and Megatron counted it as silence. The running call now reads out what each agent is doing, one line per agent with the latest to move at the bottom ("live-chat-core: $ swift build"). Megatron's Now line follows it and stops calling the turn silent while its agents move. The call's own answer replaces this the moment it finishes.

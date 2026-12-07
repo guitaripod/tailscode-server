@@ -64,10 +64,11 @@ static const struct wl_interface *get_types[3];
 static const struct wl_message notifier_requests[] = {
     {"destroy", "", nothing},
     {"get_idle_notification", "nuo", get_types},
+    {"get_input_idle_notification", "2nuo", get_types},
 };
 
 static const struct wl_interface notifier_interface = {
-    "ext_idle_notifier_v1", 1, 2, notifier_requests, 0, NULL,
+    "ext_idle_notifier_v1", 2, 3, notifier_requests, 0, NULL,
 };
 
 static const struct wl_message notification_requests[] = {{"destroy", "", nothing}};
@@ -82,6 +83,8 @@ static struct {
     void *seat;
     void *notifier;
     void *notification;
+    uint32_t notifier_version;
+    _Atomic int input_only;
     int wake;
     _Atomic unsigned int timeout;
     tsc_idle_callback callback;
@@ -123,14 +126,19 @@ static int load_wayland(void) {
 
 static void on_global(void *data, void *registry, uint32_t name, const char *interface, uint32_t version) {
     (void)data;
-    (void)version;
     const struct wl_interface *wanted = NULL;
     if (!watch.seat && strcmp(interface, "wl_seat") == 0) wanted = wl.seat_interface;
     if (!watch.notifier && strcmp(interface, "ext_idle_notifier_v1") == 0) wanted = &notifier_interface;
     if (!wanted) return;
-    union wl_argument args[4] = {{.u = name}, {.s = wanted->name}, {.u = 1}, {.o = NULL}};
-    void *bound = wl.marshal(registry, 0, wanted, 1, 0, args);
-    if (wanted == wl.seat_interface) watch.seat = bound; else watch.notifier = bound;
+    uint32_t bind_version = wanted == &notifier_interface && version >= 2 ? 2 : 1;
+    union wl_argument args[4] = {{.u = name}, {.s = wanted->name}, {.u = bind_version}, {.o = NULL}};
+    void *bound = wl.marshal(registry, 0, wanted, bind_version, 0, args);
+    if (wanted == wl.seat_interface) {
+        watch.seat = bound;
+    } else {
+        watch.notifier = bound;
+        watch.notifier_version = bind_version;
+    }
 }
 
 static void on_global_remove(void *data, void *registry, uint32_t name) {
@@ -156,14 +164,16 @@ static void on_resumed(void *data, void *notification) {
 static void (*notification_listener[])(void) = {(void (*)(void))on_idled, (void (*)(void))on_resumed};
 
 /// Replaces the notification with one for the current timeout, which the compositor starts
-/// counting afresh.
+/// counting afresh: the kind that waits out idle inhibitors, or, when asked and offered, the one
+/// that hears only input.
 static void renew_notification(void) {
     if (watch.notification) {
         wl.marshal(watch.notification, 0, NULL, 1, MARSHAL_DESTROY, NULL);
         watch.notification = NULL;
     }
     union wl_argument args[3] = {{.o = NULL}, {.u = watch.timeout}, {.o = watch.seat}};
-    watch.notification = wl.marshal(watch.notifier, 1, &notification_interface, 1, 0, args);
+    uint32_t request = watch.input_only && watch.notifier_version >= 2 ? 2 : 1;
+    watch.notification = wl.marshal(watch.notifier, request, &notification_interface, watch.notifier_version, 0, args);
     if (watch.notification) wl.add_listener(watch.notification, notification_listener, NULL);
     wl.flush(watch.display);
 }
@@ -228,7 +238,7 @@ lost:
     return NULL;
 }
 
-int tsc_idle_watch_start(unsigned int timeout_ms, tsc_idle_callback callback, void *context) {
+int tsc_idle_watch_start(unsigned int timeout_ms, int input_only, tsc_idle_callback callback, void *context) {
     if (watch.display || !load_wayland()) return 0;
     void *display = connect_display();
     if (!display) return 0;
@@ -245,6 +255,7 @@ int tsc_idle_watch_start(unsigned int timeout_ms, tsc_idle_callback callback, vo
         return 0;
     }
     watch.timeout = timeout_ms;
+    watch.input_only = input_only;
     watch.callback = callback;
     watch.context = context;
     if (watch.wake <= 0) watch.wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -262,22 +273,38 @@ int tsc_idle_watch_start(unsigned int timeout_ms, tsc_idle_callback callback, vo
     return started;
 }
 
-void tsc_idle_watch_set_timeout(unsigned int timeout_ms) {
-    watch.timeout = timeout_ms;
+static void wake_watch(void) {
     if (!watch.display) return;
     uint64_t one = 1;
     (void)write(watch.wake, &one, sizeof one);
 }
 
+void tsc_idle_watch_set_timeout(unsigned int timeout_ms) {
+    watch.timeout = timeout_ms;
+    wake_watch();
+}
+
+void tsc_idle_watch_set_input_only(int input_only) {
+    watch.input_only = input_only;
+    wake_watch();
+}
+
+int tsc_idle_watch_hears_input_only(void) { return watch.display && watch.notifier_version >= 2; }
+
 #else
 
-int tsc_idle_watch_start(unsigned int timeout_ms, tsc_idle_callback callback, void *context) {
+int tsc_idle_watch_start(unsigned int timeout_ms, int input_only, tsc_idle_callback callback, void *context) {
     (void)timeout_ms;
+    (void)input_only;
     (void)callback;
     (void)context;
     return 0;
 }
 
 void tsc_idle_watch_set_timeout(unsigned int timeout_ms) { (void)timeout_ms; }
+
+void tsc_idle_watch_set_input_only(int input_only) { (void)input_only; }
+
+int tsc_idle_watch_hears_input_only(void) { return 0; }
 
 #endif

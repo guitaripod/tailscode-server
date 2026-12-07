@@ -142,23 +142,30 @@ func registerMachineRoutes(
         jsonResponse(await cores.status())
     }
 
-    /// Whether this server's work leaves the fast cores to the person. The machine's setting, so
-    /// every client reads back the same answer.
+    /// Whether this server's work leaves the fast cores to the person, and how many fast cores it
+    /// may borrow while they are here. The machine's setting, so every client reads back the same
+    /// answer; either field alone changes only that one.
     router.post("cores/yield") { request, _ in
-        guard let body = try? await decodeBody(CoreYieldRequest.self, request) else {
-            return jsonResponse(["error": "Say whether to yield: {\"enabled\": true}"], status: .badRequest)
+        guard let body = try? await decodeBody(CoreYieldRequest.self, request),
+            body.enabled != nil || body.lend != nil
+        else {
+            return jsonResponse(
+                ["error": "Say what to change: {\"enabled\": true, \"lend\": 0}"], status: .badRequest)
         }
-        return jsonResponse(await cores.setYield(body.enabled))
+        return jsonResponse(await cores.setYield(body.enabled, lend: body.lend))
     }
 
-    /// The second switch: agents take every core while the person is away. Either field alone
-    /// changes only that one; `after` snaps to the nearest of the offered times.
+    /// The second switch: agents take every core while the person is away. Each field alone
+    /// changes only that one; `after` snaps to the nearest of the offered times, `onLock` says
+    /// whether a locked screen counts, `holds` whether a film or game keeping the screen awake
+    /// counts as the person being here.
     router.post("cores/away") { request, _ in
         guard let body = try? await decodeBody(CoreAwayRequest.self, request) else {
             return jsonResponse(
                 ["error": "Say what to change: {\"enabled\": true, \"after\": 300}"], status: .badRequest)
         }
-        return jsonResponse(await cores.setAway(enabled: body.enabled, after: body.after))
+        return jsonResponse(
+            await cores.setAway(enabled: body.enabled, after: body.after, onLock: body.onLock, holds: body.holds))
     }
 
     /// Times every core alone, a few seconds in all, and answers with the whole picture.
