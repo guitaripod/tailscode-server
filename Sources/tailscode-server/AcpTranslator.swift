@@ -19,7 +19,10 @@ struct AcpTranslator {
     private var index = 0
     private var planCount = 0
     private var calls: [String: [String: Any]] = [:]
+    /// The turn's calls in the order they were announced.
+    private var callOrder: [String] = []
     private var closed: Set<String> = []
+    private var delegates = AcpDelegateProgress()
     /// What each call was last said to be, so a call whose input arrives after it was announced
     /// is said again only when something changed.
     private var announced: [String: String] = [:]
@@ -42,8 +45,9 @@ struct AcpTranslator {
 
     mutating func translate(_ params: [String: Any]) -> [Output] {
         guard let update = params["update"] as? [String: Any],
-            let kind = update["sessionUpdate"] as? String, !Self.isSubagents(update)
+            let kind = update["sessionUpdate"] as? String
         else { return [] }
+        if let child = Self.childSession(of: update) { return progress(update, child: child) }
         switch kind {
         case "agent_message_chunk":
             return chunk(update, as: .text)
@@ -145,11 +149,25 @@ struct AcpTranslator {
         return (used, size, dollars)
     }
 
-    /// Whether an update is a subagent's own rather than the agent's: opencode sends what a
-    /// subagent thinks, says and runs on its parent's session, marked with the child session it
-    /// came from. None of it is the answer; the call that started the subagent stands for it.
-    private static func isSubagents(_ update: [String: Any]) -> Bool {
-        (update["_meta"] as? [String: Any])?["opencode/child-session"] != nil
+    /// The child session an update came from, when it is a subagent's own rather than the agent's:
+    /// opencode sends what a subagent thinks, says and runs on its parent's session, marked with
+    /// the child session it came from. None of it is the answer; the call that started the
+    /// subagent stands for it, and the steps are that call's progress.
+    private static func childSession(of update: [String: Any]) -> [String: Any]? {
+        guard let marked = (update["_meta"] as? [String: Any])?["opencode/child-session"] else { return nil }
+        return marked as? [String: Any] ?? [:]
+    }
+
+    /// A subagent's step said as the progress of the call it works under (``AcpDelegateProgress``).
+    private mutating func progress(_ update: [String: Any], child: [String: Any]) -> [Output] {
+        let open = callOrder.filter { !closed.contains($0) }.compactMap {
+            id -> (id: String, name: String, input: [String: Any])? in
+            guard let call = calls[id] else { return nil }
+            let (name, input) = Self.named(call)
+            return (id, name, input)
+        }
+        guard let said = delegates.take(update, child: child, open: open) else { return [] }
+        return [.object(Self.stream(["type": "tool_progress", "id": said.call, "output": said.output]))]
     }
 
     /// How the turn ended, as the CLI would have said it. A refusal is the agent declining in so
@@ -338,6 +356,7 @@ struct AcpTranslator {
 
     private mutating func toolCall(_ update: [String: Any]) -> [Output] {
         guard let id = update["toolCallId"] as? String else { return [] }
+        if calls[id] == nil { callOrder.append(id) }
         calls[id] = update
         let (name, input) = Self.named(update)
         if name == Self.questionTool {

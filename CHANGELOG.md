@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.57.0 — 2026-12-07
+
+- An opencode workflow or agent no longer looks stalled while it works. opencode holds the turn until its agents finish, so the chat used to say nothing for half an hour and Megatron counted it as silence. The running call now reads out what each agent is doing, one line per agent with the latest to move at the bottom ("live-chat-core: $ swift build"). Megatron's Now line follows it and stops calling the turn silent while its agents move. The call's own answer replaces this the moment it finishes.
+
 ## 1.56.1 — 2026-12-07
 
 - An opencode workflow shows its agents again. The agents a workflow fans out now sit on its card in the chat, each under its own name with what it is doing, instead of the card saying "no agents yet" for the whole run. Since the apps began reaching opencode through this server, its workflow agents were listed without the run they belong to, so no app could place them.

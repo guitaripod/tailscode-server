@@ -470,6 +470,8 @@ struct Assembler {
             currentBlock = nil
         case "tool_input":
             restateTool(event, emit: emit)
+        case "tool_progress":
+            reportProgress(event, emit: emit)
         default:
             break
         }
@@ -482,6 +484,17 @@ struct Assembler {
         guard let id = event["id"] as? String, var call = tools[id] else { return }
         if let name = event["name"] as? String, !name.isEmpty { call.name = name }
         if let input = event["input"] as? String { call.input = input }
+        tools[id] = call
+        emit(.toolUpserted(messageID: chunkID(holding: id), call))
+    }
+
+    /// What a running call's agents are doing, said as the call's output until its result
+    /// replaces it. A call that already ended keeps its result.
+    private mutating func reportProgress(_ event: [String: Any], emit: (BridgeEvent) -> Void) {
+        guard let id = event["id"] as? String, var call = tools[id], call.status == .running,
+            let output = event["output"] as? String
+        else { return }
+        call.output = output
         tools[id] = call
         emit(.toolUpserted(messageID: chunkID(holding: id), call))
     }
