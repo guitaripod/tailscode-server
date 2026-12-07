@@ -774,12 +774,14 @@ actor TranscriptIndex {
     /// appending to a file it already created stamps nothing, and a run whose last write was
     /// minutes ago is cold by the sidecar rule while still very much alive. Reading the ledgers'
     /// sizes costs one `stat` each and is what keeps a cold-trusted probe from outliving the truth.
-    nonisolated private static func journalSizes(transcriptPath: String) -> [String: Int] {
+    ///
+    /// Read off the workflow run directories the stamps already found, one `stat` each: a
+    /// transcript with no sidecar directory has no journal, and that is nearly every transcript on
+    /// the machine, asked about every second.
+    nonisolated private static func journalSizes(besides stamps: [String: Date]) -> [String: Int] {
         var sizes: [String: Int] = [:]
-        for dir in sidecarDirs(transcriptPath: transcriptPath) where
-            dir.lastPathComponent != "subagents"
-        {
-            let path = dir.appendingPathComponent("journal.jsonl").path
+        for dir in stamps.keys where !dir.hasSuffix("/subagents") {
+            let path = dir + "/journal.jsonl"
             if let size = statSize(path) { sizes[path] = size }
         }
         return sizes
@@ -795,8 +797,9 @@ actor TranscriptIndex {
                     Date().timeIntervalSince($0) < Self.subagentActivityWindow * 3
                 } ?? false
             if !warm, now - probe.walkedAt < Self.sidecarColdRecheck,
-                Self.sidecarDirStamps(transcriptPath: transcriptPath) == probe.dirStamps,
-                Self.journalSizes(transcriptPath: transcriptPath) == probe.journalSizes
+                case let stamps = Self.sidecarDirStamps(transcriptPath: transcriptPath),
+                stamps == probe.dirStamps,
+                Self.journalSizes(besides: stamps) == probe.journalSizes
             {
                 sidecarProbes[transcriptPath]?.checkedAt = now
                 return probe
@@ -809,7 +812,7 @@ actor TranscriptIndex {
             latest: writes.unanswered, written: writes.any,
             openAgents: stamps.isEmpty ? 0 : unfinishedFanoutAgents(transcriptPath: transcriptPath),
             dirStamps: stamps,
-            journalSizes: stamps.isEmpty ? [:] : Self.journalSizes(transcriptPath: transcriptPath),
+            journalSizes: Self.journalSizes(besides: stamps),
             checkedAt: now, walkedAt: now)
         sidecarProbes[transcriptPath] = fresh
         return fresh
