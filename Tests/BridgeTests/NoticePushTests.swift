@@ -121,6 +121,16 @@ struct NoticePushTests {
         #expect(notice(result)["tools"] as? Int == 3)
     }
 
+    @Test("An interrupted turn says so and never offers its prompt to send again")
+    func interruptedCarriesNoRetry() {
+        let result = payload(additions([], settled: .interrupted, prompt: "Ship the settings work"))
+        #expect(notice(result)["interrupted"] as? Bool == true)
+        #expect(notice(result)["prompt"] == nil)
+        let failed = payload(additions([], settled: .failed, prompt: "Ship the settings work"))
+        #expect(notice(failed)["interrupted"] == nil)
+        #expect(notice(failed)["prompt"] as? String == "Ship the settings work")
+    }
+
     @Test("A question turn offers its options")
     func questionTurn() {
         let ask: [String: Any] = [

@@ -51,6 +51,11 @@ enum NoticePush {
 
     /// Everything the notice needs from a settled turn. `errorText` is the failure message when
     /// there is one to show; nil leaves `text` out entirely.
+    ///
+    /// A turn the server cut off by stopping is still a failed notice to every client, but says
+    /// `interrupted` and never carries its prompt: sending the prompt again is a blind retry of
+    /// work that may be half done, and a client that knows the flag offers to pick the turn back
+    /// up instead, where the model is told it was cut off and what had landed.
     static func additions(
         sessionID: String, messages: [Message], settled: CardDetail, duration: TimeInterval, toolCount: Int,
         prompt: String?, server: String?, errorText: String? = nil
@@ -71,6 +76,10 @@ enum NoticePush {
             if let text = lastAssistantText(in: messages) { notice["text"] = clipped(text, to: textLimit) }
         case .failed:
             if let errorText { notice["text"] = clipped(errorText, to: textLimit) }
+            if settled == .interrupted {
+                notice["interrupted"] = true
+                break
+            }
             if let prompt, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 prompt.count <= promptLimit
             {

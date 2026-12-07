@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.55.1 — 2026-12-07
+
+- A turn the server cut off by stopping, a restart included, now says so in its phone notification and offers Pick it back up, which continues the work where it stood with the model told it was interrupted and what had landed. It used to arrive as a failure whose Try again sent the original prompt again, starting work that may have been half done over from the top. The notice no longer carries that prompt, so an older app opens the chat instead of retrying blind.
+
 ## 1.55.0 — 2026-12-06
 
 - A second switch under Leave my fast cores free: Use every core while I'm away. When the desktop says nobody is there, after a time you choose from one minute to an hour, or at once when you lock the screen, agents take every core; the moment you touch a key or the mouse they are back on the efficient ones. A film or a game that keeps the screen awake counts as you being there. It listens to the desktop itself (KDE, GNOME 48 and later, Sway, Hyprland and the rest of Wayland), polls nothing while you are idle, and the apps show it live: when you left, and the fast cores lent to agents.
