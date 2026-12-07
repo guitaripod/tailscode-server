@@ -212,17 +212,18 @@ enum OwnEndings {
     static let calm: TimeInterval = 1800
     static let kept = 8
 
-    static func read(stateDirectory: String) -> [Double] {
-        guard let data = FileManager.default.contents(atPath: "\(stateDirectory)/\(name)"),
+    static func read(stateDirectory: String, file: String = name) -> [Double] {
+        guard let data = FileManager.default.contents(atPath: "\(stateDirectory)/\(file)"),
             let times = try? JSONDecoder().decode([Double].self, from: data)
         else { return [] }
         return times
     }
 
-    static func note(stateDirectory: String, at moment: Date = Date()) {
-        let times = Array((read(stateDirectory: stateDirectory) + [moment.timeIntervalSince1970]).suffix(kept))
+    static func note(stateDirectory: String, file: String = name, at moment: Date = Date()) {
+        let earlier = read(stateDirectory: stateDirectory, file: file)
+        let times = Array((earlier + [moment.timeIntervalSince1970]).suffix(kept))
         guard let data = try? JSONEncoder().encode(times) else { return }
-        try? data.write(to: URL(fileURLWithPath: "\(stateDirectory)/\(name)"), options: .atomic)
+        try? data.write(to: URL(fileURLWithPath: "\(stateDirectory)/\(file)"), options: .atomic)
     }
 
     /// Whether this start follows the server ending itself, and it is the first such start in a
@@ -232,6 +233,25 @@ enum OwnEndings {
         let age = now.timeIntervalSince1970 - last
         guard age >= 0, age < fresh else { return false }
         return !times.dropLast().contains { last - $0 < calm }
+    }
+}
+
+/// The times a person asked the server to restart now rather than wait for the machine to go quiet.
+///
+/// That press is made on a machine too busy to ever be idle, to read a config again or to get out
+/// from under the load, never to throw the work away: a turn the person wants gone is stopped, not
+/// restarted. So the start that follows picks every turn it cut off back up without being asked,
+/// under the same once-in-half-an-hour rule as the server's own endings: a second press inside it
+/// says the turns themselves are what is being restarted away from.
+enum ChosenRestarts {
+    static let name = "chosen-restarts.json"
+
+    static func read(stateDirectory: String) -> [Double] {
+        OwnEndings.read(stateDirectory: stateDirectory, file: name)
+    }
+
+    static func note(stateDirectory: String, at moment: Date = Date()) {
+        OwnEndings.note(stateDirectory: stateDirectory, file: name, at: moment)
     }
 }
 

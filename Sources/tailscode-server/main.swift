@@ -163,7 +163,9 @@ let store = SessionStore(
         desks: desks),
     autoResumeDefault: env("BRIDGE_AUTO_RESUME", "0") == "1"
         || OwnEndings.owesResume(
-            OwnEndings.read(stateDirectory: storeURL.deletingLastPathComponent().path)),
+            OwnEndings.read(stateDirectory: storeURL.deletingLastPathComponent().path))
+        || OwnEndings.owesResume(
+            ChosenRestarts.read(stateDirectory: storeURL.deletingLastPathComponent().path)),
     processTTL: Double(env("BRIDGE_PROCESS_TTL", "1800")) ?? 1800,
     processPool: Int(env("BRIDGE_PROCESS_POOL", "4")) ?? 4,
     launchTimeout: Double(env("BRIDGE_LAUNCH_TIMEOUT", "300")) ?? 300,

@@ -501,6 +501,14 @@ func registerRoutes(
         return jsonResponse(status, status: accepted ? .accepted : .conflict)
     }
 
+    /// Starts over now, without waiting for the machine to go quiet, and picks the turns it cuts
+    /// off back up once it is running again: the press for a machine too busy to ever be idle,
+    /// which otherwise left a terminal command as the only way to restart it.
+    router.post("restart/now") { _, _ in
+        let (accepted, status) = await updater.restartNow()
+        return jsonResponse(status, status: accepted ? .accepted : .conflict)
+    }
+
     /// Whether this machine keeps itself current on its own. The setting belongs to the machine
     /// rather than to whichever device last asked, so every client reads back the same answer.
     router.post("update/auto") { request, _ in

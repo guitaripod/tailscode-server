@@ -12,7 +12,7 @@ import Foundation
 /// numbered heading of CHANGELOG.md (an `Unreleased` section above it does not count), and
 /// `VersionTests` fails the build of any release that forgot to move it.
 enum BridgeVersion {
-    static let fallback = "1.55.1"
+    static let fallback = "1.56.0"
 
     /// Whether the command line only asks which build this is. Answered before anything else
     /// starts, so a script can ask an installed binary what it is without a port being bound or a
@@ -1027,6 +1027,43 @@ actor UpdateService {
         return (true, await status(refreshing: false))
     }
 
+    /// Starts over now, without waiting for the machine to go quiet: what a person asks for when
+    /// the machine is too busy to ever be idle and they would otherwise reach for a terminal. A
+    /// restart already waiting for quiet, onto a new build or not, stops waiting. The turns it
+    /// cuts off are written down as owed a pick-up (``ChosenRestarts``), so the start that follows
+    /// continues them rather than leaving each one to be found and pressed.
+    func restartNow() async -> (accepted: Bool, status: UpdateStatus) {
+        var current = await status(refreshing: false)
+        guard hooks.manager() != "manual" else {
+            current.reason =
+                "Nothing supervises this bridge, so it would not come back. Start it on that "
+                + "machine instead."
+            return (false, current)
+        }
+        if let waiting = barrier {
+            waiting.cancel()
+        } else {
+            guard job?.isFinished != false else {
+                current.reason = "An update is already under way on that machine."
+                return (false, current)
+            }
+            let owed = current.restartRequired || current.phase == "restarting"
+            begin(
+                .restart, automatic: false, target: BridgeVersion.onDisk()?.version,
+                reloadOnly: !owed)
+        }
+        barrier = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Self.answerGrace))
+            guard let self else { return }
+            ChosenRestarts.note(stateDirectory: self.stateDirectory.path)
+            await self.finishAndExit()
+        }
+        return (true, await status(refreshing: false))
+    }
+
+    /// Long enough for the answer to a press to leave before the process it describes goes.
+    private static let answerGrace = 600
+
     /// Turns unattended updating on or off. It is the machine's setting rather than a device's, so
     /// two clients can never disagree about it and a phone nobody opens again does not stop it.
     /// The answer consults the project like any other check. A client renders the whole row from
@@ -1264,13 +1301,15 @@ actor UpdateService {
         barrier = Task { [weak self] in
             guard let self else { return }
             let deadline = Date().addingTimeInterval(Self.quietDeadline)
-            while Date() < deadline {
+            while Date() < deadline, !Task.isCancelled {
                 if await self.machineIsQuiet() {
+                    guard !Task.isCancelled else { return }
                     await self.finishAndExit()
                     return
                 }
                 try? await Task.sleep(for: .seconds(5))
             }
+            guard !Task.isCancelled else { return }
             await self.abandonRestart()
         }
     }

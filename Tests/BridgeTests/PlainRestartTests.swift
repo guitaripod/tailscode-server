@@ -70,6 +70,63 @@ private func quiet(_ service: UpdateService) async {
         #expect(after.automation?.lastTakenAt == nil)
     }
 
+    @Test func aRestartNowGoesWhileTurnsRunAndOwesThemAPickUp() async throws {
+        let installed = installedCurrent("plain-now")
+        let terminations = Counter()
+        let service = installed.service(terminations: terminations)
+        await service.attach(
+            quiet: { MachineQuiet(quiet: false, turns: 3, reason: "3 turns are running on that machine.") },
+            settle: {})
+
+        let (accepted, started) = await service.restartNow()
+        #expect(accepted == true)
+        #expect(started.job?.kind == .restart)
+        #expect(started.job?.reloadOnly == true)
+        #expect(terminations.count == 0, "the answer leaves before the process does")
+
+        let exited = await eventually { terminations.count > 0 }
+        #expect(exited, "a restart now waited for a machine that is never idle")
+        let chosen = ChosenRestarts.read(stateDirectory: installed.state.path)
+        #expect(chosen.count == 1)
+        #expect(OwnEndings.owesResume(chosen))
+    }
+
+    @Test func aRestartNowEndsARestartThatWasWaitingForQuiet() async throws {
+        let installed = installedCurrent("plain-now-waiting")
+        let terminations = Counter()
+        let service = installed.service(terminations: terminations)
+        await service.attach(
+            quiet: { MachineQuiet(quiet: false, turns: 1, reason: "A turn is running on that machine.") },
+            settle: {})
+
+        let (waiting, held) = await service.restart(anyway: true)
+        #expect(waiting == true)
+        #expect(held.job?.step == .waitForIdle)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(terminations.count == 0)
+
+        let (accepted, _) = await service.restartNow()
+        #expect(accepted == true)
+        let exited = await eventually { terminations.count > 0 }
+        #expect(exited, "the waiting restart was not taken over")
+        try await Task.sleep(for: .seconds(6))
+        #expect(terminations.count == 1, "the abandoned wait must not restart a second time")
+    }
+
+    @Test func aRestartNowIsRefusedWithNothingToBringTheBridgeBack() async throws {
+        let installed = installedCurrent("plain-now-manual")
+        let terminations = Counter()
+        let service = installed.service(manager: "manual", terminations: terminations)
+        await quiet(service)
+
+        let (accepted, refused) = await service.restartNow()
+        #expect(accepted == false)
+        #expect(refused.reason?.contains("would not come back") == true)
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(terminations.count == 0)
+        #expect(ChosenRestarts.read(stateDirectory: installed.state.path).isEmpty)
+    }
+
     @Test func aRestartAskedAnywayIsRefusedWhileAnUpdateIsUnderWay() async throws {
         let installed = installedAndBehind("plain-busy")
         let service = installed.service()

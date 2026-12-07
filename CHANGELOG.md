@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.56.0 — 2026-12-07
+
+- Restart now, from the apps: a server can be restarted without waiting for its machine to go quiet, so a machine too busy to ever be idle no longer needs a terminal to restart it. Whatever was running stops and is picked back up by itself once the server is back, with the model told it was cut off and what had landed. Pressed again within half an hour, the turns are left for you to pick up, since that press is most likely getting away from the turns themselves. A restart already waiting for quiet can be told to go now.
+
 ## 1.55.1 — 2026-12-07
 
 - A turn the server cut off by stopping, a restart included, now says so in its phone notification and offers Pick it back up, which continues the work where it stood with the model told it was interrupted and what had landed. It used to arrive as a failure whose Try again sent the original prompt again, starting work that may have been half done over from the top. The notice no longer carries that prompt, so an older app opens the chat instead of retrying blind.

@@ -27,6 +27,8 @@ identity when the gate is on — see Security.
 | GET | `/update` | `?check=false` to skip the remote fetch | `UpdateStatus` — checkout version, the running binary's own stamp, `restartRequired`/`canRestart`, newer commits and their subjects, whether this install can update itself, the `obstacle` in the way named file by file, what the machine is `busy` with, its `automation` policy, the `toolchain` that would build it, an explicit `remote` block, and the phase of the last update |
 | POST | `/update` | — | `202 UpdateStatus` once the update is running (`409` when it cannot, with `reason`); poll `GET /update` for `phase`: `running` → `building` → `waiting` → `restarting` → `succeeded`/`failed` |
 | POST | `/update/restart` | — | `202 UpdateStatus` — loads a build already on disk, behind the quiet barrier; `409` without a supervisor or with nothing to load |
+| POST | `/restart` | — | `202 UpdateStatus` — starts over with or without a build waiting, behind the quiet barrier; `409` without a supervisor or while an update is under way |
+| POST | `/restart/now` | — | `202 UpdateStatus` — starts over about half a second after answering, without waiting for quiet, taking over a restart already waiting; the turns it cuts off are picked back up by the start that follows (once in 30 minutes, `chosen-restarts.json`); `409` without a supervisor or while an update is building |
 | POST | `/update/auto` | `{enabled}` | `UpdateStatus` — turns unattended updating on or off on this machine |
 | GET | `/sessions` | — | `[SessionSummary]`, newest first, store + discovered transcripts merged |
 | POST | `/sessions` | `{title?, directory?, model?, effort?}` | the created `Session`; `directory` sets the project directory its turns run in |
