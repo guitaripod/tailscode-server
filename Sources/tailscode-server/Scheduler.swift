@@ -376,7 +376,7 @@ actor Scheduler {
         _ schedule: Schedule, scheduledFor: Date, missed: Int, caughtUp: Bool, advance: Bool
     ) async {
         var sessionID: String?
-        if schedule.thread == "continue", let existing = schedule.sessionID, await store.get(existing) != nil {
+        if schedule.thread == "continue", let existing = schedule.sessionID, await store.record(existing) != nil {
             sessionID = existing
         }
         if sessionID == nil {

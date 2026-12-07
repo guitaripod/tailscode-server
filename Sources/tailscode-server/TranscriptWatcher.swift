@@ -22,7 +22,7 @@ actor TranscriptWatcher {
     /// The tail stops itself once the last SSE subscriber disconnects.
     func ensureTail(sessionID: String) async {
         guard !tailing.contains(sessionID) else { return }
-        let transcriptID = await store.get(sessionID)?.claudeSessionID ?? sessionID
+        let transcriptID = await store.record(sessionID)?.claudeSessionID ?? sessionID
         guard let path = await index.path(for: transcriptID) else { return }
         tailing.insert(sessionID)
         Task {

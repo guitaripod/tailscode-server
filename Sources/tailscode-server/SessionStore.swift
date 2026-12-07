@@ -48,7 +48,7 @@ final class Broadcaster: @unchecked Sendable {
 }
 
 actor SessionStore {
-    private var sessions: [String: Session] = [:]
+    private let sessions: SessionShelf
     private var order: [String] = []
     private var broadcasters: [String: Broadcaster] = [:]
     private var hubTap: (@Sendable (String, BridgeEvent) -> Void)?
@@ -311,7 +311,13 @@ actor SessionStore {
         self.runner = runner
         self.defaults = defaults
         self.storeURL = storeURL
-        writer = StoreWriter(url: storeURL)
+        let writer = StoreWriter(url: storeURL)
+        self.writer = writer
+        sessions = SessionShelf(read: { id in
+            let messages = Self.healed(StoreWriter.messages(of: id, besides: storeURL))
+            writer.noteRead(id, messages)
+            return messages
+        })
         self.projectsDir = projectsDir
         journalURL = TurnJournal.url(besides: storeURL)
         journal = TurnJournal.load(from: journalURL)
@@ -319,11 +325,16 @@ actor SessionStore {
         marks = MarksLedger.load(
             from: Self.marksURL(for: storeURL), legacySaved: Self.savedURL(for: storeURL))
         let stored = Self.loadStored(from: storeURL)
-        for session in stored {
-            sessions[session.id] = session
+        for session in stored.sessions {
+            if stored.filed.contains(session.id) {
+                sessions.placeShelved(session)
+                if Self.staysInMemory(session) { _ = sessions[session.id] }
+            } else {
+                sessions[session.id] = session
+            }
             order.append(session.id)
         }
-        writer.noteLoaded(stored)
+        writer.noteLoaded(stored.filed)
         let restored = Self.restoredQueues(journal: &journal, sessions: sessions)
         sharedQueues = restored.items
         pausedQueues = Set(restored.ids)
@@ -334,12 +345,12 @@ actor SessionStore {
     /// Brings the journaled queues back, all of them paused: after a restart or a crash nothing
     /// runs unattended, and the clients offer Resume. A queue whose session is gone is dropped.
     private static func restoredQueues(
-        journal: inout TurnJournal, sessions: [String: Session]
+        journal: inout TurnJournal, sessions: SessionShelf
     ) -> (items: [String: [HeldQueueItem]], ids: [String], rewritten: Bool) {
         var items: [String: [HeldQueueItem]] = [:]
         var changed = false
         for (id, queue) in journal.queues.sorted(by: { $0.key < $1.key }) {
-            guard sessions[id] != nil, !queue.items.isEmpty else {
+            guard sessions.contains(id), !queue.items.isEmpty else {
                 journal.queues[id] = nil
                 changed = true
                 continue
@@ -359,7 +370,7 @@ actor SessionStore {
         lastWords: [String: String] = [:], agentDates: [String: Date] = [:]
     ) -> [SessionSummary] {
         order.compactMap { id -> SessionSummary? in
-            guard let session = sessions[id] else { return nil }
+            guard let session = sessions.peek(id) else { return nil }
             var summary = session.summary
             let claudeID = session.claudeSessionID ?? session.id
             // A turn this bridge is running IS liveness, regardless of transcript recency: a
@@ -407,8 +418,18 @@ actor SessionStore {
 
     func get(_ id: String) -> Session? { sessions[id] }
 
+    /// The session's record, without its messages when they are on the shelf: for what the
+    /// conversation is (its ids, folder, title), never what was said in it.
+    func record(_ id: String) -> Session? { sessions.peek(id) }
+
     /// The conversations with ACP agents, whose only transcript is this store.
-    func agentConversations() -> [Session] { sessions.values.filter { $0.agent != nil } }
+    func agentConversations() -> [Session] {
+        sessions.records.filter { $0.agent != nil }.map { record in
+            var session = record
+            session.messages = sessions.messages(of: record.id)
+            return session
+        }
+    }
 
     // MARK: - An agent's own copy
 
@@ -435,7 +456,7 @@ actor SessionStore {
     }
 
     func agentCopyMoved(_ id: String, to date: Date) -> Bool {
-        sessions[id].map { agentCopyMoved($0, to: date) } ?? false
+        sessions.peek(id).map { agentCopyMoved($0, to: date) } ?? false
     }
 
     /// Takes the dates the agents list for their conversations. A date stamped just after a turn
@@ -448,11 +469,11 @@ actor SessionStore {
                 agentTurnClosedAt[id] = nil
                 continue
             }
-            guard let agentID = sessions[id]?.agentSessionID, let date = dates[agentID],
-                date > (sessions[id]?.agentSyncedAt ?? .distantPast),
+            guard let agentID = sessions.peek(id)?.agentSessionID, let date = dates[agentID],
+                date > (sessions.peek(id)?.agentSyncedAt ?? .distantPast),
                 date.timeIntervalSince(closed) <= Self.agentSettleWindow
             else { continue }
-            sessions[id]?.agentSyncedAt = date
+            sessions.edit(id) { $0.agentSyncedAt = date }
             absorbed = true
         }
         if absorbed { persist() }
@@ -541,8 +562,8 @@ actor SessionStore {
     /// are set aside, and the agent puts the files it changed since back as they were. Nothing
     /// is dropped yet. A second revert further back replaces the first.
     func revert(_ id: String, to messageID: String) async -> RevertOutcome {
-        guard let agent = sessions[id]?.agent else {
-            return sessions[id] == nil ? .unknownSession : .refused(Self.cannotRevert)
+        guard let agent = sessions.peek(id)?.agent else {
+            return !sessions.contains(id) ? .unknownSession : .refused(Self.cannotRevert)
         }
         guard let rewinder = await rewinder(for: agent) else { return .refused(Self.cannotRevert) }
         guard let session = sessions[id] else { return .unknownSession }
@@ -601,8 +622,8 @@ actor SessionStore {
         guard let session = sessions[id],
             revert.map({ standing in session.messages.contains { $0.id == standing.messageID } }) ?? true
         else { return false }
-        sessions[id]?.revert = revert
-        sessions[id]?.agentSyncedAt = Date()
+        sessions.edit(id) { $0.revert = revert }
+        sessions.edit(id) { $0.agentSyncedAt = Date() }
         persist()
         broadcaster(for: id).send(.revert(revert))
         return true
@@ -648,9 +669,9 @@ actor SessionStore {
         } catch {
             return
         }
-        guard sessions[id]?.revert == revert, !holdsMessages(id) else { return }
+        guard sessions.peek(id)?.revert == revert, !holdsMessages(id) else { return }
         if undone {
-            sessions[id]?.revert = nil
+            sessions.edit(id) { $0.revert = nil }
             persist()
             broadcaster(for: id).send(.revert(nil))
         } else {
@@ -718,8 +739,8 @@ actor SessionStore {
     /// Claude session ids already represented by a stored session, plus transcripts the user
     /// deleted — both are excluded from transcript discovery.
     func excludedTranscriptIDs() -> (claimed: Set<String>, hidden: Set<String>) {
-        var claimed = Set(sessions.keys)
-        for session in sessions.values {
+        var claimed = Set(sessions.ids)
+        for session in sessions.records {
             if let claudeID = session.claudeSessionID { claimed.insert(claudeID) }
             if let priors = session.priorClaudeSessionIDs { claimed.formUnion(priors) }
             if let agentID = session.agentSessionID { claimed.insert(agentID) }
@@ -807,7 +828,7 @@ actor SessionStore {
     /// whatever the agent answers, so it is asked once and not waited on; asked while a turn
     /// runs it would race the agent's own naming of the conversation, so it waits for the turn.
     private func writeNameBack(_ id: String, _ title: String) {
-        guard let agent = sessions[id]?.agent, let theirs = sessions[id]?.agentSessionID else { return }
+        guard let agent = sessions.peek(id)?.agent, let theirs = sessions.peek(id)?.agentSessionID else { return }
         guard openTurns[id] == nil else {
             namesOwed[id] = title
             return
@@ -921,8 +942,9 @@ actor SessionStore {
     /// The store session whose conversation lives in the given CLI transcript, if any — the id
     /// clients address; a discovered transcript is addressed by its own id.
     func sessionID(forClaudeID claudeID: String) -> String? {
-        if sessions[claudeID] != nil { return claudeID }
-        for (id, session) in sessions {
+        if sessions.contains(claudeID) { return claudeID }
+        for session in sessions.records {
+            let id = session.id
             if session.claudeSessionID == claudeID { return id }
             if session.priorClaudeSessionIDs?.contains(claudeID) == true { return id }
         }
@@ -971,9 +993,9 @@ actor SessionStore {
     func send(_ id: String, request: SendRequest, features: [String]? = nil) -> SendOutcome {
         autoContinues[id] = 0
         cooldowns[id] = nil
-        guard sessions[id] != nil else { return .unknownSession }
-        if let features, sessions[id]?.claudeSessionID == nil, sessions[id]?.clientFeatures == nil {
-            sessions[id]?.clientFeatures = features
+        guard sessions.contains(id) else { return .unknownSession }
+        if let features, sessions.peek(id)?.claudeSessionID == nil, sessions.peek(id)?.clientFeatures == nil {
+            sessions.edit(id) { $0.clientFeatures = features }
         }
         if let features {
             if features.contains(Self.clientFeaturePermissions) {
@@ -1003,10 +1025,10 @@ actor SessionStore {
     /// The way of working a message asks an agent's conversation to go on in. It is the
     /// conversation's from then on, for this message and every one after it, queued ones too.
     private func chooseMode(_ id: String, _ request: SendRequest) {
-        guard let mode = request.mode, !mode.isEmpty, sessions[id]?.mode != mode else { return }
-        let withAgent = sessions[id]?.agent != nil || request.model.flatMap(Self.agentID(inModel:)) != nil
+        guard let mode = request.mode, !mode.isEmpty, sessions.peek(id)?.mode != mode else { return }
+        let withAgent = sessions.peek(id)?.agent != nil || request.model.flatMap(Self.agentID(inModel:)) != nil
         guard withAgent else { return }
-        sessions[id]?.mode = mode
+        sessions.edit(id) { $0.mode = mode }
         persist()
     }
 
@@ -1247,7 +1269,7 @@ actor SessionStore {
         broadcaster(for: id).send(event)
         mirrorLiveTurn(id, event)
         let now = Date()
-        let title: String? = if case .status("running") = event { sessions[id]?.title } else { nil }
+        let title: String? = if case .status("running") = event { sessions.peek(id)?.title } else { nil }
         toCard { await $0.noteEvent(event, sessionID: id, now: now, title: title) }
     }
 
@@ -1450,7 +1472,7 @@ actor SessionStore {
     private func setBackgroundWork(_ id: String, _ carried: BackgroundWork?) {
         guard carriedWork[id] != carried else { return }
         if carried == nil, carriedWork[id] != nil {
-            lastWorkEnd[sessions[id]?.claudeSessionID ?? id] = Date()
+            lastWorkEnd[sessions.peek(id)?.claudeSessionID ?? id] = Date()
         }
         carriedWork[id] = carried
         publish(id, .background(carried))
@@ -1568,6 +1590,7 @@ actor SessionStore {
     /// reading and the decision — so the decision is checked again on the same actor step it is
     /// carried out, and a process a turn has since claimed is left exactly where it is.
     func reapIdleProcesses(now: Date = Date()) async {
+        shelveIdleConversations()
         settleQuietWork(now: now)
         await reapIdleAgents(now: now)
         await endWedgedTurns(now: now)
@@ -1641,11 +1664,11 @@ actor SessionStore {
     /// already uses. The person reads it in the chat; the model does not — what the model reads
     /// is written into the task's output file, which is where the harness sends it.
     private func note(_ id: String, _ text: String) {
-        guard sessions[id] != nil else { return }
+        guard sessions.contains(id) else { return }
         let message = Message(
             id: UUID().uuidString, role: .assistant, parts: [.text(text)], createdAt: Date())
         sessions[id]?.messages.append(message)
-        sessions[id]?.updatedAt = Date()
+        sessions.edit(id) { $0.updatedAt = Date() }
         broadcaster(for: id).send(.messageUpserted(message))
         persist()
     }
@@ -1729,6 +1752,38 @@ actor SessionStore {
         }
     }
 
+    /// How long a conversation's messages stay in memory after the last time anything asked for
+    /// them.
+    static let shelfIdle: Duration = .seconds(600)
+
+    /// Puts back on the shelf the messages of every conversation nothing has asked for lately and
+    /// nothing is working in, once the copy on disk is the one held here, and hands what that
+    /// freed back to the system.
+    func shelveIdleConversations(idle: Duration = SessionStore.shelfIdle) {
+        var shelvedAny = false
+        for id in sessions.idle(for: idle) where !isHoldingConversation(id) {
+            guard let session = sessions.peek(id), !Self.staysInMemory(session),
+                writer.release(id, holding: session.messages)
+            else { continue }
+            sessions.shelve(id)
+            shelvedAny = true
+        }
+        if shelvedAny { MemoryRelief.returnFreedPages() }
+    }
+
+    /// A conversation with an ACP agent is never shelved. Its only transcript is this store, so
+    /// every search and every work ledger reads all of them, and they are few and small beside
+    /// the Claude Code conversations, whose own transcripts answer those questions.
+    private static func staysInMemory(_ session: Session) -> Bool { session.agent != nil }
+
+    /// Something is working in the conversation or about to: a turn, a process, an agent, a
+    /// rewind, a title being written, prompts waiting.
+    private func isHoldingConversation(_ id: String) -> Bool {
+        holdsMessages(id) || openTurns[id] != nil || processes[id] != nil
+            || agentConnections[id] != nil || titlingInFlight.contains(id)
+            || pendingPrompts[id]?.isEmpty == false || sharedQueues[id]?.isEmpty == false
+    }
+
     /// Every process, ended gently. The way out at shutdown: a bridge that leaves its children
     /// behind leaves conversations nothing can reach.
     func shutdownProcesses() async {
@@ -1775,7 +1830,7 @@ actor SessionStore {
     /// has closed so the line lands after what the turn had said.
     func workEnded(_ event: ReliefEvent) async {
         guard event.kind == "ended" || event.kind == "out-of-memory", let label = event.label,
-            let id = sessions[label] != nil ? label : sessions.keys.first(where: { WorkGroups.leafName($0) == label })
+            let id = sessions.contains(label) ? label : sessions.ids.first(where: { WorkGroups.leafName($0) == label })
         else { return }
         reliefBriefs[id] = Warden.brief(event)
         for _ in 0..<25 where openTurns[id] != nil {
@@ -1974,7 +2029,7 @@ actor SessionStore {
     func sendScheduled(_ id: String, text: String, model: String?, effort: String?, quiet: Bool)
         -> SendOutcome
     {
-        guard sessions[id] != nil else { return .unknownSession }
+        guard sessions.contains(id) else { return .unknownSession }
         autoContinues[id] = 0
         if pausedQueues.remove(id) != nil { publishQueue(id) }
         let runner = quiet ? text + Self.quietNote : text
@@ -2013,7 +2068,7 @@ actor SessionStore {
 
     /// The launch with the expert's brief added, for a conversation that is an expert's task.
     private func withBrief(_ launch: ClaudeLaunch, for id: String) async -> ClaudeLaunch {
-        guard launch.appendix == nil, let expert = sessions[id]?.expertID, let provider = briefProvider else {
+        guard launch.appendix == nil, let expert = sessions.peek(id)?.expertID, let provider = briefProvider else {
             return launch
         }
         var briefed = launch
@@ -2035,19 +2090,23 @@ actor SessionStore {
     }
 
     func sendExpertTask(_ id: String, text: String, model: String?, effort: String?) -> SendOutcome {
-        guard sessions[id] != nil else { return .unknownSession }
+        guard sessions.contains(id) else { return .unknownSession }
         return accept(id, display: text, runnerPrompt: text, files: [], model: model, effort: effort)
     }
 
     func summary(_ id: String) -> SessionSummary? {
-        guard sessions[id] != nil else { return nil }
+        guard sessions.contains(id) else { return nil }
         return list().first { $0.id == id }
     }
 
     /// Every conversation that is a task of `expertID`, newest first.
     func expertTasks(_ expertID: String) -> [ExpertTaskInfo] {
-        sessions.values.filter { $0.expertID == expertID }
-            .map(taskInfo)
+        sessions.records.filter { $0.expertID == expertID }
+            .map { record in
+                var session = record
+                session.messages = sessions.messages(of: record.id)
+                return taskInfo(session)
+            }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
@@ -2081,7 +2140,7 @@ actor SessionStore {
         for pid in pids {
             for ancestor in ProcessTree.ancestors(of: pid, in: table) {
                 if let id = owners[ancestor] {
-                    return BenchHolder(sessionID: id, title: sessions[id]?.title, pid: pid)
+                    return BenchHolder(sessionID: id, title: sessions.peek(id)?.title, pid: pid)
                 }
             }
         }
@@ -2105,7 +2164,7 @@ actor SessionStore {
     /// whose first part is an agent here, or that is the conversation's own agent's already,
     /// keeps its name, so a model of another agent is still refused as one.
     func agentModel(_ model: String?, in id: String) async -> String? {
-        guard let model, let agent = sessions[id]?.agent,
+        guard let model, let agent = sessions.peek(id)?.agent,
             let named = Self.agentID(inModel: model), named != agent
         else { return model }
         if await agentService?.isAgent(named) == true { return model }
@@ -2259,7 +2318,7 @@ actor SessionStore {
             let connection = agentConnections[id]
             var words = (error as? AcpFailure)?.description ?? String(describing: error)
             if (error as? AcpFailure)?.isAuthRequired == true {
-                let name = sessions[id]?.agentName ?? agent
+                let name = sessions.peek(id)?.agentName ?? agent
                 await agentService?.noteSignedOut(agent, failure: words)
                 words = Self.signedOutWords(name)
             } else if let running, await followsAgentRun(id, turn, on: running, failure: words) {
@@ -2281,7 +2340,7 @@ actor SessionStore {
     ) async -> Bool {
         guard agentQuestions[id] == nil, agentPromptWaiters[id] == nil,
             agentPromptTurns[id] == turn.began, openTurns[id]?.startedAt == turn.began,
-            let agentSessionID = sessions[id]?.agentSessionID, await connection.isRunning,
+            let agentSessionID = sessions.peek(id)?.agentSessionID, await connection.isRunning,
             let watch = await runWatch(for: turn.agent),
             await watch.run(in: agentSessionID) == .going,
             agentPromptTurns[id] == turn.began, openTurns[id]?.startedAt == turn.began
@@ -2354,8 +2413,8 @@ actor SessionStore {
     /// A way of working the agent does not offer was asked for: the conversation stays in the
     /// one it is in, and says so.
     private func forgetUnknownMode(_ id: String, _ mode: String, staysIn current: String?) {
-        guard sessions[id]?.mode == mode else { return }
-        sessions[id]?.mode = current
+        guard sessions.peek(id)?.mode == mode else { return }
+        sessions.edit(id) { $0.mode = current }
         persist()
     }
 
@@ -2406,8 +2465,8 @@ actor SessionStore {
                 detail: nil)
         }
         let name = await service.displayName(agent)
-        if sessions[id]?.agentName != name {
-            sessions[id]?.agentName = name
+        if sessions.peek(id)?.agentName != name {
+            sessions.edit(id) { $0.agentName = name }
             persist()
         }
         let connection = AcpConnection(
@@ -2446,7 +2505,7 @@ actor SessionStore {
     ) async throws -> AcpSessionFacts {
         try await connection.start()
         _ = try await connection.initialize()
-        if let prior = sessions[id]?.agentSessionID {
+        if let prior = sessions.peek(id)?.agentSessionID {
             do {
                 return try await connection.reopen(
                     sessionID: await agentSessionToResume(id, prior), directory: directory,
@@ -2456,7 +2515,7 @@ actor SessionStore {
             } catch {
                 needsBrief.insert(id)
             }
-        } else if let source = sessions[id]?.agentForkOf {
+        } else if let source = sessions.peek(id)?.agentForkOf {
             if let branch = await branchAgentSession(id, of: source, on: connection, directory: directory) {
                 return branch
             }
@@ -2467,7 +2526,7 @@ actor SessionStore {
         }
         let facts = try await connection.newSession(
             directory: directory, signingInWith: method, note: note)
-        sessions[id]?.agentSessionID = facts.sessionID
+        sessions.edit(id) { $0.agentSessionID = facts.sessionID }
         persist()
         return facts
     }
@@ -2482,8 +2541,8 @@ actor SessionStore {
             let branch = try? await connection.fork(
                 sessionID: await agentSessionToResume(id, source), directory: directory)
         else { return nil }
-        sessions[id]?.agentSessionID = branch.sessionID
-        sessions[id]?.agentForkOf = nil
+        sessions.edit(id) { $0.agentSessionID = branch.sessionID }
+        sessions.edit(id) { $0.agentForkOf = nil }
         persist()
         return branch
     }
@@ -2500,7 +2559,7 @@ actor SessionStore {
     }
 
     private func agentSessionToResume(_ id: String, _ agentSession: String) async -> String {
-        guard let agent = sessions[id]?.agent, let agentSessionResolver else { return agentSession }
+        guard let agent = sessions.peek(id)?.agent, let agentSessionResolver else { return agentSession }
         return await agentSessionResolver(agentSession, agent)
     }
 
@@ -2570,7 +2629,7 @@ actor SessionStore {
     /// opencode from `plan` to `build`). True when the update was that and nothing else.
     private func noteSessionNews(_ id: String, _ params: [String: Any]) -> Bool {
         if let commands = AgentCommand.listed(in: params) {
-            if let agent = sessions[id]?.agent, let service = agentService {
+            if let agent = sessions.peek(id)?.agent, let service = agentService {
                 Task { await service.noteCommands(agent, commands) }
             }
             return true
@@ -2582,8 +2641,8 @@ actor SessionStore {
         guard let mode = AcpConnection.modeMoved(in: params) else { return false }
         agentSessionFacts[id]?.currentMode = mode
         agentChoices[id]?.mode = mode
-        if sessions[id]?.mode != mode {
-            sessions[id]?.mode = mode
+        if sessions.peek(id)?.mode != mode {
+            sessions.edit(id) { $0.mode = mode }
             persist()
         }
         return true
@@ -2594,10 +2653,10 @@ actor SessionStore {
     /// agent may say it after its turn has closed.
     private func noteAgentUsage(_ id: String, used: Int, size: Int, costUSD: Double?) {
         agentWindows[id] = AgentWindow(used: used, size: size, measuredAt: Date())
-        guard sessions[id]?.lastTokens != used || (costUSD != nil && sessions[id]?.lastCostUSD != costUSD)
+        guard sessions.peek(id)?.lastTokens != used || (costUSD != nil && sessions.peek(id)?.lastCostUSD != costUSD)
         else { return }
-        sessions[id]?.lastTokens = used
-        if let costUSD, costUSD > 0 { sessions[id]?.lastCostUSD = costUSD }
+        sessions.edit(id) { $0.lastTokens = used }
+        if let costUSD, costUSD > 0 { sessions.edit(id) { $0.lastCostUSD = costUSD } }
         persist()
     }
 
@@ -2617,7 +2676,7 @@ actor SessionStore {
         fold(id, translator.result(stopReason: stopReason, failure: failure))
         if openTurns[id]?.startedAt == started { closeTurn(id, fallback: nil) }
         let now = Date()
-        sessions[id]?.agentSyncedAt = now
+        sessions.edit(id) { $0.agentSyncedAt = now }
         agentTurnClosedAt[id] = now
         writeOwedName(id)
     }
@@ -2777,7 +2836,7 @@ actor SessionStore {
     /// and an agent whose asking the bridge passes on. Any other is given leave at once, which is
     /// how the bridge has always run its agents.
     private func agentAskedPermission(_ id: String, _ connection: AcpConnection, _ ask: AcpAsk) async {
-        let agent = sessions[id]?.agent ?? ""
+        let agent = sessions.peek(id)?.agent ?? ""
         let passesOn = await agentService?.passesOnPermissions(agent) ?? false
         let said = ask.params["toolCall"] as? [String: Any] ?? [:]
         guard passesOn, showsPermissionCards.contains(id), agentConnections[id] === connection,
@@ -2789,8 +2848,8 @@ actor SessionStore {
         }
         agentPermissions[id, default: []].append(held)
         publishPermissions(id)
-        let name = sessions[id]?.agentName ?? agent
-        let title = sessions[id]?.title ?? ""
+        let name = sessions.peek(id)?.agentName ?? agent
+        let title = sessions.peek(id)?.title ?? ""
         let pusher = devicePusher
         Task { await pusher.pushPermission(sessionID: id, title: title, agent: name, ask: held.card) }
     }
@@ -2842,7 +2901,7 @@ actor SessionStore {
     /// Gives a held request its answer: the agent's own option for it, or the nearest it offered
     /// (an agent with no standing yes takes `always` as this once).
     func answerPermission(_ id: String, ask askID: String, decision: String) async -> PermissionOutcome {
-        guard sessions[id] != nil else { return .unknownSession }
+        guard sessions.contains(id) else { return .unknownSession }
         guard PermissionAsk.decisions.contains(decision) else { return .unknownDecision }
         guard let index = agentPermissions[id]?.firstIndex(where: { $0.card.id == askID }),
             let held = agentPermissions[id]?.remove(at: index)
@@ -3206,7 +3265,7 @@ actor SessionStore {
 
     /// Starts the head of the queue when nothing is running and nothing holds the queue back.
     private func drainQueueIfIdle(_ id: String) {
-        guard !holdsMessages(id), !pausedQueues.contains(id), sessions[id] != nil,
+        guard !holdsMessages(id), !pausedQueues.contains(id), sessions.contains(id),
             let head = popQueueHead(id)
         else { return }
         startQueued(id, head)
@@ -3216,7 +3275,7 @@ actor SessionStore {
     /// Idempotent on the client's id: an item already queued, or one that already started, is
     /// answered with the current snapshot and changes nothing.
     func enqueue(_ id: String, request: EnqueueRequest) -> EnqueueOutcome {
-        guard sessions[id] != nil else { return .unknownSession }
+        guard sessions.contains(id) else { return .unknownSession }
         let itemID = request.id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !itemID.isEmpty else { return .invalid("An item needs an id.") }
         let kind = request.kind ?? QueuedItem.promptKind
@@ -3253,7 +3312,7 @@ actor SessionStore {
     /// Changes a queued item's words, model or effort. An item that has started, or is gone, can
     /// no longer be changed.
     func editQueued(_ id: String, itemID: String, request: EditQueuedRequest) -> QueueChangeOutcome {
-        guard sessions[id] != nil else { return .unknownSession }
+        guard sessions.contains(id) else { return .unknownSession }
         guard var queue = sharedQueues[id], let index = queue.firstIndex(where: { $0.item.id == itemID })
         else { return .alreadyStarted }
         if let text = request.text { queue[index].item.text = text }
@@ -3267,7 +3326,7 @@ actor SessionStore {
     /// Takes an item out of the queue. Cancelling what is already gone is fine, so a retry is
     /// safe; cancelling what has started is not.
     func cancelQueued(_ id: String, itemID: String) -> QueueChangeOutcome {
-        guard sessions[id] != nil else { return .unknownSession }
+        guard sessions.contains(id) else { return .unknownSession }
         guard var queue = sharedQueues[id], let index = queue.firstIndex(where: { $0.item.id == itemID })
         else {
             return startedQueueIDs[id]?.contains(itemID) == true
@@ -3281,7 +3340,7 @@ actor SessionStore {
 
     /// Lets a held queue run again, starting its head when the session is idle.
     func resumeQueue(_ id: String) -> QueueChangeOutcome {
-        guard sessions[id] != nil else { return .unknownSession }
+        guard sessions.contains(id) else { return .unknownSession }
         if pausedQueues.remove(id) != nil { publishQueue(id) }
         drainQueueIfIdle(id)
         return .changed(queueSnapshot(id))
@@ -3304,9 +3363,9 @@ actor SessionStore {
     /// answered, but a restart would kill it all the same.
     func turnsInFlight(activeClaudeIDs: Set<String>) async -> Int {
         var busy = Set<String>()
-        for id in inFlight { busy.insert(sessions[id]?.claudeSessionID ?? id) }
+        for id in inFlight { busy.insert(sessions.peek(id)?.claudeSessionID ?? id) }
         for (id, process) in processes where await !process.liveTasks.isEmpty {
-            busy.insert(sessions[id]?.claudeSessionID ?? id)
+            busy.insert(sessions.peek(id)?.claudeSessionID ?? id)
         }
         return busy.union(activeClaudeIDs).count
     }
@@ -3331,7 +3390,7 @@ actor SessionStore {
     /// report in a turn of its own.
     func carriesWork(claudeSessionID: String, within seconds: TimeInterval) -> Bool {
         let carrying = carriedWork.keys.contains { id in
-            (sessions[id]?.claudeSessionID ?? id) == claudeSessionID
+            (sessions.peek(id)?.claudeSessionID ?? id) == claudeSessionID
         }
         if carrying { return true }
         guard let ended = lastWorkEnd[claudeSessionID] else { return false }
@@ -3560,7 +3619,7 @@ actor SessionStore {
     private func cooldownLifted(_ id: String, generation: Int) {
         guard cooldowns[id] != nil, (autoContinues[id] ?? 0) == generation else { return }
         cooldowns[id] = nil
-        guard !inFlight.contains(id), sessions[id] != nil else { return }
+        guard !inFlight.contains(id), sessions.contains(id) else { return }
         autoContinues[id] = generation + 1
         inFlight.insert(id)
         startTurn(
@@ -3633,7 +3692,7 @@ actor SessionStore {
         let bootedAt = MachineUptime.bootedAt()
         let records = journal.turns.values.sorted { $0.startedAt < $1.startedAt }
         for record in records {
-            guard sessions[record.sessionID] != nil else {
+            guard sessions.contains(record.sessionID) else {
                 clearJournal(record.sessionID)
                 continue
             }
@@ -3664,8 +3723,8 @@ actor SessionStore {
     /// press of it was refused. The record is the promise that a decision is still owed; once the
     /// decision has been carried out, however the turn ended, the promise is kept.
     private func settleResumedInterruption(_ id: String) {
-        guard sessions[id]?.interruption?.isResumed == true else { return }
-        sessions[id]?.interruption = nil
+        guard sessions.peek(id)?.interruption?.isResumed == true else { return }
+        sessions.edit(id) { $0.interruption = nil }
         persist()
         broadcaster(for: id).send(.interrupted(nil))
     }
@@ -3821,7 +3880,7 @@ actor SessionStore {
         resumeInterrupted(id)
     }
 
-    func interruption(_ id: String) -> Interruption? { sessions[id]?.interruption }
+    func interruption(_ id: String) -> Interruption? { sessions.peek(id)?.interruption }
 
     /// Picks an interrupted turn back up.
     ///
@@ -4204,13 +4263,21 @@ actor SessionStore {
         try? data.write(to: url, options: .atomic)
     }
 
-    private static func loadStored(from url: URL) -> [Session] {
-        guard let stored = StoreWriter.load(from: url) else { return [] }
-        return stored.map { session in
-            var healed = session
-            healed.messages = dedupedByID(session.messages).map(seamAsSystem)
-            return healed
+    /// The index of the store, each conversation that has a file of its own left on the shelf.
+    /// One without a file (written before the store was split) carries its messages in the index.
+    private static func loadStored(from url: URL) -> (sessions: [Session], filed: Set<String>) {
+        guard let index = StoreWriter.loadIndex(from: url) else { return ([], []) }
+        let sessions = index.sessions.map { entry in
+            var session = entry
+            if !index.filed.contains(entry.id) { session.messages = healed(entry.messages) }
+            return session
         }
+        return (sessions, index.filed)
+    }
+
+    /// Messages as an earlier bridge may have stored them, with what it got wrong put right.
+    private static func healed(_ messages: [Message]) -> [Message] {
+        dedupedByID(messages).map(seamAsSystem)
     }
 
     /// A seam an earlier bridge stored as the assistant's answer, moved to the role the transcript
@@ -4406,10 +4473,10 @@ actor SessionStore {
         persistTask = nil
         guard pendingWrite else { return }
         pendingWrite = false
-        let (snapshot, generation) = storeSnapshot()
+        let snapshot = storeSnapshot()
         let writer = self.writer
         writeInFlight = true
-        Task.detached(priority: .utility) { writer.write(snapshot, generation: generation) }
+        Task.detached(priority: .utility) { writer.write(snapshot) }
     }
 
     /// The store on disk before this call returns: a session created, adopted, forked, renamed,
@@ -4432,15 +4499,16 @@ actor SessionStore {
     }
 
     private func writeNow() {
-        let (snapshot, generation) = storeSnapshot()
-        writer.write(snapshot, generation: generation)
+        writer.write(storeSnapshot())
     }
 
     /// The sessions as they stand, numbered so that a write of an older snapshot that finishes
     /// late never replaces a newer one on disk.
-    private func storeSnapshot() -> ([Session], Int) {
+    private func storeSnapshot() -> StoreSnapshot {
         storeGeneration += 1
-        return (order.compactMap { sessions[$0] }, storeGeneration)
+        return StoreSnapshot(
+            sessions: order.compactMap { sessions.peek($0) }, shelved: sessions.shelved,
+            generation: storeGeneration)
     }
 }
 

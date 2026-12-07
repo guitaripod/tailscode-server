@@ -206,6 +206,12 @@ await store.installHubTap { id, event in
 let observer = ObserverLoop(index: index, store: store, hub: hub)
 Task { await observer.run() }
 Task { await hub.runHeartbeats() }
+Task.detached {
+    while true {
+        try? await Task.sleep(for: .seconds(60))
+        if await index.dropIdleFolds() { MemoryRelief.returnFreedPages() }
+    }
+}
 // Before anything is served: decide what became of every turn that was open when this process last
 // stopped. A client that connects first would otherwise be told a cut-off conversation is idle.
 let journaled = await store.journaledSessions()
@@ -292,7 +298,7 @@ await scheduler.observe {
 await expertStore.start()
 registerExpertRoutes(router, experts: expertStore)
 registerTerminalRoutes(router, hall: terminalHall) { id in
-    if let directory = await store.get(id)?.directory { return directory }
+    if let directory = await store.record(id)?.directory { return directory }
     return await index.session(id)?.directory
 }
 let editLedger = EditLedger(root: URL(fileURLWithPath: projectsDir))

@@ -269,7 +269,7 @@ func registerRoutes(
     waitMax: TimeInterval = 10800
 ) {
     @Sendable func adoptIfNeeded(_ id: String) async {
-        guard await store.get(id) == nil else { return }
+        guard await store.record(id) == nil else { return }
         if let discovered = await index.session(id) {
             _ = await store.adopt(discovered)
         } else if let found = await conversations?.conversation(id) {
@@ -629,7 +629,7 @@ func registerRoutes(
         let id = context.parameters.get("id") ?? ""
         let untilSettled = request.uri.queryParameters.get("until") == "settled"
         await adoptIfNeeded(id)
-        guard await store.get(id) != nil else {
+        guard await store.record(id) != nil else {
             return jsonResponse(["error": "not found"], status: .notFound)
         }
         await watcher.ensureTail(sessionID: id)
@@ -921,7 +921,7 @@ func registerRoutes(
         }
         guard let session = request.uri.queryParameters.get("session") else { return nil }
         let id = String(session)
-        if let directory = await store.get(id)?.directory { return directory }
+        if let directory = await store.record(id)?.directory { return directory }
         return await index.session(id)?.directory
     }
 
@@ -1059,7 +1059,7 @@ func registerRoutes(
 
     router.get("sessions/:id/spend") { _, context in
         let id = context.parameters.get("id") ?? ""
-        let claudeID = (await store.get(id))?.claudeSessionID ?? id
+        let claudeID = (await store.record(id))?.claudeSessionID ?? id
         var found = await index.path(for: claudeID)
         if found == nil { found = await index.path(for: id) }
         guard let path = found,
@@ -1118,7 +1118,7 @@ func registerRoutes(
         let id = context.parameters.get("id") ?? ""
         let transcripts = await store.ownedTranscriptIDs(id)
         var copies = showsAgentSessions(request) ? await store.agentCopies(of: id) : []
-        if await store.get(id) == nil, await conversations?.row(id) != nil { copies = [id] }
+        if await store.record(id) == nil, await conversations?.row(id) != nil { copies = [id] }
         await store.delete(id)
         for transcript in transcripts where await index.contains(transcript) {
             await store.hideTranscript(transcript)
@@ -1321,7 +1321,7 @@ func registerRoutes(
         }
         await adoptIfNeeded(id)
         body.model = await store.agentModel(body.model, in: id)
-        let claudeID = (await store.get(id))?.claudeSessionID ?? id
+        let claudeID = (await store.record(id))?.claudeSessionID ?? id
         if await !store.recentRunnerActivity(claudeSessionID: claudeID, within: 45),
             await index.isWriting(
                 claudeID, within: 30,
@@ -1361,7 +1361,7 @@ func registerRoutes(
     router.get("sessions/:id/queue") { _, context in
         let id = context.parameters.get("id") ?? ""
         await adoptIfNeeded(id)
-        guard await store.get(id) != nil else {
+        guard await store.record(id) != nil else {
             return jsonResponse(["error": "not found"], status: .notFound)
         }
         return jsonResponse(await store.queueSnapshot(id))
@@ -1411,7 +1411,7 @@ func registerRoutes(
         if let conversations, let theirs = await agentSession(of: id, store: store, conversations: conversations) {
             return jsonResponse(await conversations.subagents(of: theirs.session, running: theirs.running))
         }
-        let claudeID = (await store.get(id))?.claudeSessionID ?? id
+        let claudeID = (await store.record(id))?.claudeSessionID ?? id
         return jsonResponse(await index.subagents(for: claudeID))
     }
 
@@ -1424,7 +1424,7 @@ func registerRoutes(
             }
             return jsonResponse(SubagentTranscript(id: agentID, messages: messages))
         }
-        let claudeID = (await store.get(id))?.claudeSessionID ?? id
+        let claudeID = (await store.record(id))?.claudeSessionID ?? id
         guard let messages = await index.subagentMessages(sessionID: claudeID, agentID: agentID)
         else {
             return jsonResponse(["error": "not found"], status: .notFound)
@@ -1437,7 +1437,7 @@ func registerRoutes(
         let caster = await store.broadcaster(for: id)
         let (subscriberID, stream) = caster.subscribe()
         await watcher.ensureTail(sessionID: id)
-        let claudeID = (await store.get(id))?.claudeSessionID ?? id
+        let claudeID = (await store.record(id))?.claudeSessionID ?? id
         let running: Bool
         if await store.hasRunnerTurnInFlight(claudeSessionID: claudeID) {
             running = true

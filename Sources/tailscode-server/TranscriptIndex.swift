@@ -48,6 +48,7 @@ actor TranscriptIndex {
     private var pathByID: [String: String] = [:]
     private var folds: [String: FoldState] = [:]
     private var foldOrder: [String] = []
+    private var foldTouchedAt: [String: ContinuousClock.Instant] = [:]
     private var foldTasks: [String: Task<FoldState?, Never>] = [:]
     private static let foldCacheLimit = 24
     private var lastScanAt: ContinuousClock.Instant?
@@ -982,9 +983,7 @@ actor TranscriptIndex {
             folds[path] = state
             touchFold(path)
         } else {
-            folds[path] = nil
-            foldOrder.removeAll { $0 == path }
-            foldTasks[path] = nil
+            dropFold(path)
         }
         return state
     }
@@ -1019,11 +1018,34 @@ actor TranscriptIndex {
     private func touchFold(_ path: String) {
         foldOrder.removeAll { $0 == path }
         foldOrder.append(path)
+        foldTouchedAt[path] = .now
         while foldOrder.count > Self.foldCacheLimit {
-            let evicted = foldOrder.removeFirst()
-            folds[evicted] = nil
-            foldTasks[evicted] = nil
+            dropFold(foldOrder[0])
         }
+    }
+
+    private func dropFold(_ path: String) {
+        folds[path] = nil
+        foldTasks[path] = nil
+        foldTouchedAt[path] = nil
+        foldOrder.removeAll { $0 == path }
+    }
+
+    /// How long a transcript's fold is kept after the last time anything read it.
+    static let foldIdle: Duration = .seconds(600)
+
+    /// Lets go of the folds nothing has read within `idle`, and says whether it let go of any. A
+    /// fold of a long conversation holds tens of megabytes, and one read once an hour ago is
+    /// cheaper to fold again than to keep; a conversation that is moving is read every few seconds
+    /// and never goes.
+    @discardableResult
+    func dropIdleFolds(idle: Duration = TranscriptIndex.foldIdle) -> Bool {
+        let now = ContinuousClock.now
+        let idlePaths = foldOrder.filter { path in
+            foldTouchedAt[path].map { now - $0 >= idle } ?? true
+        }
+        idlePaths.forEach(dropFold)
+        return !idlePaths.isEmpty
     }
 
     static let activityWindow: TimeInterval = 180
