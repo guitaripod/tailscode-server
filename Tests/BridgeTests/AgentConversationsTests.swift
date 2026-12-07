@@ -163,6 +163,27 @@ struct AgentConversationsTests {
         await machine.cleanUp()
     }
 
+    @Test("An agent a workflow fanned out is named by its label and seated under the call that started the run, so its card fills")
+    func seatsWorkflowAgentsUnderTheirCall() async throws {
+        var chats = threeChats
+        chats["lib-kid"] = conversation(
+            "inline: live-chat-core", at: "2026-12-03T11:00:00.000Z",
+            turns: [turn("t1", "build it", "built")])
+        let machine = try await LibraryMachine(chats)
+        let kid = AgentChild(
+            id: "lib-kid", parent: "lib-a", kind: "general", startedAt: nil,
+            workflow: AgentWorkflowTag(run: "wf_1", call: "call_b63", label: "live-chat-core"))
+        await machine.conversations.use { _ in ScriptedFamily(found: [kid]) }
+        await machine.conversations.refresh(newestOnly: false)
+        let agent = try #require(await machine.conversations.subagents(of: "lib-a", running: false).first)
+        #expect(agent.title == "live-chat-core" && agent.agentType == SubagentSummary.workflowAgentType)
+        #expect(agent.toolUseID == "call_b63" && agent.runID == "wf_1")
+        let wire = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(agent)) as? [String: Any])
+        #expect(wire["toolUseID"] as? String == "call_b63" && wire["runID"] as? String == "wf_1")
+        await machine.cleanUp()
+    }
+
     @Test("A subagent started while the list is watched is placed by the next look at the newest page, and never shows as a chat")
     func placesANewSubagentOnTheNewestPage() async throws {
         let machine = try await LibraryMachine(threeChats)

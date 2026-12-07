@@ -91,6 +91,17 @@ struct AgentChild: Sendable, Equatable {
     /// The kind of subagent, as the agent names it (`general`, `explore`).
     var kind: String?
     var startedAt: Date?
+    /// The workflow run that fanned it out, when one did.
+    var workflow: AgentWorkflowTag? = nil
+}
+
+/// What a workflow runtime wrote on a session it started for one of its agents: the run, the
+/// tool call that started the run, which is the call a client seats the agent under, and the
+/// agent's own label.
+struct AgentWorkflowTag: Sendable, Equatable {
+    var run: String
+    var call: String?
+    var label: String?
 }
 
 /// What a session runs on, as the agent's own record says it.

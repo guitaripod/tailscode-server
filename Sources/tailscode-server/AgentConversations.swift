@@ -43,6 +43,7 @@ actor AgentConversations {
         var parent: String
         var kind: String?
         var startedAt: Date?
+        var workflow: AgentWorkflowTag? = nil
     }
 
     /// A conversation's history read from its agent, and the date of the copy that was read.
@@ -465,7 +466,8 @@ actor AgentConversations {
             setting: listed.setting ?? setting ?? held?.setting)
         if let child {
             subagents[listed.id] = Subagent(
-                row: row, parent: child.parent, kind: child.kind, startedAt: child.startedAt)
+                row: row, parent: child.parent, kind: child.kind, startedAt: child.startedAt,
+                workflow: child.workflow)
             guard rows.removeValue(forKey: listed.id) != nil else { return false }
             histories[listed.id] = nil
             dropName(listed.id)
@@ -492,9 +494,10 @@ actor AgentConversations {
             .map { held in
                 let active = running && now.timeIntervalSince(held.row.updatedAt) < Self.subagentQuiet
                 return SubagentSummary(
-                    id: held.row.id, title: held.row.title ?? "Agent", agentType: held.kind,
-                    updatedAt: held.row.updatedAt, active: active, completed: !active,
-                    startedAt: held.startedAt)
+                    id: held.row.id, title: held.workflow?.label ?? held.row.title ?? "Agent",
+                    agentType: held.workflow == nil ? held.kind : SubagentSummary.workflowAgentType,
+                    toolUseID: held.workflow?.call, updatedAt: held.row.updatedAt, active: active,
+                    completed: !active, runID: held.workflow?.run, startedAt: held.startedAt)
             }
     }
 

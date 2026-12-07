@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.56.1 — 2026-12-07
+
+- An opencode workflow shows its agents again. The agents a workflow fans out now sit on its card in the chat, each under its own name with what it is doing, instead of the card saying "no agents yet" for the whole run. Since the apps began reaching opencode through this server, its workflow agents were listed without the run they belong to, so no app could place them.
+
 ## 1.56.0 — 2026-12-07
 
 - Restart now, from the apps: a server can be restarted without waiting for its machine to go quiet, so a machine too busy to ever be idle no longer needs a terminal to restart it. Whatever was running stops and is picked back up by itself once the server is back, with the model told it was cut off and what had landed. Pressed again within half an hour, the turns are left for you to pick up, since that press is most likely getting away from the turns themselves. A restart already waiting for quiet can be told to go now.

@@ -428,6 +428,9 @@ struct AgentActivity: Sendable {
 }
 
 struct SubagentSummary: Codable, Sendable, Equatable {
+    /// The type a client reads as an agent a workflow run fanned out, whichever harness ran it.
+    static let workflowAgentType = "workflow-subagent"
+
     var id: String
     var title: String
     var agentType: String?

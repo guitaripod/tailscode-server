@@ -217,6 +217,25 @@ struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily, AgentRunWatch {
         var agent: String?
         var time: Time?
         var model: Model?
+        var metadata: Metadata?
+
+        struct Metadata: Decodable {
+            struct Workflow: Decodable {
+                var run: String?
+                var call: String?
+                var label: String?
+            }
+
+            var workflow: Workflow?
+        }
+
+        /// The run that fanned the session out, as opencode's workflow tool tags its children.
+        var workflow: AgentWorkflowTag? {
+            guard let tag = metadata?.workflow, let run = tag.run, !run.isEmpty else { return nil }
+            return AgentWorkflowTag(
+                run: run, call: tag.call.flatMap { $0.isEmpty ? nil : $0 },
+                label: tag.label.flatMap { $0.isEmpty ? nil : $0 })
+        }
 
         /// The model spelled the way opencode names it over ACP, provider first, and the variant
         /// the session is set to. Nil for a session that has not run on anything yet.
@@ -230,7 +249,8 @@ struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily, AgentRunWatch {
         var child: AgentChild? {
             guard let parentID, !parentID.isEmpty else { return nil }
             return AgentChild(
-                id: id, parent: parentID, kind: agent, startedAt: time?.created.map(OpencodeAPI.date))
+                id: id, parent: parentID, kind: agent, startedAt: time?.created.map(OpencodeAPI.date),
+                workflow: workflow)
         }
     }
 

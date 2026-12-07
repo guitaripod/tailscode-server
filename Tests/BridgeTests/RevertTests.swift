@@ -645,6 +645,9 @@ struct OpencodeAPITests {
             "GET /api/session?limit=1000&cursor=abc",
             """
             {"data":[{"id":"ses_late","parentID":"ses_kid","model":{"id":"kimi-k2","providerID":""}},
+            {"id":"ses_wf","parentID":"ses_root","agent":"general","metadata":{"workflow":{"run":"wf_1",
+            "name":"inline","label":"live-chat-core","index":2,"call":"call_b63","phase":"Core"}}},
+            {"id":"ses_untagged","parentID":"ses_root","metadata":{"workflow":{"run":""}}},
             {"id":"ses_new","model":{"id":""}}],"cursor":{"next":"def"}}
             """)
         script.answer("GET /api/session?limit=1000&cursor=def", "{\"data\":[],\"cursor\":{\"next\":\"def\"}}")
@@ -655,7 +658,12 @@ struct OpencodeAPITests {
                     id: "ses_kid", parent: "ses_root", kind: "general",
                     startedAt: Date(timeIntervalSince1970: 1_796_396_441.593)),
                 AgentChild(id: "ses_late", parent: "ses_kid", kind: nil, startedAt: nil),
-            ])
+                AgentChild(
+                    id: "ses_wf", parent: "ses_root", kind: "general", startedAt: nil,
+                    workflow: AgentWorkflowTag(run: "wf_1", call: "call_b63", label: "live-chat-core")),
+                AgentChild(id: "ses_untagged", parent: "ses_root", kind: nil, startedAt: nil),
+            ],
+            "a child opencode's workflow tool tagged carries its run, the call that started it and its label")
         #expect(script.asked.count == 3)
         let record = try await script.rewinder.record()
         #expect(
