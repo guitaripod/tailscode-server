@@ -51,6 +51,7 @@ func startExternalIdleSweep(index: TranscriptIndex, store: SessionStore) {
     }
 }
 
+MemoryRelief.tuneAllocator()
 if WorkEntry.isRequest(CommandLine.arguments) { WorkEntry.run() }
 
 if BridgeVersion.isVersionRequest(CommandLine.arguments) {
