@@ -578,6 +578,13 @@ install_service_macos() {
   local plist="$HOME/Library/LaunchAgents/$LABEL.plist"
   if [ -f "$plist" ] && [ "$MODE" = "install" ] && [ -z "${BRIDGE_FORCE_SERVICE:-}" ]; then
     say "keeping the existing $LABEL"
+    # Registering an unchanged plist again is what makes macOS list the job as background activity
+    # it has not seen before, with a Login Items notification. The entry launchd already holds is
+    # the same one: kickstart runs the program this install put in place without registering it.
+    if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+      kickstart_service
+      return 0
+    fi
   else
     mkdir -p "$HOME/Library/LaunchAgents"
     cat >"$plist" <<EOF
@@ -626,8 +633,7 @@ restart_service() {
   fi
   if [ "$(uname -s)" = "Darwin" ]; then
     if launchctl list | grep -q "$LABEL"; then
-      say "restarting $LABEL"
-      launchctl kickstart -k "gui/$(id -u)/$LABEL" >>"$LOG" 2>&1 || fail "restart failed"
+      kickstart_service
       return 0
     fi
   elif systemctl --user is-enabled "$UNIT" >/dev/null 2>&1; then
@@ -636,6 +642,12 @@ restart_service() {
     return 0
   fi
   say "no service manages this bridge — start it again yourself"
+}
+
+# Runs the program a loaded job already starts, leaving its registration in Login Items as it is.
+kickstart_service() {
+  say "restarting $LABEL"
+  launchctl kickstart -k "gui/$(id -u)/$LABEL" >>"$LOG" 2>&1 || fail "restart failed"
 }
 
 TAILSCALE=""

@@ -184,7 +184,10 @@ recording_service_shims() {
   local name
   for name in systemctl loginctl launchctl; do
     shim "$name" "echo \"$name \$*\" >>'$SERVICE_LOG'
-case \"\$*\" in *is-active*|*is-enabled*) exit 1;; esac"
+case \"\$*\" in
+  *is-active*|*is-enabled*) exit 1;;
+  *print*) [ -n \"\${LAUNCHD_LOADED:-}\" ] || exit 1;;
+esac"
   done
 }
 
@@ -488,6 +491,13 @@ if [ "$(uname -s)" = Linux ]; then
 else
   check "a new machine: the service carries the server's own name" \
     grep -Fq "<string>com.guitaripod.tailscode-server</string>" "$HOME_DIR/Library/LaunchAgents/com.guitaripod.tailscode-server.plist"
+  # A plist macOS has already registered is Login Items it announces once; registering the same
+  # one again reads as a new background item and raises the notification a second time.
+  rm -f "$SERVICE_LOG"
+  ENV_EXTRA="LAUNCHD_LOADED=1" HOME_STATE=1 BASE="" PORT="" install
+  check "a re-run over a loaded job: the launchd entry is kept, not registered again" \
+    bash -c "grep -Fxq 'launchctl kickstart -k gui/$(id -u)/com.guitaripod.tailscode-server' '$SERVICE_LOG' && ! grep -Fq 'launchctl bootstrap' '$SERVICE_LOG'"
+  expect_has "$OUT" "keeping the existing com.guitaripod.tailscode-server" "a re-run: the existing service is kept"
 fi
 
 # An install the way an installer from before the rename left it: the folder, the program, the
