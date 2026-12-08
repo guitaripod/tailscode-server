@@ -433,4 +433,33 @@ import Testing
         #expect(stamped[0].pinned == true)
         #expect(stamped[1].pinned == false)
     }
+
+    private func ended(_ kind: String, _ id: String) -> ReliefEvent {
+        ReliefEvent(
+            at: Date(), kind: kind, label: id, bytes: 8 << 30, processes: 12,
+            machineStall: 61, workStall: 40)
+    }
+
+    @Test func theServerPinsAChatWhoseWorkItEnded() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = makeStore(root)
+        let chat = await store.create(CreateRequest(title: "Chat", model: nil, effort: nil))
+        await store.workEnded(ended("ended", chat.id))
+        let stamped = await store.stampingMarks(await store.list())
+        let row = try #require(stamped.first { $0.id == chat.id })
+        #expect(row.pinned == true)
+        #expect(row.pinnedAt != nil)
+    }
+
+    @Test func workEndedForAnotherReasonLeavesTheChatWhereItWas() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = makeStore(root)
+        let chat = await store.create(CreateRequest(title: "Chat", model: nil, effort: nil))
+        await store.workEnded(ended("abandoned", chat.id))
+        await store.workEnded(ended("not-ours", chat.id))
+        let stamped = await store.stampingMarks(await store.list())
+        #expect(stamped.first { $0.id == chat.id }?.pinned == false)
+    }
 }

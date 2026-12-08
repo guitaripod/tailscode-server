@@ -214,12 +214,14 @@ final class Warden: @unchecked Sendable {
         guard event.kind != "out-of-memory" else {
             return "⏹ This chat's work was ended by the machine: everything the server's chats were running "
                 + "reached the limit on their memory together (\(size(event.bytes ?? 0))), and this chat asked "
-                + "for more. Nothing else was stopped. Send a message to go on from where it was."
+                + "for more. Nothing else was stopped. Send a message to go on from where it was. The chat is "
+                + "pinned until you unpin it."
         }
         return "⏹ Ended this chat's work to keep the machine answering: it stalled on memory "
             + "\(Int(max(event.machineStall, event.workStall).rounded()))% of the time, and this chat's "
             + "\(event.processes ?? 0) processes held \(size(event.bytes ?? 0)), the most of any chat here. "
-            + "Nothing else was stopped. Send a message to go on from where it was."
+            + "Nothing else was stopped. Send a message to go on from where it was. The chat is pinned until "
+            + "you unpin it."
     }
 
     /// What the model reads at the head of the next message in that conversation.

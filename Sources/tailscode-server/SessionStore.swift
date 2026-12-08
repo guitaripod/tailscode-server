@@ -1826,13 +1826,15 @@ actor SessionStore {
     private var reliefBriefs: [String: String] = [:]
 
     /// The server ended a conversation's processes to keep the machine answering. The model is
-    /// told at its next message and the person in the chat, once the turn the processes carried
-    /// has closed so the line lands after what the turn had said.
+    /// told at its next message, the person in the chat, once the turn the processes carried has
+    /// closed so the line lands after what the turn had said, and the chat is pinned so the place
+    /// to go on from is at the top of every list until they say otherwise.
     func workEnded(_ event: ReliefEvent) async {
         guard event.kind == "ended" || event.kind == "out-of-memory", let label = event.label,
             let id = sessions.contains(label) ? label : sessions.ids.first(where: { WorkGroups.leafName($0) == label })
         else { return }
         reliefBriefs[id] = Warden.brief(event)
+        applyMarks(id, MarkChange(pinned: true), updatedAt: nil)
         for _ in 0..<25 where openTurns[id] != nil {
             try? await Task.sleep(for: .milliseconds(200))
         }

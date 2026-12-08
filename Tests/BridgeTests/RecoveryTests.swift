@@ -361,6 +361,7 @@ struct ReliefJudgeTests {
             machineStall: 61.4, workStall: 12)
         #expect(Warden.notice(event).contains("61% of the time"))
         #expect(Warden.notice(event).contains("37 processes held 14.2 GB"))
+        #expect(Warden.notice(event).contains("pinned until you unpin it"))
         #expect(Warden.brief(event).contains("14.2 GB"))
         #expect(Warden.size(640 << 20) == "640 MB")
     }

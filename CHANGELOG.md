@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## Unreleased
+
+- A chat whose work the server ended to keep the machine answering is now pinned to the top of the list, so the place to go on from is where you look first. The notice in the chat says so, and the pin stays until you unpin it.
+
 ## 1.59.0 — 2026-12-08
 
 - Uses a fraction of the memory. Chats you are not using stay on disk and load when you open one, so a machine with hundreds of conversations idles at a few hundred megabytes less, often under 200 MB instead of around a gigabyte.
