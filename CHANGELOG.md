@@ -4,6 +4,13 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.59.0 — 2026-12-08
+
+- Uses a fraction of the memory. Chats you are not using stay on disk and load when you open one, so a machine with hundreds of conversations idles at a few hundred megabytes less, often under 200 MB instead of around a gigabyte.
+- Starts answering almost at once after a restart: it no longer reads every past conversation before the first request.
+- Opening a very long chat no longer makes memory jump by gigabytes for a moment, and memory freed after searches and long chats now goes back to the system.
+- Less work while nothing is happening, most noticeably on a Mac.
+
 ## 1.58.0 — 2026-12-07
 
 - Finer control over your cores. "Leave my fast cores free" can now lend agents some of your fast cores while you're here, counted from the last one, so the first ones always stay yours. "Use every core while I'm away" offers more times, from 1 minute to 2 hours, and you choose whether locking the screen counts as leaving and whether a film or game keeping the screen awake counts as you being there (on desktops that can tell the two apart).
