@@ -10,13 +10,13 @@ private struct AgentMachine {
     let store: SessionStore
     let agents: AgentService
 
-    init(proved: Bool = true) async throws {
+    init(proved: Bool = true, fixture fixtureName: String = "fake-acp-agent.py") async throws {
         root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("agent-tests-\(UUID().uuidString)", isDirectory: true)
         let agentsDirectory = root.appendingPathComponent("agents")
         try FileManager.default.createDirectory(at: agentsDirectory, withIntermediateDirectories: true)
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/fake-acp-agent.py").path
+            .appendingPathComponent("Fixtures/\(fixtureName)").path
         var ledger = AgentLedger()
         ledger.added = ["fake"]
         ledger.custom["fake"] = AgentLedger.CustomAgent(
@@ -263,6 +263,21 @@ struct AgentTurnTests {
         #expect(rows.map(\.id) == ["fast", "deep"])
         #expect(rows.allSatisfy { $0.provider == "fake" && $0.providerName == "Fake" && $0.agent })
         #expect(rows.first?.variants == ["low", "high"])
+        await machine.cleanUp()
+    }
+
+    @Test("Each model is listed with its own levels, not the levels of the model the proof opened on")
+    func modelLevelsPerModel() async throws {
+        let machine = try await AgentMachine(proved: false, fixture: "fake-effort-models-agent.py")
+        _ = try await machine.agents.check("fake")
+        let rows = await machine.agents.modelRows()
+        #expect(rows.map(\.id) == ["fast", "deep", "plain", "bare"])
+        #expect(rows.map(\.variants) == [
+            ["low", "high", "default"],
+            ["low", "medium", "high", "xhigh", "max", "default"],
+            ["none", "high", "max", "default"],
+            nil,
+        ])
         await machine.cleanUp()
     }
 

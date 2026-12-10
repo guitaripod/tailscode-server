@@ -521,6 +521,32 @@ actor AcpConnection {
         return Self.updated(session, by: data)
     }
 
+    /// The thinking levels each model takes, read by walking the session's model list. An agent
+    /// whose levels differ by model re-lists them on every switch — opencode answers with the new
+    /// model's own choices — so one session alone would lend every model the levels of whichever
+    /// model it opened on: a ladder offering max where the model takes only high, and hiding the
+    /// medium or xhigh it does take. A model whose reply names no level takes none, which is an
+    /// answer and not a gap. The session is handed back on the model it opened on, and an agent
+    /// naming one model, offering no model option, or ignoring a switch answers nothing, so the
+    /// list it opened with stands rather than a half-read one.
+    func levelLists(for session: AcpSessionFacts) async -> [String: [String]] {
+        guard session.modelOption != nil, session.models.count > 1
+        else { return [:] }
+        var levels: [String: [String]] = [:]
+        var walking = session
+        for model in session.models {
+            guard let stepped = try? await setModel(model.id, facts: walking),
+                stepped.currentModel == model.id
+            else { return [:] }
+            levels[model.id] = stepped.efforts.map(\.id)
+            walking = stepped
+        }
+        if let opened = session.currentModel {
+            _ = try? await setModel(opened, facts: walking)
+        }
+        return levels
+    }
+
     /// A session's choices after a setting changed, read from the reply's config options. A reply
     /// that lists none leaves them as they were.
     static func updated(_ session: AcpSessionFacts, by data: Data) -> AcpSessionFacts {

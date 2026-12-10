@@ -617,7 +617,7 @@ actor AgentService {
             probe.models = session.models
             probe.currentModel = session.currentModel
             probe.efforts = session.efforts
-            probe.modelEfforts = session.modelEfforts.isEmpty ? nil : session.modelEfforts
+            probe.modelEfforts = await Self.levelsByModel(session, on: connection)
             probe.modes = session.modes
             probe.currentMode = session.currentMode
             probe.commands = await Self.commandsSaid(by: connection)
@@ -635,6 +635,20 @@ actor AgentService {
         await connection.close()
         ledger.probes[id] = probe
         save()
+    }
+
+    /// The levels each model takes, per model where the agent can say so: one it names itself
+    /// through the old pairing ids is taken at its word, and one that re-lists its choices on a
+    /// model switch is walked (``AcpConnection/levelLists(for:)``), so every row in `/agents/models`
+    /// carries the ladder that model really runs at rather than the ladder of the model the proof
+    /// session happened to open on. Nil, not an empty list, where nothing was said: the agent's
+    /// own list is then the only word there is.
+    private static func levelsByModel(
+        _ session: AcpSessionFacts, on connection: AcpConnection
+    ) async -> [String: [String]]? {
+        if !session.modelEfforts.isEmpty { return session.modelEfforts }
+        let levels = await connection.levelLists(for: session)
+        return levels.isEmpty ? nil : levels
     }
 
     private func classify(_ id: String, failure: AcpFailure, text: String, facts: AcpAgentFacts) -> String {
