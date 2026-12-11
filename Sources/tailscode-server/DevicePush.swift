@@ -115,6 +115,24 @@ struct DeviceRegistration: Codable, Sendable {
     var rules: DeviceRules?
 }
 
+/// `POST /push/device/badge`: the chats a device's icon counts, each with when its newest news
+/// came — CodingAgentKit's `StandingNotices`.
+struct StandingNoticesRequest: Codable, Sendable {
+    struct Chat: Codable, Sendable {
+        var id: String
+        var since: Date
+    }
+
+    var token: String
+    var chats: [Chat]
+}
+
+struct StandingNoticesAnswer: Codable, Sendable {
+    var ok: Bool
+    var known: Bool
+    var withdraw: [String]
+}
+
 struct DeviceRegisterRequest: Codable, Sendable {
     var token: String
     var environment: String
@@ -178,11 +196,15 @@ actor DevicePusher {
     /// anywhere takes its alert down on every device that still shows it. Not kept across a
     /// restart: the phone's own check against the read mark is the backstop.
     private var alerted: [String: [String: Date]] = [:]
+    /// What each device's icon counts, kept on disk beside the devices so a restart still sets the
+    /// number right.
+    private var badges: BadgeLedger
     private static let alertedPerDevice = 200
     private static let heldMaxAge: TimeInterval = 7 * 86400
     private static let heldPerDevice = 50
 
     private static let silentInterval: TimeInterval = 300
+    private static let apnsLimit = 4096
     private static let registrationMaxAge: TimeInterval = 30 * 86400
     private static let pruneReasons: Set<String> = [
         "BadDeviceToken", "DeviceTokenNotForTopic", "TopicDisallowed",
@@ -194,6 +216,12 @@ actor DevicePusher {
         self.desks = desks
         devices = Self.load(from: devicesURL)
         held = Self.loadHeld(from: devicesURL.map(Self.heldURL))
+        badges = Self.loadBadges(from: devicesURL.map(Self.badgesURL))
+        badges.keep(only: Set(devices.keys))
+    }
+
+    static func badgesURL(_ devicesURL: URL) -> URL {
+        devicesURL.deletingLastPathComponent().appendingPathComponent("badges.json")
     }
 
     static func heldURL(_ devicesURL: URL) -> URL {
@@ -256,6 +284,10 @@ actor DevicePusher {
 
     func unregister(token: String) {
         alerted[token] = nil
+        if badges.knows(token) {
+            badges.forget(token)
+            persistBadges()
+        }
         if held.removeValue(forKey: token) != nil { persistHeld() }
         guard devices.removeValue(forKey: token) != nil else {
             log("unregister ignored for unknown device …\(token.suffix(8))")
@@ -368,26 +400,67 @@ actor DevicePusher {
     }
 
     /// The chats were read, or looked at on a desk: every device still showing an alert about
-    /// one of them is told, with one silent push naming them all, so it takes the alert down.
-    /// An alert sent after `now` is about news the look did not see, and stays.
+    /// one of them, or counting one on its icon, is told. A device that says what its icon counts
+    /// gets the new number in the push itself, which iOS applies without waking the app, along
+    /// with every chat it should take down; one that never said gets the plain silent push naming
+    /// the chats, which the app acts on when iOS lets it run. An alert sent after `now` is about
+    /// news the look did not see, and stays.
     func withdraw(_ sessionIDs: Set<String>, now: Date = Date()) async {
-        guard let client, !sessionIDs.isEmpty, !alerted.isEmpty else { return }
-        var due: [(DeviceRegistration, [String])] = []
-        for (token, sessions) in alerted {
+        guard let client, !sessionIDs.isEmpty, !alerted.isEmpty || !badges.devices.isEmpty else {
+            return
+        }
+        var due: [(DeviceRegistration, [String], Int?)] = []
+        var counted = false
+        for token in Set(alerted.keys).union(badges.devices.keys).sorted() {
+            let sessions = alerted[token] ?? [:]
             let read = sessions.filter { sessionIDs.contains($0.key) && $0.value <= now }.map(\.key)
-            guard !read.isEmpty else { continue }
             for id in read { alerted[token]?[id] = nil }
             if alerted[token]?.isEmpty == true { alerted[token] = nil }
+            let recounted = badges.read(token, sessionIDs, alerted: read, now: now)
+            counted = counted || recounted
             guard let device = devices[token] else { continue }
-            due.append((device, read.sorted()))
+            if recounted, let count = badges.count(token) {
+                due.append((device, badges.cleared(token), count))
+            } else if !read.isEmpty {
+                due.append((device, read.sorted(), nil))
+            }
         }
-        for (device, read) in due {
-            let payload: [String: Any] = ["aps": ["content-available": 1], "withdraw": read]
-            await fanOut(
-                payload: payload, topic: client.bundleTopic, pushType: "background", priority: "5",
-                collapseID: nil, label: "withdraw", to: [device])
+        if counted { persistBadges() }
+        for (device, read, count) in due {
+            if let count {
+                let payload: [String: Any] = [
+                    "aps": ["badge": count, "content-available": 1], "withdraw": read,
+                ]
+                await fanOut(
+                    payload: payload, topic: client.bundleTopic, pushType: "alert", priority: "10",
+                    collapseID: "badge", label: "withdraw (badge \(count))", to: [device])
+            } else {
+                let payload: [String: Any] = ["aps": ["content-available": 1], "withdraw": read]
+                await fanOut(
+                    payload: payload, topic: client.bundleTopic, pushType: "background",
+                    priority: "5", collapseID: nil, label: "withdraw", to: [device])
+            }
         }
     }
+
+    /// Takes what a device's icon counts now, answering the chats among them it should take down;
+    /// nil for a device this server does not push to.
+    func reportStanding(
+        token: String, chats: [(id: String, since: Date)], now: Date = Date()
+    ) -> [String]? {
+        guard devices[token] != nil else { return nil }
+        let before = badges.count(token)
+        let withdraw = badges.report(token: token, chats: chats, now: now)
+        persistBadges()
+        if before != badges.count(token) || !withdraw.isEmpty {
+            log(
+                "device …\(token.suffix(8)) counts \(badges.count(token) ?? 0) chat(s), \(withdraw.count) to take down")
+        }
+        return withdraw
+    }
+
+    /// What a device's icon counts, as this server keeps it — for a test.
+    func badgeCount(for token: String) -> Int? { badges.count(token) }
 
     /// The chats each device is still being shown an alert about — for a test.
     func standingAlerts(for token: String) -> Set<String> { Set((alerted[token] ?? [:]).keys) }
@@ -543,10 +616,45 @@ actor DevicePusher {
         collapseID: String?, label: String, to chosen: [DeviceRegistration]? = nil,
         about sessionID: String? = nil
     ) async {
+        let targets = chosen ?? Array(devices.values)
+        if let sessionID, pushType == "alert", targets.contains(where: { badges.knows($0.token) }) {
+            for device in targets {
+                guard
+                    let body = try? JSONSerialization.data(
+                        withJSONObject: counted(payload, for: device.token, about: sessionID))
+                else { continue }
+                await fanOut(
+                    body: body, topic: topic, pushType: pushType, priority: priority,
+                    collapseID: collapseID, label: label, to: [device], about: sessionID)
+            }
+            return
+        }
         guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
         await fanOut(
             body: body, topic: topic, pushType: pushType, priority: priority,
-            collapseID: collapseID, label: label, to: chosen, about: sessionID)
+            collapseID: collapseID, label: label, to: targets, about: sessionID)
+    }
+
+    /// An alert about `sessionID` as one device should get it: wearing the number its icon will
+    /// count once it lands, and naming as many of the chats it should take down as fit, for the
+    /// notification service to act on before the app next runs.
+    private func counted(_ payload: [String: Any], for token: String, about sessionID: String)
+        -> [String: Any]
+    {
+        guard let count = badges.count(token, adding: sessionID),
+            var aps = payload["aps"] as? [String: Any]
+        else { return payload }
+        aps["badge"] = count
+        var result = payload
+        result["aps"] = aps
+        var cleared = badges.cleared(token).filter { $0 != sessionID }
+        while !cleared.isEmpty {
+            result["withdraw"] = cleared
+            if NoticePush.size(of: result) <= Self.apnsLimit { return result }
+            cleared.removeLast()
+        }
+        result["withdraw"] = nil
+        return result
     }
 
     private func fanOut(
@@ -557,6 +665,7 @@ actor DevicePusher {
         guard let client else { return }
         let targets = chosen ?? Array(devices.values)
         var sent = 0
+        defer { if sessionID != nil, sent > 0 { persistBadges() } }
         for device in targets {
             let (status, reason) = await client.send(
                 body: body, token: device.token, environment: device.environment,
@@ -569,6 +678,7 @@ actor DevicePusher {
             log("\(label) push failed \(status) for …\(device.token.suffix(8)): \(reason ?? "no reason")")
             if Self.shouldPrune(status: status, reason: reason) {
                 devices[device.token] = nil
+                badges.forget(device.token)
                 persist()
                 log("pruned device …\(device.token.suffix(8)) (\(reason ?? "\(status)"))")
             }
@@ -585,6 +695,7 @@ actor DevicePusher {
             sessions[oldest.key] = nil
         }
         alerted[token] = sessions
+        badges.alerted(token, sessionID, now: now)
     }
 
     /// {"claude": snapshot?, "grok": snapshot?} with each key present only if
@@ -667,6 +778,26 @@ actor DevicePusher {
             return
         }
         guard let data = try? JSONCoding.encoder.encode(all) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private static func loadBadges(from url: URL?) -> BadgeLedger {
+        guard let url, let data = try? Data(contentsOf: url),
+            let ledger = try? JSONCoding.decoder.decode(BadgeLedger.self, from: data)
+        else { return BadgeLedger() }
+        return ledger
+    }
+
+    private func persistBadges() {
+        guard let devicesURL else { return }
+        let url = Self.badgesURL(devicesURL)
+        guard !badges.devices.isEmpty else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        guard let data = try? JSONCoding.encoder.encode(badges) else { return }
+        try? FileManager.default.createDirectory(
+            at: devicesURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
     }
 

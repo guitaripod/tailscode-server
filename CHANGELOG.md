@@ -4,6 +4,12 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.62.0 — 2026-12-11
+
+- Reading a chat on a desktop now clears its number from your iPhone's app icon at once, even while the app is asleep or closed. The push that takes the notification down now carries the icon's number itself, which iOS applies on its own; before, the number stayed until you next opened the app, because iOS often never wakes an app for a silent push. Needs the app's next update, which tells the server what its icon counts.
+- A notification about a chat read elsewhere is also taken down when the next notification arrives, if iOS never let the app act on the first word.
+- Remembers which notifications each device still shows across a restart, so a chat read just after an update still clears the phone.
+
 ## 1.61.0 — 2026-12-11
 
 - A chat that opened a pull request now sits in its own IN REVIEW section of the apps' chat lists until the pull request is merged or closed, and its row shows the pull request's number in a colour that says where it stands: checks running, checks failing or changes asked for, or approved and ready to merge. The server reads which chat ran `gh pr create` from the chat's own record and asks the machine's own `gh` where each pull request stands every few minutes, so a machine without `gh` signed in lists none.

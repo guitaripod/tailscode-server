@@ -1039,6 +1039,28 @@ func registerRoutes(
         return jsonResponse(["ok": true])
     }
 
+    router.post("push/device/badge") { request, _ in
+        guard hasAuth else {
+            return jsonResponse(
+                ["error": "device registration requires an authenticated bridge (BRIDGE_PASSWORD or a tailnet)"],
+                status: .forbidden)
+        }
+        guard
+            let body = try? await decodeBody(StandingNoticesRequest.self, request, limit: 128 * 1024),
+            isValidDeviceToken(body.token),
+            body.chats.allSatisfy({ !$0.id.isEmpty && $0.id.count <= 200 })
+        else {
+            return jsonResponse(["error": "bad request"], status: .badRequest)
+        }
+        guard
+            let withdraw = await store.devicePusher.reportStanding(
+                token: body.token, chats: body.chats.map { ($0.id, $0.since) })
+        else {
+            return jsonResponse(["ok": true, "known": false])
+        }
+        return jsonResponse(StandingNoticesAnswer(ok: true, known: true, withdraw: withdraw))
+    }
+
     router.get("sessions/:id/usage") { _, context in
         let id = context.parameters.get("id") ?? ""
         if let session = await store.get(id) {
