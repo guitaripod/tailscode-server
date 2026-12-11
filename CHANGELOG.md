@@ -4,10 +4,11 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
-## Unreleased
+## 1.60.0 — 2026-12-11
 
 - A chat whose work the server ended to keep the machine answering is now pinned to the top of the list, so the place to go on from is where you look first. The notice in the chat says so, and the pin stays until you unpin it.
 - Every model now offers the thinking levels it actually takes. One opencode session's levels used to stand for every model that agent fronts, so a model taking low, medium, high, xhigh and max showed the ladder of whichever model the server's proof opened on — max where it takes none, no xhigh where it does — and every level actually sent was quietly coerced to one the model does take. The dial, the filter and the chip on a queued message all read the same list.
+- Updating or reinstalling on a Mac no longer raises a new "Background Items Added" notification each time: the installer restarts the server under the login item macOS already lists instead of registering it again.
 
 ## 1.59.0 — 2026-12-08
 
