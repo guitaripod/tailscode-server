@@ -1681,7 +1681,7 @@ enum TranscriptParser {
         where trimmed.hasPrefix(marker) {
             return nil
         }
-        return trimmed
+        return ReplyStyle.strip(trimmed)
     }
 
     static func taskNotificationSummary(_ content: String) -> String? {

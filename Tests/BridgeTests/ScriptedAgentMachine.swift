@@ -44,10 +44,11 @@ struct ScriptedAgentMachine {
 
     @discardableResult
     func say(
-        _ text: String, in id: String, features: [String]? = nil, mode: String? = nil
+        _ text: String, in id: String, features: [String]? = nil, mode: String? = nil, replyStyle: String? = nil
     ) async -> SessionStore.SendOutcome {
         await store.send(
-            id, request: SendRequest(text: text, model: "\(agent)/fast", mode: mode), features: features)
+            id, request: SendRequest(text: text, model: "\(agent)/fast", mode: mode, replyStyle: replyStyle),
+            features: features)
     }
 
     func settled(_ id: String) async throws {

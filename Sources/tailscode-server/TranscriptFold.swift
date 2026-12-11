@@ -309,7 +309,8 @@ struct TranscriptFold: Sendable {
     /// reloaded (or CLI-started) session has, so parsing them here is what makes
     /// an image the user sent still render as an image tomorrow — and keeps the
     /// machine-facing "use the Read tool" line out of the chat bubble.
-    static func userParts(_ text: String) -> [Part] {
+    static func userParts(_ raw: String) -> [Part] {
+        let text = ReplyStyle.strip(raw)
         guard text.contains(Self.attachmentMarker) else { return [.text(text)] }
         var prose: [String] = []
         var files: [FileRef] = []

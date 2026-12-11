@@ -1028,6 +1028,9 @@ actor SessionStore {
             }
         }
         chooseMode(id, request)
+        if case .some(let style) = ReplyStyle.stored(request.replyStyle) {
+            sessions.edit(id) { $0.replyStyle = style }
+        }
         if pausedQueues.remove(id) != nil { publishQueue(id) }
         guard holdsMessages(id) else {
             let upload = storeAttachments(for: request, sessionID: id)
@@ -1127,8 +1130,8 @@ actor SessionStore {
         let resume = session.claudeSessionID
         let model = session.model.isEmpty ? defaults.model() : session.model
         let requestedEffort = session.effort.isEmpty ? defaults.effort() : session.effort
-        let text = queued.prompt
-        let ultracode = Self.runsUltracode(effort: requestedEffort, prompt: text)
+        let text = ReplyStyle.attach(queued.prompt, session.replyStyle)
+        let ultracode = Self.runsUltracode(effort: requestedEffort, prompt: queued.prompt)
         let effort =
             requestedEffort == Self.ultracodeEffort ? Self.ultracodeRunsAs : requestedEffort
         let fork = session.pendingFork == true
@@ -2254,7 +2257,8 @@ actor SessionStore {
             .messageUpserted(
                 Message(id: messageID, role: .assistant, parts: [.text("")], createdAt: Date())))
         let turn = AgentTurn(
-            agent: agent, began: began, prompt: queued.prompt, said: queued.displayPrompt,
+            agent: agent, began: began, prompt: ReplyStyle.attach(queued.prompt, session.replyStyle),
+            said: queued.displayPrompt,
             model: Self.agentModel(inModel: session.model),
             effort: session.effort.isEmpty ? nil : session.effort, mode: session.mode)
         Task { await self.runAgentTurn(id, turn, answering: question) }

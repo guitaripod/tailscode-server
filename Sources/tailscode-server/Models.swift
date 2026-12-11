@@ -270,6 +270,8 @@ struct Session: Codable, Sendable, Equatable {
     /// from its first request: the note a conversation starts with is fixed for its whole life,
     /// so it is written for the app that began it.
     var clientFeatures: [String]? = nil
+    /// How long the person wants replies (`ReplyStyle`), as the last message that said so set it.
+    var replyStyle: String? = nil
     /// The ACP agent this conversation is with, by id, when it is not Claude Code. Bound by the
     /// first turn that names one of the agent's models and kept: one agent cannot take over
     /// another's session.
@@ -526,6 +528,8 @@ struct SendRequest: Codable, Sendable {
     /// `plan`, `build`). One of the ids the agent's row lists; anything else is ignored.
     var mode: String?
     var attachments: [SendAttachment]?
+    /// How long the person wants replies from this message on (`ReplyStyle`); empty clears it.
+    var replyStyle: String?
 }
 
 /// `POST /sessions/:id/revert`: the person's message a conversation is wound back to.

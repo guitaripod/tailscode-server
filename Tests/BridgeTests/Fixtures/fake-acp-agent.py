@@ -165,6 +165,11 @@ def answer_prompt(request_id, session_id, text):
         end(request_id)
         update(session_id, {"sessionUpdate": "usage_update", "used": 1500, "size": 200000, "cost": {"amount": 0.5, "currency": "USD"}})
         return
+    if "WHICH STYLE" in text:
+        style = text.split("<reply-style>\n", 1)[1].split("\n</reply-style>", 1)[0] if "<reply-style>" in text else "none"
+        say(session_id, "style=" + style)
+        end(request_id)
+        return
     if "WHICH MODE" in text:
         say(session_id, "mode=%s" % sessions[session_id].get("mode", "build"))
         end(request_id)

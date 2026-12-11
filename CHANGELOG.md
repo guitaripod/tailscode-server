@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.63.0 — 2026-12-11
+
+- Tailscode's Clean can now ask the agent itself for shorter replies. The app sends how long you want replies with each message, the server keeps it as the chat's (across restarts) and hands it to Claude Code or the ACP agent after your words on every turn, so words nobody reads are never written. You never see it: every place that reads a prompt back out of a transcript takes it off, and a slash command is handed over exactly as typed. Needs the app's next update; an older app sends none and nothing changes.
+
 ## 1.62.0 — 2026-12-11
 
 - Reading a chat on a desktop now clears its number from your iPhone's app icon at once, even while the app is asleep or closed. The push that takes the notification down now carries the icon's number itself, which iOS applies on its own; before, the number stayed until you next opened the app, because iOS often never wakes an app for a silent push. Needs the app's next update, which tells the server what its icon counts.

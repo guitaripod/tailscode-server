@@ -95,7 +95,7 @@ struct AcpReplay {
     private mutating func closeUser() {
         guard let open = user else { return }
         user = nil
-        let text = open.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = ReplyStyle.strip(open.text.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !text.isEmpty || !open.parts.isEmpty else { return }
         outcome.messages.append(
             Message(
