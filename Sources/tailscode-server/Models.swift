@@ -419,6 +419,9 @@ struct SessionSummary: Codable, Sendable, Equatable {
     var lastWords: String? = nil
     /// The conversation was found in its agent's own list (see ``Session/imported``).
     var imported: Bool? = nil
+    /// The pull requests the conversation opened that GitHub has answered for, oldest first
+    /// (see ``PullLedger``). Absent where it opened none.
+    var pullRequests: [PullRequestSummary]? = nil
 }
 
 /// The agents working for one session, as a list row can describe them.

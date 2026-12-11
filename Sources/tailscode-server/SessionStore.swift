@@ -64,6 +64,7 @@ actor SessionStore {
     private var standInModel: String?
     private var marks: MarksLedger
     private var marksDirty = false
+    private var pullRequests: [String: [PullRequestSummary]] = [:]
     /// Counted, not a set: a `--fork-session` turn resumes its parent's Claude id, so parent and
     /// fork can legitimately hold the same key at once and whichever finishes first must not
     /// declare the other's turn over.
@@ -726,7 +727,29 @@ actor SessionStore {
     /// because half of a listing is transcripts the store has never adopted.
     func stampingMarks(_ summaries: [SessionSummary], now: Date = Date()) -> [SessionSummary] {
         if marks.noteListed(summaries.map(\.id), now: now) { marksDirty = true }
-        return summaries.map { marks.stamping($0, now: now) }
+        return summaries.map { summary in
+            var stamped = marks.stamping(summary, now: now)
+            stamped.pullRequests = pulls(of: summary.id)
+            return stamped
+        }
+    }
+
+    /// Takes what ``PullLedger`` last read, by transcript id.
+    func notePullRequests(_ byTranscript: [String: [PullRequestSummary]]) {
+        pullRequests = byTranscript
+    }
+
+    /// The pull requests of every transcript the conversation has written: its own id for one
+    /// found on disk, and the CLI's ids, the current and the earlier, for one the bridge keeps.
+    private func pulls(of id: String) -> [PullRequestSummary]? {
+        guard !pullRequests.isEmpty else { return nil }
+        var transcripts = [id]
+        if let session = sessions.peek(id) {
+            transcripts += [session.claudeSessionID].compactMap { $0 } + (session.priorClaudeSessionIDs ?? [])
+        }
+        var seen = Set<String>()
+        let found = transcripts.flatMap { pullRequests[$0] ?? [] }.filter { seen.insert($0.url).inserted }
+        return found.isEmpty ? nil : found
     }
 
     /// Forgets the marks of conversations nothing has listed for a month, and writes down the

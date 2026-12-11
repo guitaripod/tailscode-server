@@ -315,6 +315,11 @@ let workLedger = WorkLedger(
     stateURL: storeURL.deletingLastPathComponent().appendingPathComponent("work-ledger.json"))
 registerWorkRoutes(router, ledger: workLedger, store: store, index: index, observer: observer)
 Task { await workLedger.warm() }
+let pullLedger = PullLedger(
+    root: URL(fileURLWithPath: projectsDir),
+    stateURL: storeURL.deletingLastPathComponent().appendingPathComponent("pull-requests.json"),
+    asker: { PullScan.asker(home: NSHomeDirectory()) })
+Task { await pullLedger.run { await store.notePullRequests($0) } }
 startExternalIdleSweep(index: index, store: store)
 await store.devicePusher.setNewsCheck { id, kind, since in
     await store.stillNews(id, kind: kind, since: since)

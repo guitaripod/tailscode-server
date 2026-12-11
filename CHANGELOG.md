@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.61.0 — 2026-12-11
+
+- A chat that opened a pull request now sits in its own IN REVIEW section of the apps' chat lists until the pull request is merged or closed, and its row shows the pull request's number in a colour that says where it stands: checks running, checks failing or changes asked for, or approved and ready to merge. The server reads which chat ran `gh pr create` from the chat's own record and asks the machine's own `gh` where each pull request stands every few minutes, so a machine without `gh` signed in lists none.
+
 ## 1.60.0 — 2026-12-11
 
 - A chat whose work the server ended to keep the machine answering is now pinned to the top of the list, so the place to go on from is where you look first. The notice in the chat says so, and the pin stays until you unpin it.
