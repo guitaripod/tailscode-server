@@ -118,6 +118,92 @@ import Testing
         #expect(off.agents == allowed && off.lend == 0)
     }
 
+    /// The game a test says is running, which the test starts and ends by hand.
+    private final class FakeSteam: @unchecked Sendable {
+        private let lock = NSLock()
+        private var current: RunningGame?
+        var game: RunningGame? {
+            get { lock.withLock { current } }
+            set { lock.withLock { current = newValue } }
+        }
+    }
+
+    @Test func gameModeKeepsAgentsOnTheEfficientCoresWhileAGameRuns() async throws {
+        let allowed = (Affinity.get() ?? [0, 1, 2, 3]).sorted()
+        guard allowed.count >= 4 else { return }
+        let root = try hybridWithinReach()
+        let file = URL(fileURLWithPath: root).appendingPathComponent("cores.json")
+        let steam = FakeSteam()
+        let service = CoreService(
+            file: file, sysfs: root, members: { [] }, findGame: { steam.game },
+            gameStillRunning: { game in steam.game?.pid == game.pid })
+        let efficient = Array(allowed.suffix(max(1, allowed.count / 2)))
+        let fast = Array(allowed.prefix(allowed.count - efficient.count))
+
+        let idle = await service.setYield(true, lend: 1)
+        #expect(idle.game == MachineCores.Game(enabled: true, playing: false))
+        #expect(idle.agents == (efficient + [fast.last!]).sorted())
+
+        steam.game = RunningGame(pid: 4242, appID: "1091500", title: "Cyberpunk 2077", since: Date())
+        await service.checkGame()
+        let playing = await service.status()
+        #expect(playing.game?.playing == true && playing.game?.title == "Cyberpunk 2077")
+        #expect(playing.agents == efficient)
+
+        _ = await service.setAway(enabled: true, after: 60)
+        #expect(await service.status().agents == efficient)
+
+        steam.game = nil
+        await service.checkGame()
+        let ended = await service.status()
+        #expect(ended.game?.playing == false && ended.game?.title == nil)
+        #expect(ended.agents == (efficient + [fast.last!]).sorted())
+
+        _ = await service.setYield(false)
+        steam.game = RunningGame(pid: 7, appID: nil, title: nil, since: Date())
+        await service.checkGame()
+        #expect(await service.status().agents == efficient)
+
+        let off = await service.setGame(false)
+        #expect(off.game == MachineCores.Game(enabled: false, playing: false) && off.agents == allowed)
+        await service.checkGame()
+        #expect(await service.status().agents == allowed)
+        #expect(try String(contentsOf: file, encoding: .utf8).contains("\"game\":false"))
+
+        let again = CoreService(file: file, sysfs: root, members: { [] }, findGame: { steam.game })
+        #expect(await again.status().game?.enabled == false)
+        #expect(await again.setGame(true).agents == efficient)
+    }
+
+    @Test func steamsReaperIsTheGameAndAShellMentioningItIsNot() throws {
+        let reaper = [
+            "/home/u/.local/share/Steam/steamrt64/reaper", "SteamLaunch", "AppId=2856804401", "--",
+            "/mnt/Games/AlbaRecomp/AlbaRecomp",
+        ]
+        #expect(SteamGames.isLaunch(reaper))
+        #expect(SteamGames.appID(in: reaper) == "2856804401")
+        #expect(!SteamGames.isLaunch(["/bin/sh", "-c", "steam-launch-wrapper -- reaper SteamLaunch AppId=1 -- game"]))
+        #expect(SteamGames.title(appID: "2856804401", args: reaper, roots: []) == "AlbaRecomp")
+
+        let proton = [
+            "reaper", "SteamLaunch", "AppId=99", "--", "/steam/steam-launch-wrapper", "--", "/proton/proton",
+            "waitforexitandrun", "/games/Elden Ring/eldenring.exe", "-windowed",
+        ]
+        #expect(SteamGames.title(appID: "99", args: proton, roots: []) == "eldenring")
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("steam-\(UUID().uuidString)").path
+        let library = root + "/library"
+        try FileManager.default.createDirectory(atPath: root + "/steamapps", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: library + "/steamapps", withIntermediateDirectories: true)
+        try "\"libraryfolders\"\n{\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"\(library)\"\n\t}\n}\n"
+            .write(toFile: root + "/steamapps/libraryfolders.vdf", atomically: true, encoding: .utf8)
+        try "\"AppState\"\n{\n\t\"appid\"\t\t\"99\"\n\t\"name\"\t\t\"ELDEN RING\"\n}\n"
+            .write(toFile: library + "/steamapps/appmanifest_99.acf", atomically: true, encoding: .utf8)
+        #expect(SteamGames.title(appID: "99", args: proton, roots: [root]) == "ELDEN RING")
+        let mine = try #require(SteamGames.started(getpid()))
+        #expect(mine <= Date() && mine > Date().addingTimeInterval(-3600))
+    }
+
     @Test func aProcessorOfOneKindOffersNoAwaySwitch() async throws {
         let root = try sysfs(online: "0-3")
         let service = CoreService(file: URL(fileURLWithPath: root).appendingPathComponent("cores.json"), sysfs: root) { [] }

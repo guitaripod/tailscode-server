@@ -45,6 +45,18 @@ struct MachineCores: Codable, Sendable, Equatable {
     var lend: Int?
     /// Fast physical cores this server could lend: the most `lend` can be.
     var fastCores: Int?
+    /// Game mode: while a game Steam started runs, agents keep to the efficient cores whatever
+    /// the other switches say. Absent where the machine has nothing to yield.
+    var game: Game?
+
+    struct Game: Codable, Sendable, Equatable {
+        var enabled: Bool
+        /// A game runs right now, so agents are on the efficient cores until it ends.
+        var playing: Bool
+        /// The game's name from Steam's records, or its program's; nil when neither says.
+        var title: String?
+        var since: Date?
+    }
 
     /// Away is what the desktop says: nobody at the keyboard, mouse or pad for `after` seconds
     /// with nothing holding the screen awake, or a locked screen.
@@ -72,6 +84,10 @@ struct MachineCores: Codable, Sendable, Equatable {
 struct CoreYieldRequest: Decodable {
     let enabled: Bool?
     let lend: Int?
+}
+
+struct CoreGameRequest: Decodable {
+    let enabled: Bool
 }
 
 struct CoreAwayRequest: Decodable {
@@ -286,6 +302,7 @@ actor CoreService {
         var lend: Int?
         var awayOnLock: Bool?
         var awayHolds: Bool?
+        var game: Bool?
     }
 
     /// The choices for how long counts as away, shortest to longest; five minutes unless chosen.
@@ -306,10 +323,18 @@ actor CoreService {
     private var watching: Task<Void, Never>?
     /// Where this server last put its work; every core until it moves anything.
     private var placed: Set<Int>
+    private let findGame: @Sendable () -> RunningGame?
+    private let gameStillRunning: @Sendable (RunningGame) -> Bool
+    private var game: RunningGame?
+    private var gameWatching: Task<Void, Never>?
 
     /// `members` names the processes a choice moves; a test hands its own child so the switch
     /// never reaches the test runner's other work.
-    init(file: URL, sysfs: String = "/sys", members: (@Sendable () -> Set<Int32>)? = nil) {
+    init(
+        file: URL, sysfs: String = "/sys", members: (@Sendable () -> Set<Int32>)? = nil,
+        findGame: @escaping @Sendable () -> RunningGame? = { SteamGames.running() },
+        gameStillRunning: @escaping @Sendable (RunningGame) -> Bool = { SteamGames.stillRunning($0) }
+    ) {
         #if os(Linux)
             let cpus = CoreTopology.read(sysfs: sysfs)
         #else
@@ -318,6 +343,8 @@ actor CoreService {
         self.file = file
         self.cpus = cpus
         self.members = members ?? { Self.family() }
+        self.findGame = findGame
+        self.gameStillRunning = gameStillRunning
         allowed = Affinity.get() ?? Set(cpus.map(\.id))
         placed = allowed
         saved =
@@ -337,7 +364,64 @@ actor CoreService {
     func start() {
         Affinity.lowerPriority()
         if saved.yield, canYield { place() }
-        if canYield { watchForAway() }
+        if canYield {
+            watchForAway()
+            watchForGames()
+        }
+    }
+
+    private var gameEnabled: Bool { saved.game ?? true }
+
+    /// Looks for a game every few seconds while game mode is on: the whole process list until one
+    /// is found, then only that game's own process until it ends.
+    private func watchForGames() {
+        guard gameWatching == nil else { return }
+        gameWatching = Task { [weak self] in
+            while !Task.isCancelled, let self {
+                await self.checkGame()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    /// One look: notes a game that started or ended and moves the work if that changed where it
+    /// belongs.
+    func checkGame() async {
+        guard gameEnabled, canYield else {
+            if game != nil {
+                game = nil
+                place()
+            }
+            return
+        }
+        let known = game
+        let found: RunningGame?
+        if let known {
+            let alive = await Task.detached(priority: .utility) { [gameStillRunning] in gameStillRunning(known) }.value
+            found = alive ? known : nil
+        } else {
+            found = await Task.detached(priority: .utility) { [findGame] in findGame() }.value
+        }
+        guard found != game, gameEnabled else { return }
+        game = found
+        place()
+        if found == nil, known != nil { await checkGame() }
+    }
+
+    /// Game mode is on and a game runs, so agents keep to the efficient cores.
+    private var playing: Bool { gameEnabled && canYield && game != nil }
+
+    func setGame(_ enabled: Bool) async -> MachineCores {
+        guard canYield else { return status() }
+        saved.game = enabled
+        write()
+        if enabled {
+            await checkGame()
+        } else if game != nil {
+            game = nil
+            place()
+        }
+        return status()
     }
 
     private var awayEnabled: Bool { saved.away ?? false }
@@ -367,7 +451,8 @@ actor CoreService {
 
     /// Where this server's work belongs right now.
     private var target: Set<Int> {
-        saved.yield && canYield && !isAway ? shared : allowed
+        if playing { return efficient }
+        return saved.yield && canYield && !isAway ? shared : allowed
     }
 
     /// Keeps a line open to the desktop for as long as the server runs: tries a session every half
@@ -471,7 +556,12 @@ actor CoreService {
                     since: away ? awaySince : nil, onLock: awayOnLock, holds: awayHolds,
                     canIgnoreHolds: watch?.hearsInputOnly ?? false)
                 : nil,
-            lend: canYield ? lend : nil, fastCores: canYield ? fastPhysical.count : nil)
+            lend: canYield ? lend : nil, fastCores: canYield ? fastPhysical.count : nil,
+            game: canYield
+                ? MachineCores.Game(
+                    enabled: gameEnabled, playing: playing, title: playing ? game?.title : nil,
+                    since: playing ? game?.since : nil)
+                : nil)
     }
 
     func setYield(_ enabled: Bool?, lend: Int? = nil) -> MachineCores {

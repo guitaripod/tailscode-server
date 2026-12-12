@@ -168,6 +168,15 @@ func registerMachineRoutes(
             await cores.setAway(enabled: body.enabled, after: body.after, onLock: body.onLock, holds: body.holds))
     }
 
+    /// Game mode: while a game Steam started runs, agents keep to the efficient cores whatever the
+    /// other switches say, and go back where they were when it ends. On unless turned off.
+    router.post("cores/game") { request, _ in
+        guard let body = try? await decodeBody(CoreGameRequest.self, request) else {
+            return jsonResponse(["error": "Say what to change: {\"enabled\": true}"], status: .badRequest)
+        }
+        return jsonResponse(await cores.setGame(body.enabled))
+    }
+
     /// Times every core alone, a few seconds in all, and answers with the whole picture.
     router.post("cores/probe") { _, _ in
         jsonResponse(await cores.probe())

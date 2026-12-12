@@ -4,6 +4,11 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.64.0 — 2026-12-12
+
+- Game mode: on a machine with fast and efficient cores, agents now keep to the efficient cores while a game you started from Steam runs, whatever the other core switches say, and go back where they were when it ends. Store games and shortcuts you added both count, and the apps name the game while it runs. It is on unless you turn off "Free my fast cores while I play" under Cores in the apps (`POST /cores/game`).
+- While a game runs, being away no longer hands the agents every core, so a game played with a controller is never mistaken for an empty desk.
+
 ## 1.63.0 — 2026-12-11
 
 - Tailscode's Clean can now ask the agent itself for shorter replies. The app sends how long you want replies with each message, the server keeps it as the chat's (across restarts) and hands it to Claude Code or the ACP agent after your words on every turn, so words nobody reads are never written. You never see it: every place that reads a prompt back out of a transcript takes it off, and a slash command is handed over exactly as typed. Needs the app's next update; an older app sends none and nothing changes.
