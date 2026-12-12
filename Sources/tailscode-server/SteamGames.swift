@@ -46,14 +46,14 @@ enum SteamGames {
         return Date(timeIntervalSince1970: boot + ticks / hertz)
     }
 
-    /// A proc file's text; procfs reports every file as empty, so it is read to its end rather
-    /// than by its size.
+    /// A proc file's text through a handle; Foundation's whole-file readers trap on `/proc/stat`
+    /// in a release build (see `readProcFile`).
     private static func read(_ path: String) -> String? {
-        FileManager.default.contents(atPath: path).map { String(decoding: $0, as: UTF8.self) }
+        ProcessProbe.readProcText(path)
     }
 
     static func arguments(of pid: Int32, proc: String = "/proc") -> [String]? {
-        guard let data = FileManager.default.contents(atPath: "\(proc)/\(pid)/cmdline"), !data.isEmpty else { return nil }
+        guard let data = ProcessProbe.readProcFile("\(proc)/\(pid)/cmdline"), !data.isEmpty else { return nil }
         return data.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
     }
 

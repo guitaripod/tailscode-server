@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.64.1 — 2026-12-12
+
+- Fixes a crash the moment a Steam game started: 1.64.0 read the process list in a way that fails in the released build. Update before you play.
+
 ## 1.64.0 — 2026-12-12
 
 - Game mode: on a machine with fast and efficient cores, agents now keep to the efficient cores while a game you started from Steam runs, whatever the other core switches say, and go back where they were when it ends. Store games and shortcuts you added both count, and the apps name the game while it runs. It is on unless you turn off "Free my fast cores while I play" under Cores in the apps (`POST /cores/game`).
