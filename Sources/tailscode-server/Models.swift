@@ -141,6 +141,9 @@ struct Message: Codable, Sendable, Equatable {
     /// Priced from the same rate table the spend report uses, so a turn's own account and the
     /// conversation's total can never disagree. An estimate, and every surface says so.
     var costUSD: Double?
+    /// The effort level the turn ran at, as the agent recorded it on the turn itself, so a client
+    /// can tell what each level costs. Absent where the agent recorded none.
+    var effort: String?
     /// What this message is when nobody typed it: the harness reporting that work the agent left
     /// running has ended. The sentence still rides in the message's text for a client that knows
     /// no better; one that does draws a note between the turns instead of a prompt.

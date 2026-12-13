@@ -216,6 +216,9 @@ struct TranscriptFold: Sendable {
                 turn = Message(id: uuid, role: .assistant, parts: [], createdAt: stamp)
             }
             charge(message, at: stamp, changed: &changed)
+            if turn?.effort == nil, let effort = line["effort"] as? String, !effort.isEmpty {
+                turn?.effort = effort
+            }
             for block in blocks {
                 switch block["type"] as? String {
                 case "thinking":

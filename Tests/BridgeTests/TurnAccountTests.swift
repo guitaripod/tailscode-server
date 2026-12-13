@@ -154,3 +154,20 @@ struct ContextFootprintTests {
         #expect(turn.context?.cacheRead == 40_000)
     }
 }
+
+extension TurnAccountTests {
+    @Test("A turn carries the effort level the agent recorded on it, and a turn with none says none")
+    func turnCarriesItsEffort() {
+        let withLevel = assistant("done", at: "2026-08-16T10:00:04.000Z", id: "m1", output: 10)
+            .replacingOccurrences(of: "{\"type\":\"assistant\",", with: "{\"type\":\"assistant\",\"effort\":\"xhigh\",")
+        let messages = fold([
+            user("one", at: "2026-08-16T10:00:00.000Z"),
+            withLevel,
+            user("two", at: "2026-08-16T10:01:00.000Z"),
+            assistant("again", at: "2026-08-16T10:01:04.000Z", id: "m2", output: 10),
+        ])
+        #expect(messages.count == 4)
+        #expect(messages[1].effort == "xhigh")
+        #expect(messages[3].effort == nil)
+    }
+}

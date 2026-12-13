@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.65.0 — 2026-12-13
+
+- Each answer now says which effort level it ran at, read from Claude Code's and Oh My Pi's own records, older answers included. Tailscode uses it to show what a turn costs at each level. An older app ignores it.
+
 ## 1.64.1 — 2026-12-12
 
 - Fixes a crash the moment a Steam game started: 1.64.0 read the process list in a way that fails in the released build. Update before you play.

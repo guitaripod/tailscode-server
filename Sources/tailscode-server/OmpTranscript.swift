@@ -189,7 +189,7 @@ enum OmpTranscript {
             case "compaction":
                 reading.messages.append(seam(row))
             case "message":
-                take(row, into: &reading.messages)
+                take(row, into: &reading.messages, effort: reading.opening.thinkingLevel)
             default:
                 break
             }
@@ -229,7 +229,9 @@ enum OmpTranscript {
         }
     }
 
-    private static func take(_ row: [String: Any], into messages: inout [Message]) {
+    private static func take(
+        _ row: [String: Any], into messages: inout [Message], effort: String? = nil
+    ) {
         guard let message = row.object("message"), let role = message.text("role") else { return }
         let entry = row.text("id") ?? UUID().uuidString
         let written =
@@ -254,6 +256,7 @@ enum OmpTranscript {
             answer.usage = usage == nil ? nil : counts
             answer.context = usage == nil ? nil : counts
             answer.costUSD = usage?.object("cost")?.number("total")
+            answer.effort = effort
             answer.error = failure
             messages.append(answer)
         case "toolResult":
