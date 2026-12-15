@@ -10,7 +10,7 @@ private struct AgentMachine {
     let store: SessionStore
     let agents: AgentService
 
-    init(proved: Bool = true, fixture fixtureName: String = "fake-acp-agent.py") async throws {
+    init(proved: Bool = true, fixture fixtureName: String = "fake-acp-agent.py", legacyProbe: Bool = false) async throws {
         root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("agent-tests-\(UUID().uuidString)", isDirectory: true)
         let agentsDirectory = root.appendingPathComponent("agents")
@@ -22,11 +22,16 @@ private struct AgentMachine {
         ledger.custom["fake"] = AgentLedger.CustomAgent(
             name: "Fake", command: "python3", args: [fixture])
         if proved {
-            ledger.probes["fake"] = AgentLedger.Probe(
+            var probe = AgentLedger.Probe(
                 state: "ready", checkedAt: Date(), version: "9.9.9",
                 models: [.init(id: "fast", name: "Fast"), .init(id: "deep", name: "Deep")],
                 currentModel: "fast", efforts: [.init(id: "low", name: "Low"), .init(id: "high", name: "High")],
                 failure: nil, authMethods: [])
+            if legacyProbe {
+                probe.forksSessions = false
+                probe.modes = []
+            }
+            ledger.probes["fake"] = probe
         }
         ledger.write(to: agentsDirectory.appendingPathComponent("state.json"))
         agents = AgentService(
@@ -270,6 +275,26 @@ struct AgentTurnTests {
     func modelLevelsPerModel() async throws {
         let machine = try await AgentMachine(proved: false, fixture: "fake-effort-models-agent.py")
         _ = try await machine.agents.check("fake")
+        let rows = await machine.agents.modelRows()
+        #expect(rows.map(\.id) == ["fast", "deep", "plain", "bare"])
+        #expect(rows.map(\.variants) == [
+            ["low", "high", "default"],
+            ["low", "medium", "high", "xhigh", "max", "default"],
+            ["none", "high", "max", "default"],
+            nil,
+        ])
+        await machine.cleanUp()
+    }
+
+    @Test("A proof from before per-model levels is proved again and lists each model's own ladder")
+    func legacyProofRefreshes() async throws {
+        let machine = try await AgentMachine(
+            proved: true, fixture: "fake-effort-models-agent.py", legacyProbe: true)
+        _ = await machine.agents.report()
+        try await until(.seconds(10)) {
+            let rows = await machine.agents.modelRows()
+            return rows.count == 4
+        }
         let rows = await machine.agents.modelRows()
         #expect(rows.map(\.id) == ["fast", "deep", "plain", "bare"])
         #expect(rows.map(\.variants) == [

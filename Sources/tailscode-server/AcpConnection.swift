@@ -535,16 +535,33 @@ actor AcpConnection {
         var levels: [String: [String]] = [:]
         var walking = session
         for model in session.models {
-            guard let stepped = try? await setModel(model.id, facts: walking),
-                stepped.currentModel == model.id
+            guard let stepped = await switchSettled(to: model.id, from: walking)
             else { return [:] }
             levels[model.id] = stepped.efforts.map(\.id)
             walking = stepped
         }
         if let opened = session.currentModel {
-            _ = try? await setModel(opened, facts: walking)
+            _ = await switchSettled(to: opened, from: walking)
         }
         return levels
+    }
+
+    /// Picks a model and waits for the agent to agree it is the one picked. Some agents answer a
+    /// switch with the configuration they had a moment before (`opencode` does this now and then),
+    /// so a reply naming another model is asked again rather than read as a refusal of the whole
+    /// list. A switch that keeps naming another model is the agent ignoring model choices.
+    private func switchSettled(
+        to model: String, from session: AcpSessionFacts, attempts: Int = 3
+    ) async -> AcpSessionFacts? {
+        for attempt in 0..<attempts {
+            if let stepped = try? await setModel(model, facts: session),
+                stepped.currentModel == model
+            {
+                return stepped
+            }
+            if attempt + 1 < attempts { try? await Task.sleep(for: .milliseconds(80)) }
+        }
+        return nil
     }
 
     /// A session's choices after a setting changed, read from the reply's config options. A reply

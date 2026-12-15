@@ -201,6 +201,7 @@ actor AgentService {
 
     /// The models every ready agent offers, for `/models`.
     func modelRows() async -> [AgentModelRow] {
+        reproveStale()
         if ledger.brains.values.contains(where: { $0.kind == "local" }) {
             _ = await localBrains(refresh: false)
         }
@@ -212,13 +213,23 @@ actor AgentService {
             let models = offered.isEmpty
                 ? [AcpSessionFacts.Choice(id: Self.defaultModelID, name: name)] : offered
             return models.map { model in
-                let levels = probe.modelEfforts?[model.id] ?? efforts
+                let levels = Self.levels(for: model.id, on: probe, fallback: efforts)
                 return AgentModelRow(
                     id: model.id, name: prettyModelName(model, agent: id), provider: id,
                     providerName: name, agent: true, variants: levels.isEmpty ? nil : levels,
                     contextWindow: nil)
             }
         }.flatMap { $0 }
+    }
+
+    /// The thinking levels one model takes. A proof that read them per model answers from its own
+    /// map, and a model missing from that map is given none rather than another model's ladder;
+    /// only an agent whose models share one ladder falls back to the list the proof session gave.
+    private static func levels(
+        for model: String, on probe: AgentLedger.Probe, fallback: [String]
+    ) -> [String] {
+        guard let perModel = probe.modelEfforts, !perModel.isEmpty else { return fallback }
+        return perModel[model] ?? []
     }
 
     /// The model id that means "whatever the agent uses", for an agent that offers no choice.
@@ -641,14 +652,13 @@ actor AgentService {
     /// through the old pairing ids is taken at its word, and one that re-lists its choices on a
     /// model switch is walked (``AcpConnection/levelLists(for:)``), so every row in `/agents/models`
     /// carries the ladder that model really runs at rather than the ladder of the model the proof
-    /// session happened to open on. Nil, not an empty list, where nothing was said: the agent's
-    /// own list is then the only word there is.
+    /// session happened to open on. An empty map is an answer too — the agent offers one ladder
+    /// for every model — and tells an old proof, which stored none, from a fresh one.
     private static func levelsByModel(
         _ session: AcpSessionFacts, on connection: AcpConnection
-    ) async -> [String: [String]]? {
+    ) async -> [String: [String]] {
         if !session.modelEfforts.isEmpty { return session.modelEfforts }
-        let levels = await connection.levelLists(for: session)
-        return levels.isEmpty ? nil : levels
+        return await connection.levelLists(for: session)
     }
 
     private func classify(_ id: String, failure: AcpFailure, text: String, facts: AcpAgentFacts) -> String {
@@ -709,7 +719,8 @@ actor AgentService {
                 Task { await self.prove(id) }
                 continue
             }
-            let asksMore = probe.state == "ready" && (probe.forksSessions == nil || probe.modes == nil)
+            let asksMore = probe.state == "ready"
+                && (probe.forksSessions == nil || probe.modes == nil || probe.modelEfforts == nil)
             if asksMore || now.timeIntervalSince(probe.checkedAt) > Self.reproveAfter {
                 Task { await self.prove(id) }
             }

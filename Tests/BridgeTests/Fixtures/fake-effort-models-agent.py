@@ -58,7 +58,11 @@ def main():
                 "sessionId": session_id, "configOptions": config(session_id)}})
         elif method == "session/set_config_option":
             session_id = params.get("sessionId")
-            sessions.setdefault(session_id, {"model": "fast"})[params.get("configId")] = params.get("value")
+            state = sessions.setdefault(session_id, {"model": "fast"})
+            if params.get("configId") == "model" and params.get("value") == "plain" and not state.get("lagged"):
+                state["lagged"] = True
+            else:
+                state[params.get("configId")] = params.get("value")
             send({"jsonrpc": "2.0", "id": request_id, "result": {
                 "configOptions": config(session_id)}})
         elif request_id is not None:
