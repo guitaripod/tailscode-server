@@ -266,7 +266,7 @@ func registerRoutes(
     permissions: MachinePermissionService, hub: Hub,
     observer: ObserverLoop, defaults: MachineDefaults, hasAuth: Bool, projectsDir: String,
     tickets: FileTickets, edits: EditLedger? = nil, conversations: AgentConversations? = nil,
-    waitMax: TimeInterval = 10800
+    agents: AgentService, waitMax: TimeInterval = 10800
 ) {
     @Sendable func adoptIfNeeded(_ id: String) async {
         guard await store.record(id) == nil else { return }
@@ -1081,7 +1081,15 @@ func registerRoutes(
 
     router.get("sessions/:id/spend") { _, context in
         let id = context.parameters.get("id") ?? ""
-        let claudeID = (await store.record(id))?.claudeSessionID ?? id
+        await adoptIfNeeded(id)
+        let session = await store.record(id)
+        if let agent = session?.agent,
+            let report = await agents.spendReport(
+                for: agent, sessionID: session?.agentSessionID ?? id)
+        {
+            return jsonResponse(report)
+        }
+        let claudeID = session?.claudeSessionID ?? id
         var found = await index.path(for: claudeID)
         if found == nil { found = await index.path(for: id) }
         guard let path = found,

@@ -343,6 +343,18 @@ actor AgentService {
         await rewinder(for: id) as? any AgentRunWatch
     }
 
+    /// What a conversation with this agent has cost, read from the agent's own ledger where one
+    /// keeps its own prices. Nil for agents whose spend is already in their transcript or that
+    /// keep no priced ledger here.
+    func spendReport(for agent: String, sessionID: String) async -> SpendReport? {
+        guard let style = AgentRecipes.recipe(agent)?.rewinds else { return nil }
+        switch style {
+        case .opencodeAPI:
+            let path = OpencodeSpend.databasePath(home: home)
+            return OpencodeSpend(databasePath: path).report(sessionID: sessionID)
+        }
+    }
+
     /// Whether one copy of an agent answered when asked if it can wind conversations back.
     private struct RewindProof {
         var executable: String

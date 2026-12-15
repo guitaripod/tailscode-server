@@ -308,7 +308,7 @@ registerRoutes(
     router, store: store, index: index, watcher: watcher, updater: updater, auth: auth,
     permissions: permissions, hub: hub, observer: observer, defaults: machineDefaults, hasAuth: !password.isEmpty || tailnetGate != nil,
     projectsDir: projectsDir, tickets: fileTickets, edits: editLedger,
-    conversations: agentConversations,
+    conversations: agentConversations, agents: agentService,
     waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800)
 let workLedger = WorkLedger(
     root: URL(fileURLWithPath: projectsDir),

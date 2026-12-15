@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.67.0 — 2026-12-15
+
+- OpenCode conversations now show what the conversation cost, including DeepSeek and every other model the Claude rate table never knew: the bridge reads OpenCode's own priced ledger, folds subagent sessions into the turns that ran them, counts paid compactions and hidden calls, and reports the same dollars and token tiers OpenCode itself records. Free conversations stay unpriced.
+
 ## 1.66.0 — 2026-12-15
 
 - Every model keeps the thinking levels it really takes: an opencode switch that answers with the model before it is asked again instead of discarding the whole catalog's levels, and a machine whose proof predates per-model levels is proved again instead of lending every model its opening model's ladder. A model the walk leaves out is offered none, not another model's.

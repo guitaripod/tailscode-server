@@ -22,14 +22,16 @@ let package = Package(
                 .product(name: "TerminalHost", package: "CodingAgentKit"),
                 .product(name: "TerminalWire", package: "CodingAgentKit"),
                 "CIdleWatch",
+                "CSQLite",
             ],
             linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))]
         ),
         .target(name: "CIdleWatch"),
+        .systemLibrary(name: "CSQLite", path: "Sources/CSQLite"),
         .executableTarget(name: "claude-bridge"),
         .testTarget(
             name: "BridgeTests",
-            dependencies: ["tailscode-server"],
+            dependencies: ["tailscode-server", "CSQLite"],
             exclude: ["Fixtures"]
         ),
     ]
