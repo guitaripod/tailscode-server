@@ -76,6 +76,7 @@ actor SessionStore {
     /// Conversations with a title call out, so a second turn ending meanwhile does not send
     /// another look at the same messages.
     private var titlingInFlight: Set<String> = []
+    private var ownTitleSeen: [String: Int] = [:]
     /// Conversations whose history this process has already tried to split into chapters, so a
     /// failed split is not asked again every time the chat is read.
     private var backfillTried: Set<String> = []
@@ -861,17 +862,31 @@ actor SessionStore {
     }
 
     func rename(_ id: String, title: String) -> Bool {
+        guard sessions[id] != nil else { return false }
+        storeTitle(id, title, by: .person, custom: true, synchronously: true)
+        writeNameBack(id, title)
+        return true
+    }
+
+    @discardableResult
+    private func storeTitle(
+        _ id: String, _ title: String, by namer: Chapter.Namer,
+        autoTitled: Bool = false, agentTitled: Bool = false, custom: Bool = false,
+        titledAtTurn: Int? = nil, synchronously: Bool = false
+    ) -> Bool {
         guard var session = sessions[id] else { return false }
         let prior = session.title
         session.title = title
-        session.customTitle = true
-        let rechaptered = ChapterBook.renamed(&session, to: title, by: .person, priorTitle: prior)
+        if autoTitled { session.autoTitled = true }
+        if agentTitled { session.agentTitled = true }
+        if custom { session.customTitle = true }
+        if let titledAtTurn { session.titledAtTurn = max(session.titledAtTurn ?? 0, titledAtTurn) }
+        let rechaptered = ChapterBook.renamed(&session, to: title, by: namer, priorTitle: prior)
         sessions[id] = session
-        persistNow()
+        if synchronously { persistNow() } else { persist() }
         if rechaptered { publishChapters(id) }
-        toCard { await $0.retitle(sessionID: id, title: title) }
-        writeNameBack(id, title)
-        return true
+        if prior != title { toCard { await $0.retitle(sessionID: id, title: title) } }
+        return rechaptered
     }
 
     /// Writes the name a person gave a hosted agent's conversation where the agent keeps its
@@ -917,6 +932,7 @@ actor SessionStore {
     /// busy, keeping a waiting update from ever restarting it.
     func delete(_ id: String) {
         pendingPrompts[id] = nil
+        ownTitleSeen[id] = nil
         discardQueue(id)
         namesOwed[id] = nil
         sessions[id] = nil
@@ -975,6 +991,7 @@ actor SessionStore {
         guard var session = sessions[id] else { return }
         dropProcess(id)
         dropAgentConnection(id)
+        ownTitleSeen[id] = nil
         session.agentSessionID = nil
         session.revert = nil
         session.messages = []
@@ -2748,6 +2765,7 @@ actor SessionStore {
         }
         let facts = try await connection.newSession(
             directory: directory, signingInWith: method, note: note)
+        ownTitleSeen[id] = nil
         sessions.edit(id) { $0.agentSessionID = facts.sessionID }
         persist()
         return facts
@@ -2831,25 +2849,31 @@ actor SessionStore {
             case .object(let object):
                 fold(id, object)
             case .title(let title):
-                guard var session = sessions[id], session.customTitle != true, session.title != title
-                else { continue }
-                let prior = session.title
-                session.title = title
-                session.autoTitled = true
-                session.agentTitled = true
-                let rechaptered = ChapterBook.renamed(
-                    &session, to: title, by: .agent, priorTitle: prior)
-                sessions[id] = session
-                persist()
-                if rechaptered { publishChapters(id) }
+                applyAgentTitle(id, title: title)
             }
         }
+    }
+
+    private func applyAgentTitle(
+        _ id: String, title: String, turn: Int? = nil, anchor: String? = nil
+    ) {
+        titlingInFlight.remove(id)
+        guard let session = sessions[id], session.customTitle != true,
+            anchor.map({ anchor in session.messages.contains { $0.id == anchor } }) ?? true
+        else { return }
+        if session.title == title, session.agentTitled == true { return }
+        storeTitle(
+            id, title, by: .agent, autoTitled: true, agentTitled: true, titledAtTurn: turn)
     }
 
     /// What an agent says about its session rather than in its answer, with or without a turn
     /// open: the commands it takes, and the way of working it moved to (a plan approved moves
     /// opencode from `plan` to `build`). True when the update was that and nothing else.
     private func noteSessionNews(_ id: String, _ params: [String: Any]) -> Bool {
+        if let title = AcpTranslator.sessionTitle(in: params) {
+            applyAgentTitle(id, title: title)
+            return true
+        }
         if let commands = AgentCommand.listed(in: params) {
             if let agent = sessions.peek(id)?.agent, let service = agentService {
                 Task { await service.noteCommands(agent, commands) }
@@ -4171,7 +4195,7 @@ actor SessionStore {
     /// on and only the chapters follow them. A schedule's conversation and one its agent names
     /// itself are never looked at. One look per conversation is out at a time.
     private func maybeAutoTitle(_ id: String) {
-        guard let session = sessions[id], session.scheduleID == nil, session.agentTitled != true,
+        guard let session = sessions[id], session.scheduleID == nil,
             !titlingInFlight.contains(id),
             let user = session.messages.last(where: { $0.role == .user })
                 .map(Self.plainText), !user.isEmpty,
@@ -4181,11 +4205,43 @@ actor SessionStore {
         let turn = session.messages.filter { $0.role == .user }.count
         let binary = runner.claudePath
         let projects = projectsDir
+        let opening = ChapterBook.opening(of: session)
+        let first = opening?.user ?? user
+        let firstAnswer = opening?.answer ?? assistant
+        let anchor = opening?.id ?? session.messages.last(where: { $0.role == .user })?.id
+        if let agent = session.agent, let service = agentService,
+            service.titlesItself(agent), let theirs = session.agentSessionID,
+            session.customTitle != true
+        {
+            let hadTitle = session.agentTitled == true
+            let seen = ownTitleSeen[id]
+            titlingInFlight.insert(id)
+            Task.detached { [weak self] in
+                for attempt in 0..<Self.ownTitleAttempts {
+                    if let snapshot = service.ownTitle(of: agent, sessionID: theirs),
+                        seen == nil || snapshot.eventSeq > seen!
+                    {
+                        await self?.applyOwnAgentTitle(
+                            id, title: snapshot.title, revision: snapshot.eventSeq,
+                            turn: turn, anchor: anchor)
+                        return
+                    }
+                    if attempt + 1 < Self.ownTitleAttempts {
+                        try? await Task.sleep(for: .milliseconds(1_000))
+                    }
+                }
+                if hadTitle {
+                    await self?.clearTitling(id)
+                    return
+                }
+                let title = await Titler.title(
+                    binary: binary, projectsDir: projects, user: first, assistant: firstAnswer)
+                await self?.applyAutoTitle(id, title: title, turn: turn, anchor: anchor)
+            }
+            return
+        }
+        guard session.agentTitled != true else { return }
         if session.customTitle != true, session.autoTitled != true {
-            let opening = ChapterBook.opening(of: session)
-            let first = opening?.user ?? user
-            let firstAnswer = opening?.answer ?? assistant
-            let anchor = opening?.id ?? session.messages.last(where: { $0.role == .user })?.id
             titlingInFlight.insert(id)
             Task.detached { [weak self] in
                 let title = await Titler.title(
@@ -4210,6 +4266,18 @@ actor SessionStore {
     }
 
     static let retitleEvery = 3
+    private static let ownTitleAttempts = 65
+
+    private func applyOwnAgentTitle(
+        _ id: String, title: String, revision: Int, turn: Int?, anchor: String?
+    ) {
+        ownTitleSeen[id] = revision
+        applyAgentTitle(id, title: title, turn: turn, anchor: anchor)
+    }
+
+    private func clearTitling(_ id: String) {
+        titlingInFlight.remove(id)
+    }
 
     /// Whether enough of the person's messages have gone by since the title was last written or
     /// confirmed to ask again. A title the bridge wrote before it counted turns is asked about at
@@ -4222,21 +4290,11 @@ actor SessionStore {
     /// while the call ran — or someone else named it meanwhile.
     private func applyAutoTitle(_ id: String, title: String?, turn: Int, anchor: String?) {
         titlingInFlight.remove(id)
-        guard let title, var session = sessions[id], session.customTitle != true,
+        guard let title, let session = sessions[id], session.customTitle != true,
             session.agentTitled != true,
             anchor.map({ anchor in session.messages.contains { $0.id == anchor } }) ?? true
         else { return }
-        let prior = session.title
-        let changed = prior != title
-        session.title = title
-        session.autoTitled = true
-        session.titledAtTurn = max(session.titledAtTurn ?? 0, turn)
-        let rechaptered = ChapterBook.renamed(&session, to: title, by: .model, priorTitle: prior)
-        sessions[id] = session
-        persist()
-        if rechaptered { publishChapters(id) }
-        guard changed else { return }
-        toCard { await $0.retitle(sessionID: id, title: title) }
+        storeTitle(id, title, by: .model, autoTitled: true, titledAtTurn: turn)
     }
 
     /// Lands a look at the title. A failed look stamps nothing, so the next turn asks again; a KEEP

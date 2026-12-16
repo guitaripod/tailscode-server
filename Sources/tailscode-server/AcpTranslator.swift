@@ -63,15 +63,24 @@ struct AcpTranslator {
             if let marker = (update["_meta"] as? [String: Any])?["opencode/compaction"] as? [String: Any] {
                 return Self.compaction(marker)
             }
-            guard let title = (update["title"] as? String)?
-                .trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty
-            else { return [] }
+            guard let title = Self.sessionTitle(in: params) else { return [] }
             return [.title(title)]
         case "compaction_update":
             return Self.compaction(update)
         default:
             return []
         }
+    }
+
+    static func sessionTitle(in params: [String: Any]) -> String? {
+        guard let update = params["update"] as? [String: Any],
+            update["sessionUpdate"] as? String == "session_info_update",
+            (update["_meta"] as? [String: Any])?["opencode/compaction"] == nil
+        else { return nil }
+        guard let title = (update["title"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty
+        else { return nil }
+        return title
     }
 
     /// A compaction the agent announced, said the way the CLI says its own, so the same card,

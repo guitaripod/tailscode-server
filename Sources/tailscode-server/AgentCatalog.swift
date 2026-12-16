@@ -268,6 +268,7 @@ enum AgentRecipes {
     static let ohMyPi = "omp"
     /// opencode's recipe id, whose own message store reports its background shell jobs.
     static let opencode = "opencode"
+    static let deepseekHarness = "deepseek-harness"
 
     static let all: [AgentRecipe] = [
         AgentRecipe(
@@ -293,7 +294,7 @@ enum AgentRecipes {
                     url: "https://platform.openai.com/api-keys")
             ]),
         AgentRecipe(
-            id: "deepseek-harness", name: "DeepSeek Harness",
+            id: deepseekHarness, name: "DeepSeek Harness",
             description: "DeepSeek's open-source coding agent, on DeepSeek V4 or any provider it is set up with.",
             commands: ["dsh"], args: ["--profile", "acp"],
             fallback: .npx(package: "@deepseek-ai/dsh", args: ["--profile", "acp"], env: [:]),

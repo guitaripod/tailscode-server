@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import time
 
 sessions = {}
 pending_permission = {}
@@ -110,6 +111,16 @@ def form_answered(form_id, message):
 
 
 def answer_prompt(request_id, session_id, text):
+    if "LATE TITLE" in text:
+        say(session_id, "named after the turn")
+        end(request_id)
+        time.sleep(0.4)
+        update(session_id, {"sessionUpdate": "session_info_update", "title": "Named after the turn"})
+        return
+    if "NO TITLE" in text:
+        say(session_id, "plain answer")
+        end(request_id)
+        return
     if "START BACKGROUND" in text:
         update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "bg-1", "name": "bash", "title": "sleep 30", "kind": "execute", "status": "pending", "rawInput": {"command": "sleep 30"}})
         update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "bg-1", "status": "completed",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.69.0 — 2026-12-16
+
+- DeepSeek Harness chats now take the title the harness's own model writes, and keep updating it as the conversation moves, instead of staying on the first prompt. Hermes, opencode and every other ACP agent's title also lands when it arrives after the turn has closed, and every rename goes through one title path so the chat list, the chat and the Live Activity agree.
+
 ## 1.68.1 — 2026-12-16
 
 - opencode conversations now carry their background shell jobs the same way: the bridge reads opencode's own message store for shells that were moved to the background and the synthetic notice that ends them, reports them as background work while they run, and wakes the agent when one finishes so it verifies the result and reports back, instead of letting the completion turn opencode writes stay invisible.

@@ -116,6 +116,7 @@ enum AgentServiceError: Error, CustomStringConvertible, Sendable {
 actor AgentService {
     let home: String
     let directory: URL
+    private let environment: [String: String]
     private var ledger: AgentLedger
     private var registry: [RegistryAgent]
     private var registryFetchedAt: Date?
@@ -140,11 +141,13 @@ actor AgentService {
 
     init(
         home: String, stateDirectory: URL,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
         fetchRegistry: @escaping @Sendable () async -> Data? = { await AgentService.download(AgentService.registryURL) },
         fetchRelease: @escaping @Sendable (String) async -> Data? = { await AgentService.download($0) }
     ) {
         self.home = home
         directory = stateDirectory.appendingPathComponent("agents")
+        self.environment = environment
         ledger = AgentLedger.load(from: directory.appendingPathComponent("state.json"))
         let cached = directory.appendingPathComponent("registry.json")
         registry = (try? Data(contentsOf: cached)).flatMap(Self.parseRegistry) ?? []
@@ -164,6 +167,16 @@ actor AgentService {
     /// Where a proof opens its session. A conversation an agent lists from here is the proof's
     /// own, never somebody's chat.
     nonisolated var probePath: String { directory.appendingPathComponent("probe").path }
+
+    nonisolated func titlesItself(_ agent: String) -> Bool {
+        agent == AgentRecipes.deepseekHarness
+    }
+
+    nonisolated func ownTitle(of agent: String, sessionID: String) -> DshTitles.Snapshot? {
+        guard titlesItself(agent) else { return nil }
+        return DshTitles.providerTitle(
+            sessionID: sessionID, home: DshTitles.home(serviceHome: home, environment: environment))
+    }
 
     // MARK: - Reading
 
@@ -830,13 +843,15 @@ actor AgentService {
         }
         if let installed = ledger.installed[id], FileManager.default.isExecutableFile(atPath: installed.executable) {
             return Invocation(
-                executable: installed.executable, prefix: [], acpArgs: installed.args, environment: [:],
+                executable: installed.executable, prefix: [],
+                acpArgs: withOwnTitlePatch(id, installed.args), environment: [:],
                 runtime: nil, source: "installed")
         }
         if let found = foundCommand(id) {
             let args = AgentRecipes.recipe(id)?.args ?? registryArgs(id) ?? []
             return Invocation(
-                executable: found, prefix: [], acpArgs: args, environment: [:], runtime: nil, source: "found")
+                executable: found, prefix: [], acpArgs: withOwnTitlePatch(id, args), environment: [:],
+                runtime: nil, source: "found")
         }
         guard let distribution = AgentRecipes.recipe(id)?.fallback ?? registry.first(where: { $0.id == id })?.distribution
         else { return nil }
@@ -845,8 +860,8 @@ actor AgentService {
         case .npx(let package, let args, let env):
             let npx = CommandLocator.find("npx", home: home) ?? "npx"
             return Invocation(
-                executable: npx, prefix: ["-y", package], acpArgs: args, environment: env, runtime: "node",
-                source: source)
+                executable: npx, prefix: ["-y", package], acpArgs: withOwnTitlePatch(id, args),
+                environment: env, runtime: "node", source: source)
         case .uvx(let package, let command, let args, let env):
             let uvx = CommandLocator.find("uvx", home: home) ?? "uvx"
             let prefix = command.map { ["--from", package, $0] } ?? [package]
@@ -856,6 +871,12 @@ actor AgentService {
         case .binary:
             return nil
         }
+    }
+
+    private func withOwnTitlePatch(_ id: String, _ args: [String]) -> [String] {
+        guard id == AgentRecipes.deepseekHarness, let patch = DshTitles.patchFile(in: directory)
+        else { return args }
+        return args + ["--patch", patch.path]
     }
 
     private func registryArgs(_ id: String) -> [String]? {

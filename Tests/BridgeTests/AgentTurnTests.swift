@@ -10,7 +10,10 @@ private struct AgentMachine {
     let store: SessionStore
     let agents: AgentService
 
-    init(proved: Bool = true, fixture fixtureName: String = "fake-acp-agent.py", legacyProbe: Bool = false) async throws {
+    init(
+        proved: Bool = true, fixture fixtureName: String = "fake-acp-agent.py",
+        legacyProbe: Bool = false, agentID: String = "fake", agentName: String = "Fake"
+    ) async throws {
         root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("agent-tests-\(UUID().uuidString)", isDirectory: true)
         let agentsDirectory = root.appendingPathComponent("agents")
@@ -18,9 +21,9 @@ private struct AgentMachine {
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("Fixtures/\(fixtureName)").path
         var ledger = AgentLedger()
-        ledger.added = ["fake"]
-        ledger.custom["fake"] = AgentLedger.CustomAgent(
-            name: "Fake", command: "python3", args: [fixture])
+        ledger.added = [agentID]
+        ledger.custom[agentID] = AgentLedger.CustomAgent(
+            name: agentName, command: "python3", args: [fixture])
         if proved {
             var probe = AgentLedger.Probe(
                 state: "ready", checkedAt: Date(), version: "9.9.9",
@@ -31,11 +34,11 @@ private struct AgentMachine {
                 probe.forksSessions = false
                 probe.modes = []
             }
-            ledger.probes["fake"] = probe
+            ledger.probes[agentID] = probe
         }
         ledger.write(to: agentsDirectory.appendingPathComponent("state.json"))
         agents = AgentService(
-            home: NSHomeDirectory(), stateDirectory: root, fetchRegistry: { nil })
+            home: root.path, stateDirectory: root, environment: [:], fetchRegistry: { nil })
         let runner = ClaudeRunner(claudePath: "/bin/false", workdir: root.path, permissionMode: "default")
         store = SessionStore(
             runner: runner,
@@ -113,6 +116,88 @@ struct AgentTurnTests {
         #expect(again.agentSessionID == "fake-1")
         let last = try #require(again.messages.last { $0.role == .assistant })
         #expect(text(of: last).contains("you said: again"))
+        await machine.cleanUp()
+    }
+
+    @Test("An agent's title arrives after its turn closed")
+    func lateAgentTitle() async throws {
+        let machine = try await AgentMachine()
+        let session = await machine.store.create(CreateRequest(directory: machine.root.path))
+        _ = await machine.store.send(
+            session.id, request: SendRequest(text: "LATE TITLE please", model: "fake/fast"))
+        try await until(.seconds(20)) {
+            await !machine.store.hasQueuedOrRunningTurn(session.id)
+        }
+        try await until(.seconds(20)) {
+            await machine.store.get(session.id)?.title == "Named after the turn"
+        }
+        let stored = try #require(await machine.store.get(session.id))
+        #expect(stored.title == "Named after the turn")
+        #expect(stored.agentTitled == true)
+        #expect(stored.chapters?.last?.namedBy == .agent)
+        await machine.cleanUp()
+    }
+
+    @Test("A DeepSeek Harness conversation wears the title its own harness wrote")
+    func deepseekTitle() async throws {
+        let machine = try await AgentMachine(
+            agentID: AgentRecipes.deepseekHarness, agentName: "DeepSeek Harness")
+        let session = await machine.store.create(CreateRequest(directory: machine.root.path))
+        _ = await machine.store.send(
+            session.id,
+            request: SendRequest(text: "NO TITLE please", model: "deepseek-harness/fast"))
+        try await until(.seconds(20)) {
+            await !machine.store.hasQueuedOrRunningTurn(session.id)
+        }
+        let cache = machine.root
+            .appendingPathComponent(".dsh/storages/session_projcache/sessions", isDirectory: true)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        let snapshot: [String: Any] = [
+            "record": [
+                "rows": [
+                    "titleSnapshot": [
+                        "val": [
+                            "title": "DeepSeek names the chat",
+                            "eventSeq": 16,
+                            "source": ["kind": "provider"],
+                        ]
+                    ]
+                ]
+            ]
+        ]
+        try JSONSerialization.data(withJSONObject: snapshot)
+            .write(to: cache.appendingPathComponent("fake-1.json"))
+        try await until(.seconds(10)) {
+            await machine.store.get(session.id)?.title == "DeepSeek names the chat"
+        }
+        let stored = try #require(await machine.store.get(session.id))
+        #expect(stored.title == "DeepSeek names the chat")
+        #expect(stored.agentTitled == true)
+        _ = await machine.store.send(
+            session.id,
+            request: SendRequest(text: "NO TITLE again", model: "deepseek-harness/fast"))
+        try await until(.seconds(20)) {
+            await !machine.store.hasQueuedOrRunningTurn(session.id)
+        }
+        let renamed: [String: Any] = [
+            "record": [
+                "rows": [
+                    "titleSnapshot": [
+                        "val": [
+                            "title": "DeepSeek moves the topic",
+                            "eventSeq": 31,
+                            "source": ["kind": "provider"],
+                        ]
+                    ]
+                ]
+            ]
+        ]
+        try JSONSerialization.data(withJSONObject: renamed)
+            .write(to: cache.appendingPathComponent("fake-1.json"))
+        try await until(.seconds(10)) {
+            await machine.store.get(session.id)?.title == "DeepSeek moves the topic"
+        }
+        #expect(await machine.store.get(session.id)?.title == "DeepSeek moves the topic")
         await machine.cleanUp()
     }
 
