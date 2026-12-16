@@ -22,6 +22,8 @@ jobs:
     container: swift:6.4.1-jammy
     steps:
       - uses: actions/checkout@v4
+      - name: Install SQLite headers
+        run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev
       - name: Check the tag is the version in CHANGELOG.md
         run: test "$GITHUB_REF_NAME" = "$(sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' CHANGELOG.md | head -1)"
       - run: scripts/package-release.sh
