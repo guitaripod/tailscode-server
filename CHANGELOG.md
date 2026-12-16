@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.71.0 — 2026-12-16
+
+- **Composer predictions:** `POST /sessions/:id/prediction` asks a warm local prediction model — `unrager-4b-gguf` on port 8081 by default — for one ghosted next prompt after a settled turn. Only settled user and assistant words travel (six turns, 6k chars, clipped and secrets redacted); open, waiting or queued turns answer empty, a cold or busy model is never loaded, thinking stays off, and skips, echoes or failures stay silent. Configure with `BRIDGE_PREDICTION_BASE`, `BRIDGE_PREDICTION_MODEL`, `BRIDGE_PREDICTION_API_KEY` and `BRIDGE_PREDICTION_TIMEOUT`.
+
 ## 1.70.0 — 2026-12-16
 
 - DeepSeek Harness chats now support Ultracode like opencode and Oh My Pi: the effort ladder offers it on every DeepSeek Harness model, and the bridge launches the harness with system guidance that turns the word into its workflow tool's multi-agent fan-out and subagent calls.

@@ -148,6 +148,10 @@ Everything is environment variables. Empty values fall back to the default.
 | `BRIDGE_APNS_KEY_ID` | empty | Key id of that `.p8` |
 | `BRIDGE_APNS_TEAM_ID` | empty | Apple developer team id |
 | `BRIDGE_APNS_TOPIC` | `com.guitaripod.tailscode.push-type.liveactivity` | Live Activity push topic; set it to your own bundle id + `.push-type.liveactivity` if you ship a different client |
+| `BRIDGE_PREDICTION_BASE` | `http://127.0.0.1:8081/v1` | OpenAI-compatible model server holding the warm prediction model for `POST /sessions/:id/prediction`; a model that is not already loaded is never asked |
+| `BRIDGE_PREDICTION_MODEL` | `unrager-4b-gguf` | The prediction model's id on that server (Unrager Live by default, shared with the unrager app) |
+| `BRIDGE_PREDICTION_API_KEY` | empty | Bearer token if the prediction server asks for one |
+| `BRIDGE_PREDICTION_TIMEOUT` | `8` | Seconds a prediction ask may take before it gives up and the client shows no ghost |
 
 
 ## Staying up

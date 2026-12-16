@@ -314,6 +314,9 @@ let workLedger = WorkLedger(
     root: URL(fileURLWithPath: projectsDir),
     stateURL: storeURL.deletingLastPathComponent().appendingPathComponent("work-ledger.json"))
 registerWorkRoutes(router, ledger: workLedger, store: store, index: index, observer: observer)
+registerComposerPredictionRoutes(
+    router, store: store, index: index, conversations: agentConversations,
+    desk: ComposerPredictionDesk.fromEnvironment())
 Task { await workLedger.warm() }
 let pullLedger = PullLedger(
     root: URL(fileURLWithPath: projectsDir),
