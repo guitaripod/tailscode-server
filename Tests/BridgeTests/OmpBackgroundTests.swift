@@ -191,6 +191,7 @@ struct OmpBackgroundTests {
         #expect(carried.tasks == 1)
         #expect(carried.task == "Building and installing Crucible")
         #expect(carried.since != nil)
+        #expect(await store.turnsInFlight(activeClaudeIDs: []) == 1)
 
         let notice: [String: Any] = [
             "type": "custom_message", "customType": "async-result",
@@ -228,6 +229,7 @@ struct OmpBackgroundTests {
         }
         #expect(said.contains("Background job `bg_2` finished — picking the work back up."))
         #expect(await store.backgroundWork(for: session.id) == nil)
+        #expect(await store.turnsInFlight(activeClaudeIDs: []) == 0)
     }
 
     private static func line(_ object: [String: Any]) throws -> String {

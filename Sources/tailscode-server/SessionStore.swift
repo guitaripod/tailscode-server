@@ -3621,6 +3621,9 @@ actor SessionStore {
         for (id, process) in processes where await !process.liveTasks.isEmpty {
             busy.insert(sessions.peek(id)?.claudeSessionID ?? id)
         }
+        for id in carriedWork.keys {
+            busy.insert(sessions.peek(id)?.claudeSessionID ?? id)
+        }
         return busy.union(activeClaudeIDs).count
     }
 
