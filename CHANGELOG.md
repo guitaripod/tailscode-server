@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.68.1 — 2026-12-16
+
+- opencode conversations now carry their background shell jobs the same way: the bridge reads opencode's own message store for shells that were moved to the background and the synthetic notice that ends them, reports them as background work while they run, and wakes the agent when one finishes so it verifies the result and reports back, instead of letting the completion turn opencode writes stay invisible.
+
 ## 1.68.0 — 2026-12-16
 
 - Background jobs an Oh My Pi conversation leaves running now show as work the chat is still carrying, and the bridge picks the work back up on its own when Oh My Pi's result notice lands: the agent reads the result and reports back without anyone typing anything, and the chat never sits finished while a job it started keeps running. Driven by Oh My Pi's own transcript, not by asking the model to talk.

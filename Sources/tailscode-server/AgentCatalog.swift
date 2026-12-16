@@ -266,6 +266,8 @@ struct AgentPlatform: Sendable {
 /// the ACP adapter for it would be a second, worse road to the same CLI.
 enum AgentRecipes {
     static let ohMyPi = "omp"
+    /// opencode's recipe id, whose own message store reports its background shell jobs.
+    static let opencode = "opencode"
 
     static let all: [AgentRecipe] = [
         AgentRecipe(
@@ -330,7 +332,7 @@ enum AgentRecipes {
         AgentRecipe(
             id: "github-copilot-cli", name: "GitHub Copilot", commands: ["copilot"], args: ["--acp"]),
         AgentRecipe(
-            id: "opencode", name: "opencode", commands: ["opencode"], args: ["acp"], passesOnPermissions: true,
+            id: opencode, name: "opencode", commands: ["opencode"], args: ["acp"], passesOnPermissions: true,
             rewinds: .opencodeAPI),
         AgentRecipe(
             id: ohMyPi, name: "Oh My Pi", commands: ["omp"], args: ["acp"],

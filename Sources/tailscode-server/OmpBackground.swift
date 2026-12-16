@@ -3,7 +3,7 @@ import Foundation
 /// One background job Oh My Pi started for a conversation, read from the agent's own transcript:
 /// the tool call that launched it, the banner that named the job, and the notice that delivered
 /// its end.
-struct OmpBackgroundJob: Equatable, Sendable {
+struct AgentBackgroundJob: Equatable, Sendable {
     var id: String
     /// What the job is in the agent's own words: the intent the call carried, else its command.
     var label: String?
@@ -18,6 +18,43 @@ struct OmpBackgroundJob: Equatable, Sendable {
     var isLive: Bool { finishedAt == nil }
 }
 
+
+/// The words the bridge puts in the conversation when it picks up background work a closed turn
+/// left running. One wording for every agent, so the person reads the same thing whichever harness
+/// the job ran in.
+enum AgentBackgroundWords {
+    /// The prompt the bridge hands the agent when a job it left running ends while the
+    /// conversation is idle, so the agent finishes what it started and tells the person.
+    static func wakePrompt(for jobs: [AgentBackgroundJob]) -> String {
+        let names = jobs.map(\.id).joined(separator: ", ")
+        let noun = jobs.count == 1 ? "Background job" : "Background jobs"
+        let verb = jobs.count == 1 ? "has" : "have"
+        let result = jobs.count == 1 ? "its result is" : "their results are"
+        return """
+            \(noun) \(names) that you started \(verb) finished while the conversation was idle; \
+            \(result) in your conversation as the result notice the agent delivered. Pick the work \
+            back up: read the result, finish verifying what the job was started for, and tell the \
+            person what happened and what is true now. Do not start the work over.
+            """
+    }
+
+    static func wakeDisplay(for jobs: [AgentBackgroundJob]) -> String {
+        let names = jobs.map(\.id).joined(separator: ", ")
+        return jobs.count == 1
+            ? "Background job \(names) finished. Picking it back up."
+            : "Background jobs \(names) finished. Picking them back up."
+    }
+
+    /// The bridge's own line in the conversation when it picks the work back up, so the person
+    /// reads that the job ended even if the agent's next answer is short.
+    static func wakeNotice(for jobs: [AgentBackgroundJob]) -> String {
+        let names = jobs.map { "`\($0.id)`" }.joined(separator: ", ")
+        return jobs.count == 1
+            ? "Background job \(names) finished — picking the work back up."
+            : "Background jobs \(names) finished — picking the work back up."
+    }
+}
+
 /// The background work an Oh My Pi conversation carries between turns, read off the rows the agent
 /// writes itself. This is the one record the agent keeps whether or not anybody is watching, and
 /// it is complete for everything this needs: the call that launched each job, the banner that
@@ -27,20 +64,20 @@ enum OmpBackground {
     /// How much of a launch banner is kept for a label.
     static let labelLimit = 120
 
-    static func read(atPath path: String) -> [OmpBackgroundJob] {
+    static func read(atPath path: String) -> [AgentBackgroundJob] {
         guard let raw = FileManager.default.contents(atPath: path) else { return [] }
         return read(rows: raw)
     }
 
-    static func read(rows raw: Data) -> [OmpBackgroundJob] {
-        var jobs: [String: OmpBackgroundJob] = [:]
+    static func read(rows raw: Data) -> [AgentBackgroundJob] {
+        var jobs: [String: AgentBackgroundJob] = [:]
         var order: [String] = []
         var calls: [String: (label: String?, startedAt: Date?)] = [:]
 
         func remember(_ id: String, label: String?, at: Date?) {
             if jobs[id] == nil {
                 order.append(id)
-                jobs[id] = OmpBackgroundJob(id: id, label: nil, startedAt: nil)
+                jobs[id] = AgentBackgroundJob(id: id, label: nil, startedAt: nil)
             }
             if jobs[id]?.label == nil, let label, !label.isEmpty { jobs[id]?.label = label }
             if jobs[id]?.startedAt == nil, let at { jobs[id]?.startedAt = at }
@@ -145,37 +182,6 @@ enum OmpBackground {
         let token = rest.prefix { !$0.isWhitespace && $0 != "(" && $0 != ")" }
         let id = token.trimmingCharacters(in: .punctuationCharacters)
         return id.isEmpty ? nil : String(id)
-    }
-
-    /// The prompt the bridge hands the agent when a job it left running ends while the
-    /// conversation is idle, so the agent finishes what it started and tells the person.
-    static func wakePrompt(for jobs: [OmpBackgroundJob]) -> String {
-        let names = jobs.map(\.id).joined(separator: ", ")
-        let noun = jobs.count == 1 ? "Background job" : "Background jobs"
-        let verb = jobs.count == 1 ? "has" : "have"
-        let result = jobs.count == 1 ? "its result is" : "their results are"
-        return """
-            \(noun) \(names) that you started \(verb) finished while the conversation was idle; \
-            \(result) in your conversation as the follow-up Oh My Pi delivered. Pick the work back up: \
-            read the result, finish verifying what the job was started for, and tell the person what \
-            happened and what is true now. Do not start the work over.
-            """
-    }
-
-    static func wakeDisplay(for jobs: [OmpBackgroundJob]) -> String {
-        let names = jobs.map(\.id).joined(separator: ", ")
-        return jobs.count == 1
-            ? "Background job \(names) finished. Picking it back up."
-            : "Background jobs \(names) finished. Picking them back up."
-    }
-
-    /// The bridge's own line in the conversation when it picks the work back up, so the person
-    /// reads that the job ended even if the agent's next answer is short.
-    static func wakeNotice(for jobs: [OmpBackgroundJob]) -> String {
-        let names = jobs.map { "`\($0.id)`" }.joined(separator: ", ")
-        return jobs.count == 1
-            ? "Background job \(names) finished — picking the work back up."
-            : "Background jobs \(names) finished — picking the work back up."
     }
 
     private static func clean(_ text: String?) -> String? {

@@ -242,11 +242,16 @@ actor SessionStore {
     /// that notice without starting a turn.
     private var awaitedAgentJobs: [String: Set<String>] = [:]
 
+    /// When opencode's message store was last asked about each conversation's background jobs.
+    private var opencodeLastPoll: [String: Date] = [:]
+    private var opencodeRefreshing: Set<String> = []
+    private static let opencodeBackgroundPoll: TimeInterval = 3
+
     private struct OmpJobReading {
         var path: String
         var size: UInt64
         var modified: Date?
-        var jobs: [OmpBackgroundJob]
+        var jobs: [AgentBackgroundJob]
     }
     /// Names given to a hosted agent's conversation while a turn ran, owed to the agent.
     private var namesOwed: [String: String] = [:]
@@ -1521,7 +1526,7 @@ actor SessionStore {
     /// The background jobs an Oh My Pi conversation's own transcript holds, read again only when
     /// the file has changed. Nil for any other agent, and for a conversation whose transcript has
     /// not been written yet.
-    private func ompJobs(for id: String) -> [OmpBackgroundJob] {
+    private func ompJobs(for id: String) -> [AgentBackgroundJob] {
         guard let session = sessions.peek(id), session.agent == AgentRecipes.ohMyPi,
             let sid = session.agentSessionID, !sid.isEmpty
         else { return [] }
@@ -1548,7 +1553,12 @@ actor SessionStore {
     /// and stream report, and picks the work back up when a job a closed turn left running ends.
     private func mirrorAgentBackground(_ id: String) {
         guard let session = sessions.peek(id), session.agent == AgentRecipes.ohMyPi else { return }
-        let jobs = ompJobs(for: id)
+        reflectAgentBackground(id, jobs: ompJobs(for: id))
+    }
+
+    /// The one place carried background work is mirrored onto a conversation and a finished job
+    /// picks the work back up, whichever harness the jobs came from.
+    private func reflectAgentBackground(_ id: String, jobs: [AgentBackgroundJob]) {
         let live = jobs.filter(\.isLive)
         let work: BackgroundWork? =
             live.isEmpty
@@ -1575,11 +1585,51 @@ actor SessionStore {
         wakeForAgentBackground(id, jobs: reportable)
     }
 
+    /// The background jobs an opencode conversation's own message store holds, or nil when that
+    /// store could not be asked.
+    private func opencodeJobs(for id: String) async -> [AgentBackgroundJob]? {
+        guard let session = sessions.peek(id), session.agent == AgentRecipes.opencode,
+            let sid = session.agentSessionID, !sid.isEmpty,
+            let watch = await agentService?.backgroundWatch(for: AgentRecipes.opencode)
+        else { return nil }
+        return await watch.backgroundJobs(in: sid)
+    }
+
+    private func noteOpencodeBackgroundAfterTurn(_ id: String) async {
+        guard let jobs = await opencodeJobs(for: id) else { return }
+        guard let session = sessions.peek(id), session.agent == AgentRecipes.opencode else { return }
+        awaitAfterTurn(
+            id, jobs: jobs,
+            lastSaid: session.messages.last(where: { $0.role == .assistant })?.createdAt)
+        reflectAgentBackground(id, jobs: jobs)
+    }
+
+    private func refreshOpencodeBackground(_ id: String) async {
+        guard !opencodeRefreshing.contains(id) else { return }
+        opencodeRefreshing.insert(id)
+        defer { opencodeRefreshing.remove(id) }
+        guard let jobs = await opencodeJobs(for: id) else { return }
+        guard sessions.peek(id)?.agent == AgentRecipes.opencode else { return }
+        reflectAgentBackground(id, jobs: jobs)
+    }
+
+    /// Which jobs a closed turn still owes the person: every live one, plus any whose result
+    /// notice landed after the turn's last answer and so was never in its context.
+    private func awaitAfterTurn(_ id: String, jobs: [AgentBackgroundJob], lastSaid: Date?) {
+        let cutoff = lastSaid ?? .distantPast
+        let awaited = Set(
+            jobs.filter { job in
+                guard let finished = job.finishedAt else { return true }
+                return finished > cutoff
+            }.map(\.id))
+        awaitedAgentJobs[id] = awaited.isEmpty ? nil : awaited
+    }
+
     /// What makes an unattended Oh My Pi turn actually unattended: when the result notice of a
     /// job the turn left running lands in the agent's transcript, the bridge hands the agent a
     /// prompt to pick the work back up. An ACP session records that notice without starting a
     /// turn, so without this the work waits for the person to type anything.
-    private func wakeForAgentBackground(_ id: String, jobs: [OmpBackgroundJob]) {
+    private func wakeForAgentBackground(_ id: String, jobs: [AgentBackgroundJob]) {
         guard sessions.contains(id), openTurns[id] == nil, !inFlight.contains(id),
             pendingPrompts[id]?.isEmpty ?? true,
             (sharedQueues[id] ?? []).isEmpty, !pausedQueues.contains(id),
@@ -1589,12 +1639,12 @@ actor SessionStore {
         guard attempts < AutoContinue.limit else { return }
         autoContinues[id] = attempts + 1
         inFlight.insert(id)
-        note(id, OmpBackground.wakeNotice(for: jobs))
+        note(id, AgentBackgroundWords.wakeNotice(for: jobs))
         startTurn(
             id,
             QueuedPrompt(
-                prompt: OmpBackground.wakePrompt(for: jobs),
-                displayPrompt: OmpBackground.wakeDisplay(for: jobs),
+                prompt: AgentBackgroundWords.wakePrompt(for: jobs),
+                displayPrompt: AgentBackgroundWords.wakeDisplay(for: jobs),
                 model: nil, effort: nil))
     }
 
@@ -1604,22 +1654,37 @@ actor SessionStore {
     /// notice landed after the answer was written was never seen by the model, so it stays
     /// watched and is picked up straight away.
     private func noteAgentBackgroundAfterTurn(_ id: String) {
-        guard let session = sessions.peek(id), session.agent == AgentRecipes.ohMyPi else { return }
-        let lastSaid = session.messages.last(where: { $0.role == .assistant })?.createdAt ?? .distantPast
-        let awaited = Set(
-            ompJobs(for: id).filter { job in
-                guard let finished = job.finishedAt else { return true }
-                return finished > lastSaid
-            }.map(\.id))
-        awaitedAgentJobs[id] = awaited.isEmpty ? nil : awaited
-        mirrorAgentBackground(id)
+        guard let session = sessions.peek(id), let agent = session.agent else { return }
+        if agent == AgentRecipes.ohMyPi {
+            awaitAfterTurn(
+                id, jobs: ompJobs(for: id),
+                lastSaid: session.messages.last(where: { $0.role == .assistant })?.createdAt)
+            mirrorAgentBackground(id)
+        } else if agent == AgentRecipes.opencode {
+            Task { [weak self] in await self?.noteOpencodeBackgroundAfterTurn(id) }
+        }
     }
 
-    /// Called on every pulse: reads the Oh My Pi transcripts of conversations that still carry
-    /// background work or await a result notice, and acts only when one has changed.
+    /// Called on every pulse: reads the conversations that still carry background work or await a
+    /// result notice, and acts only when one has changed. Oh My Pi is read from its transcript
+    /// every pulse; opencode's message store is asked through its API a few seconds apart.
     private func pollAgentBackground() {
         let ids = Set(carriedWork.keys).union(awaitedAgentJobs.keys)
-        for id in ids { mirrorAgentBackground(id) }
+        let now = Date()
+        for id in ids {
+            guard let agent = sessions.peek(id)?.agent else { continue }
+            if agent == AgentRecipes.ohMyPi {
+                mirrorAgentBackground(id)
+            } else if agent == AgentRecipes.opencode {
+                if let last = opencodeLastPoll[id],
+                    now.timeIntervalSince(last) < Self.opencodeBackgroundPoll
+                {
+                    continue
+                }
+                opencodeLastPoll[id] = now
+                Task { [weak self] in await self?.refreshOpencodeBackground(id) }
+            }
+        }
     }
 
     private func setBackgroundWork(_ id: String, _ carried: BackgroundWork?) {
@@ -3122,6 +3187,7 @@ actor SessionStore {
         agentChoices[id] = nil
         agentQuestions[id] = nil
         awaitedAgentJobs[id] = nil
+        opencodeLastPoll[id] = nil
         setBackgroundWork(id, nil)
         dropAgentPermissions(id)
         guard let connection = agentConnections.removeValue(forKey: id) else { return }

@@ -103,11 +103,11 @@ struct OmpBackgroundTests {
 
     @Test("The wake prompt asks the agent to read its result and report, not start over")
     func wakeWords() {
-        let job = OmpBackgroundJob(id: "bg_2", label: "Building", startedAt: Date(), finishedAt: Date())
-        let prompt = OmpBackground.wakePrompt(for: [job])
+        let job = AgentBackgroundJob(id: "bg_2", label: "Building", startedAt: Date(), finishedAt: Date())
+        let prompt = AgentBackgroundWords.wakePrompt(for: [job])
         #expect(prompt.contains("bg_2"))
         #expect(prompt.contains("Do not start the work over."))
-        #expect(OmpBackground.wakeDisplay(for: [job]) == "Background job bg_2 finished. Picking it back up.")
+        #expect(AgentBackgroundWords.wakeDisplay(for: [job]) == "Background job bg_2 finished. Picking it back up.")
     }
 
     @Test("A finished result notice picks the work back up for an ACP conversation nobody typed into")

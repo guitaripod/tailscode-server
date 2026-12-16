@@ -15,7 +15,13 @@ enum AgentRewindStyle: String, Sendable, Codable {
 /// prompt drops them. None of that is said over ACP, so it is asked of `opencode api`, which
 /// answers a request against a private server of its own and exits. The ACP process a
 /// conversation runs in reads the same store and honours a revert staged this way.
-struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily, AgentRunWatch {
+protocol AgentBackgroundWatch: Sendable {
+    /// The background jobs the agent's own record holds for a conversation, or nil when the record
+    /// could not be read (which is not the same as no jobs).
+    func backgroundJobs(in sessionID: String) async -> [AgentBackgroundJob]?
+}
+
+struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily, AgentRunWatch, AgentBackgroundWatch {
     /// How one question is put to opencode: a request, answered with a status and a body.
     typealias Ask = @Sendable (_ method: String, _ path: String, _ body: Data?) async -> Answer?
 
@@ -109,6 +115,16 @@ struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily, AgentRunWatch {
         guard let newest = page.data.first else { return .over(succeeded: true) }
         guard newest.type == "idle" else { return .going }
         return .over(succeeded: newest.outcome == nil || newest.outcome == "succeeded")
+    }
+
+    /// The shell jobs opencode's own message store says this conversation backgrounded and which
+    /// of them have ended, the newest records read whole.
+    func backgroundJobs(in sessionID: String) async -> [AgentBackgroundJob]? {
+        guard let answer = await ask(
+            "GET", "/api/session/\(sessionID)/message?limit=\(OpencodeBackground.pageLimit)", nil),
+            answer.succeeded
+        else { return nil }
+        return OpencodeBackground.read(messagesData: answer.body)
     }
 
     func standing(in sessionID: String) async throws -> String? {

@@ -343,6 +343,12 @@ actor AgentService {
         await rewinder(for: id) as? any AgentRunWatch
     }
 
+    /// What reads the background work an agent's own conversation record holds, where the agent
+    /// keeps one this bridge can ask (opencode's message store). Nil where it does not.
+    func backgroundWatch(for id: String) async -> (any AgentBackgroundWatch)? {
+        await rewinder(for: id) as? any AgentBackgroundWatch
+    }
+
     /// What a conversation with this agent has cost, read from the agent's own ledger where one
     /// keeps its own prices. Nil for agents whose spend is already in their transcript or that
     /// keep no priced ledger here.
