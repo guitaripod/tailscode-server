@@ -527,6 +527,16 @@ struct AgentTurnTests {
         #expect(recipe.fallback == .npx(package: "@deepseek-ai/dsh", args: ["--profile", "acp"], env: [:]))
         #expect(recipe.keys.map(\.env) == ["DEEPSEEK_API_KEY"])
     }
+
+    @Test("DeepSeek Harness is taught the ultracode word and its workflow tool")
+    func deepseekUltracodeGuidance() {
+        let patch = DshTitles.profilePatch
+        #expect(patch.contains("- id: system-prompt"))
+        #expect(patch.contains("personaPrefix: 'You are a coding agent powered by the {{model}} model.'"))
+        #expect(patch.contains("ultracode"))
+        #expect(patch.contains("workflow tool"))
+        #expect(patch.contains("subagent"))
+    }
 }
 
 /// An agent's record of its runs, told in advance: each reading answers the next entry and the

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.70.0 — 2026-12-16
+
+- DeepSeek Harness chats now support Ultracode like opencode and Oh My Pi: the effort ladder offers it on every DeepSeek Harness model, and the bridge launches the harness with system guidance that turns the word into its workflow tool's multi-agent fan-out and subagent calls.
+
 ## 1.69.0 — 2026-12-16
 
 - DeepSeek Harness chats now take the title the harness's own model writes, and keep updating it as the conversation moves, instead of staying on the first prompt. Hermes, opencode and every other ACP agent's title also lands when it arrives after the turn has closed, and every rename goes through one title path so the chat list, the chat and the Live Activity agree.

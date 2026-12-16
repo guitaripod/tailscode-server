@@ -392,6 +392,9 @@ Effort `ultracode` is real: the turn runs as `--effort xhigh` plus `--settings
 {"ultracode": true}`, and because print mode ignores the CLI's own keyword, the bridge also
 honors the word `ultracode` appearing in a prompt. A session that ran ultracode keeps reporting
 it even though its transcript can only spell xhigh.
+opencode and Oh My Pi answer the word from their own plugins; the bridge launches DeepSeek
+Harness with a profile overlay whose system guidance tells its `workflow` tool that the word asks
+for multi-agent orchestration, and whose title provider keeps sessions named from their prompts.
 
 ## Money
 

@@ -6,7 +6,7 @@ enum DshTitles {
         var eventSeq: Int
     }
 
-    static let titlePatch = """
+    static let profilePatch = """
         - id: session-title-llm
           disabled: true
 
@@ -19,6 +19,12 @@ enum DshTitles {
                 maxInputBytes: 4096
                 maxOutputTokens: 64
                 timeoutMs: 60000
+
+        - id: system-prompt
+          config:
+            personaPrefix: 'You are a coding agent powered by the {{model}} model.'
+            personaSuffix: |-
+              When the person's prompt includes the word "ultracode" (in any case), they are explicitly invoking Ultracode: large multi-agent orchestration. Do not answer it single-threaded. Use the workflow tool to write and run a JavaScript orchestration script that fans the task out across focused subagents in parallel phases and returns structured results; for a task small enough for one or two delegations, use subagent calls instead. Synthesize and verify the agents' results before giving the final answer.
 
         """
 
@@ -56,10 +62,10 @@ enum DshTitles {
 
     static func patchFile(in directory: URL) -> URL? {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let file = directory.appendingPathComponent("deepseek-harness-title.yml")
-        if (try? String(contentsOf: file, encoding: .utf8)) != titlePatch {
+        let file = directory.appendingPathComponent("deepseek-harness.yml")
+        if (try? String(contentsOf: file, encoding: .utf8)) != profilePatch {
             do {
-                try Data(titlePatch.utf8).write(to: file, options: .atomic)
+                try Data(profilePatch.utf8).write(to: file, options: .atomic)
             } catch { return nil }
         }
         return file
