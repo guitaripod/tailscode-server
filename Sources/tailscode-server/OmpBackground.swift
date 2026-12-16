@@ -89,6 +89,21 @@ enum OmpBackground {
             if jobs[id]?.outcome == nil { jobs[id]?.outcome = outcome }
         }
 
+        func note(_ snapshot: [[String: Any]], at stamp: Date?) {
+            for job in snapshot {
+                guard let jobID = job["id"] as? String ?? job["jobId"] as? String else { continue }
+                let status = job["status"] as? String
+                let label =
+                    clean(job["intent"] as? String) ?? clean(job["label"] as? String)
+                if status == nil || status == "running" || status == "pending" {
+                    remember(jobID, label: label, at: stamp)
+                } else if let status {
+                    remember(jobID, label: label, at: stamp)
+                    finish(jobID, outcome: status, at: stamp)
+                }
+            }
+        }
+
         for line in raw.split(separator: 0x0A) {
             guard !line.isEmpty,
                 let row = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any]
@@ -138,25 +153,17 @@ enum OmpBackground {
                         }
                     }
                     if let proc = details["proc"] as? [String: Any] {
-                        let snapshots = proc["jobs"] as? [[String: Any]] ?? []
-                        for job in snapshots {
-                            guard let jobID = job["id"] as? String else { continue }
-                            let status = job["status"] as? String
-                            let label =
-                                clean(job["intent"] as? String) ?? clean(job["label"] as? String)
-                            if status == "running" || status == "pending" {
-                                remember(jobID, label: label, at: stamp)
-                            } else if let status {
-                                remember(jobID, label: label, at: stamp)
-                                finish(jobID, outcome: status, at: stamp)
-                            }
-                        }
+                        note(proc["jobs"] as? [[String: Any]] ?? [], at: stamp)
                         let cancelled = proc["cancelled"] as? [[String: Any]] ?? []
                         for job in cancelled {
                             guard let jobID = job["id"] as? String else { continue }
                             finish(jobID, outcome: job["status"] as? String ?? "cancelled", at: stamp)
                         }
                     }
+                    // `wait` answers with the same job snapshot under details.jobs, and it is the
+                    // only record that a job finished while the turn was watching it: no
+                    // async-result notice follows, so without this the job reads live for ever.
+                    note(details["jobs"] as? [[String: Any]] ?? [], at: stamp)
                 }
             }
             if type == "custom_message", row["customType"] as? String == "async-result" {

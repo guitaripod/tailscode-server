@@ -73,6 +73,39 @@ struct OmpBackgroundTests {
         #expect(!jobs[0].isLive)
     }
 
+    @Test("A wait report ends a job that finished while the turn was watching it")
+    func waitReportEndsJob() {
+        var rows = Self.launch
+        rows.append([
+            "type": "message",
+            "timestamp": "2026-12-16T04:49:12.492Z",
+            "message": [
+                "role": "toolResult", "toolCallId": "call_2", "toolName": "wait",
+                "content": [
+                    [
+                        "type": "text",
+                        "text":
+                            "## Completed (1)\n\n### bg_2 [bash] — completed\nIntent: Building and installing Crucible",
+                    ]
+                ],
+                "details": [
+                    "op": "wait",
+                    "jobs": [
+                        [
+                            "id": "bg_2", "type": "bash", "status": "completed",
+                            "label": "install.sh", "intent": "Building and installing Crucible",
+                        ]
+                    ],
+                ],
+            ],
+        ])
+        let jobs = OmpBackground.read(rows: Self.rows(rows))
+        #expect(jobs.count == 1)
+        #expect(jobs[0].outcome == "completed")
+        #expect(jobs[0].finishedAt == BridgeTimestamps.date("2026-12-16T04:49:12.492Z"))
+        #expect(!jobs[0].isLive)
+    }
+
     @Test("A cancellation snapshot ends a job that never got a result notice")
     func cancellation() {
         var rows = Self.launch
