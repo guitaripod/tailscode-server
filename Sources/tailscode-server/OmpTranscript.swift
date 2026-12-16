@@ -163,6 +163,21 @@ enum OmpTranscript {
     private static let openingRows = 40
     private static let outputLimit = 131_072
 
+    /// The transcript file a session id is written to under Oh My Pi's sessions directory.
+    static func transcriptPath(sessionID: String, inRoot root: String) -> String? {
+        guard !sessionID.isEmpty else { return nil }
+        let files = FileManager.default
+        let suffix = "_\(sessionID).jsonl"
+        for project in (try? files.contentsOfDirectory(atPath: root)) ?? [] {
+            let directory = root + "/" + project
+            for name in (try? files.contentsOfDirectory(atPath: directory)) ?? []
+            where name.hasSuffix(suffix) || name == "\(sessionID).jsonl" {
+                return directory + "/" + name
+            }
+        }
+        return nil
+    }
+
     static func opening(atPath path: String) -> Opening? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }

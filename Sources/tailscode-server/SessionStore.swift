@@ -229,6 +229,25 @@ actor SessionStore {
     /// When each agent conversation's last turn here ended, for the short while its agent is
     /// still writing that turn down.
     private var agentTurnClosedAt: [String: Date] = [:]
+    /// Where Oh My Pi keeps its transcripts on this machine, for reading the background jobs a
+    /// conversation carries between turns without asking the model anything.
+    private let ompSessionsRoot: String
+    /// The transcript file each conversation's Oh My Pi session was found in, once located.
+    private var ompTranscriptPaths: [String: String] = [:]
+    /// The last reading of each Oh My Pi transcript's background jobs, so a pulse on a file that
+    /// has not moved costs one `lstat` and no JSON parse.
+    private var ompJobReadings: [String: OmpJobReading] = [:]
+    /// Background jobs a closed Oh My Pi turn left running, by job id: when Oh My Pi's own result
+    /// notice lands the bridge picks the work back up for the agent, since an ACP session records
+    /// that notice without starting a turn.
+    private var awaitedAgentJobs: [String: Set<String>] = [:]
+
+    private struct OmpJobReading {
+        var path: String
+        var size: UInt64
+        var modified: Date?
+        var jobs: [OmpBackgroundJob]
+    }
     /// Names given to a hosted agent's conversation while a turn ran, owed to the agent.
     private var namesOwed: [String: String] = [:]
     /// The turn each agent's open prompt is feeding, by when that turn began. An agent that asks
@@ -297,10 +316,14 @@ actor SessionStore {
         autoResumeDefault: Bool = false, processTTL: TimeInterval = 1800, processPool: Int = 4,
         abortGrace: TimeInterval = 10, launchTimeout: TimeInterval = 300,
         turnSilenceTTL: TimeInterval = 7200, stallWindow: TimeInterval = ClaudeProcess.stallWindow,
-        agentFollowInterval: TimeInterval = 4
+        agentFollowInterval: TimeInterval = 4, ompSessionsRoot: String? = nil
     ) {
         self.autoResumeDefault = autoResumeDefault
         self.agentFollowInterval = agentFollowInterval
+        self.ompSessionsRoot =
+            ompSessionsRoot
+            ?? OmpLibrary.sessionsDirectory(
+                home: NSHomeDirectory(), environment: ProcessInfo.processInfo.environment)
         self.stallWindow = stallWindow
         self.processTTL = processTTL
         self.processPool = max(1, processPool)
@@ -1495,6 +1518,110 @@ actor SessionStore {
         setBackgroundWork(id, work)
     }
 
+    /// The background jobs an Oh My Pi conversation's own transcript holds, read again only when
+    /// the file has changed. Nil for any other agent, and for a conversation whose transcript has
+    /// not been written yet.
+    private func ompJobs(for id: String) -> [OmpBackgroundJob] {
+        guard let session = sessions.peek(id), session.agent == AgentRecipes.ohMyPi,
+            let sid = session.agentSessionID, !sid.isEmpty
+        else { return [] }
+        var path = ompTranscriptPaths[id]
+        if path == nil || !FileManager.default.fileExists(atPath: path!) {
+            path = OmpTranscript.transcriptPath(sessionID: sid, inRoot: ompSessionsRoot)
+            ompTranscriptPaths[id] = path
+        }
+        guard let path else { return [] }
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        let size = (attributes?[.size] as? NSNumber)?.uint64Value ?? 0
+        let modified = attributes?[.modificationDate] as? Date
+        if let held = ompJobReadings[id], held.path == path, held.size == size,
+            held.modified == modified
+        {
+            return held.jobs
+        }
+        let jobs = OmpBackground.read(atPath: path)
+        ompJobReadings[id] = OmpJobReading(path: path, size: size, modified: modified, jobs: jobs)
+        return jobs
+    }
+
+    /// Mirrors the running background jobs of an Oh My Pi conversation into the work its listing
+    /// and stream report, and picks the work back up when a job a closed turn left running ends.
+    private func mirrorAgentBackground(_ id: String) {
+        guard let session = sessions.peek(id), session.agent == AgentRecipes.ohMyPi else { return }
+        let jobs = ompJobs(for: id)
+        let live = jobs.filter(\.isLive)
+        let work: BackgroundWork? =
+            live.isEmpty
+            ? nil
+            : BackgroundWork(
+                tasks: live.count,
+                task: live.count == 1 ? live[0].label ?? live[0].id : nil,
+                since: live.compactMap(\.startedAt).min(),
+                stalled: nil)
+        if carriedWork[id] != work { setBackgroundWork(id, work) }
+        guard let awaited = awaitedAgentJobs[id], !awaited.isEmpty else { return }
+        let finished = jobs.filter { awaited.contains($0.id) && !$0.isLive }
+        guard !finished.isEmpty else { return }
+        // A turn already open has the notice in its context and a queued prompt goes next on its
+        // own; only a free conversation needs the bridge to start the turn that follows up.
+        guard openTurns[id] == nil, !inFlight.contains(id),
+            pendingPrompts[id]?.isEmpty ?? true,
+            (sharedQueues[id] ?? []).isEmpty, !pausedQueues.contains(id)
+        else { return }
+        let remaining = awaited.subtracting(finished.map(\.id))
+        awaitedAgentJobs[id] = remaining.isEmpty ? nil : remaining
+        let reportable = finished.filter { ($0.outcome ?? "completed") != "cancelled" }
+        guard !reportable.isEmpty else { return }
+        wakeForAgentBackground(id, jobs: reportable)
+    }
+
+    /// What makes an unattended Oh My Pi turn actually unattended: when the result notice of a
+    /// job the turn left running lands in the agent's transcript, the bridge hands the agent a
+    /// prompt to pick the work back up. An ACP session records that notice without starting a
+    /// turn, so without this the work waits for the person to type anything.
+    private func wakeForAgentBackground(_ id: String, jobs: [OmpBackgroundJob]) {
+        guard sessions.contains(id), openTurns[id] == nil, !inFlight.contains(id),
+            pendingPrompts[id]?.isEmpty ?? true,
+            (sharedQueues[id] ?? []).isEmpty, !pausedQueues.contains(id),
+            sessions.peek(id)?.interruption == nil
+        else { return }
+        let attempts = autoContinues[id] ?? 0
+        guard attempts < AutoContinue.limit else { return }
+        autoContinues[id] = attempts + 1
+        inFlight.insert(id)
+        note(id, OmpBackground.wakeNotice(for: jobs))
+        startTurn(
+            id,
+            QueuedPrompt(
+                prompt: OmpBackground.wakePrompt(for: jobs),
+                displayPrompt: OmpBackground.wakeDisplay(for: jobs),
+                model: nil, effort: nil))
+    }
+
+    /// A turn just closed: the jobs it left running become the work the conversation carries and
+    /// each is watched for its result notice. A job that already ended before the turn's last
+    /// answer was in the turn's own context and is not picked back up a second time; one whose
+    /// notice landed after the answer was written was never seen by the model, so it stays
+    /// watched and is picked up straight away.
+    private func noteAgentBackgroundAfterTurn(_ id: String) {
+        guard let session = sessions.peek(id), session.agent == AgentRecipes.ohMyPi else { return }
+        let lastSaid = session.messages.last(where: { $0.role == .assistant })?.createdAt ?? .distantPast
+        let awaited = Set(
+            ompJobs(for: id).filter { job in
+                guard let finished = job.finishedAt else { return true }
+                return finished > lastSaid
+            }.map(\.id))
+        awaitedAgentJobs[id] = awaited.isEmpty ? nil : awaited
+        mirrorAgentBackground(id)
+    }
+
+    /// Called on every pulse: reads the Oh My Pi transcripts of conversations that still carry
+    /// background work or await a result notice, and acts only when one has changed.
+    private func pollAgentBackground() {
+        let ids = Set(carriedWork.keys).union(awaitedAgentJobs.keys)
+        for id in ids { mirrorAgentBackground(id) }
+    }
+
     private func setBackgroundWork(_ id: String, _ carried: BackgroundWork?) {
         guard carriedWork[id] != carried else { return }
         if carried == nil, carriedWork[id] != nil {
@@ -1837,6 +1964,7 @@ actor SessionStore {
     @discardableResult
     func pulse() -> UInt64 {
         pulses &+= 1
+        pollAgentBackground()
         return pulses
     }
 
@@ -2708,6 +2836,7 @@ actor SessionStore {
         sessions.edit(id) { $0.agentSyncedAt = now }
         agentTurnClosedAt[id] = now
         writeOwedName(id)
+        noteAgentBackgroundAfterTurn(id)
     }
 
     // MARK: - What an agent asks of the person
@@ -2976,7 +3105,11 @@ actor SessionStore {
         agentConnections[id] = nil
         agentSessionFacts[id] = nil
         agentQuestions[id] = nil
-        guard openTurns[id] != nil else { return }
+        guard openTurns[id] != nil else {
+            awaitedAgentJobs[id] = nil
+            setBackgroundWork(id, nil)
+            return
+        }
         let tail = await connection.stderrTail()
         finishAgentTurn(
             id, nil, stopReason: "end_turn",
@@ -2988,6 +3121,8 @@ actor SessionStore {
         agentTranslators[id] = nil
         agentChoices[id] = nil
         agentQuestions[id] = nil
+        awaitedAgentJobs[id] = nil
+        setBackgroundWork(id, nil)
         dropAgentPermissions(id)
         guard let connection = agentConnections.removeValue(forKey: id) else { return }
         Task { await connection.close() }
@@ -2999,7 +3134,7 @@ actor SessionStore {
     /// for the whole keep, since ending it costs the agent its memory of the conversation.
     private func reapIdleAgents(now: Date) async {
         var idle: [(id: String, connection: AcpConnection, lastActivityAt: Date, reopens: Bool)] = []
-        for (id, connection) in agentConnections where openTurns[id] == nil {
+        for (id, connection) in agentConnections where openTurns[id] == nil && carriedWork[id] == nil {
             guard await connection.isRunning else {
                 if openTurns[id] == nil, agentConnections[id] === connection { dropAgentConnection(id) }
                 continue

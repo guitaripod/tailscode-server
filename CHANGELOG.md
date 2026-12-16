@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.68.0 — 2026-12-16
+
+- Background jobs an Oh My Pi conversation leaves running now show as work the chat is still carrying, and the bridge picks the work back up on its own when Oh My Pi's result notice lands: the agent reads the result and reports back without anyone typing anything, and the chat never sits finished while a job it started keeps running. Driven by Oh My Pi's own transcript, not by asking the model to talk.
+
 Each release in a line or two per change, written for the person deciding whether to update. The
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.

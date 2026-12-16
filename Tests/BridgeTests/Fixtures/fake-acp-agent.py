@@ -110,6 +110,18 @@ def form_answered(form_id, message):
 
 
 def answer_prompt(request_id, session_id, text):
+    if "START BACKGROUND" in text:
+        update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "bg-1", "name": "bash", "title": "sleep 30", "kind": "execute", "status": "pending", "rawInput": {"command": "sleep 30"}})
+        update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "bg-1", "status": "completed",
+                            "title": "sleep 30", "rawInput": {"command": "sleep 30"},
+                            "content": [{"type": "content", "content": {"type": "text", "text": "Backgrounded as job bg_2 (killed once it has run 3600s in total); its output is injected into the conversation as a follow-up the moment it finishes."}}]})
+        say(session_id, "Started it in the background.")
+        end(request_id)
+        return
+    if "Background job bg_2" in text:
+        say(session_id, "Checked it and it is done.")
+        end(request_id)
+        return
     if "LATE INPUT" in text:
         late_input(request_id, session_id)
         return
