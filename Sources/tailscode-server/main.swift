@@ -300,6 +300,7 @@ await store.attach(
     },
     machine: peerMachine,
     sent: { session in await peerDesk.personSent(session) },
+    carry: { session in await peerDesk.carried(session) },
     stopped: { session in _ = await peerDesk.leadStopped(session) },
     gone: { session in await peerDesk.leadDeleted(session, keys: peerKeys) })
 await peerDesk.onCards { session, peers in

@@ -297,4 +297,36 @@ struct PeerTests {
         #expect(read.done == 1)
         #expect(read.total == 3)
     }
+
+    @Test("results wait out a stopped turn and ride the lead's next one exactly once")
+    func resultsRideTheNextTurn() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("peer-desk-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SessionStore(
+            runner: ClaudeRunner(claudePath: "/bin/false", workdir: root.path, permissionMode: "default"),
+            defaults: MachineDefaults(modelOverride: "sonnet", effortOverride: "medium", home: root.path),
+            storeURL: root.appendingPathComponent("sessions.json"), projectsDir: root.path)
+        let lead = await store.create(CreateRequest(directory: root.path)).id
+        let run = PeerRun(
+            id: "qwen#1", handle: "qwen", name: "Qwen", role: .ask, model: "omp/qwen", level: nil,
+            server: PeerServer(id: "arch", name: "arch", address: nil), local: true, task: "Read it",
+            title: "Read", turn: 0, startedAt: Date(), report: nil, state: .done, checks: nil, checking: nil,
+            patchBytes: nil, applied: nil, failure: nil, delivered: false, settledAt: Date())
+        let ledger = root.appendingPathComponent("peers/lead")
+        try FileManager.default.createDirectory(at: ledger, withIntermediateDirectories: true)
+        try JSONCoding.encoder.encode([run]).write(to: ledger.appendingPathComponent("\(lead).json"))
+        let desk = PeerDesk(
+            store: store, host: PeerHost(store: store, stateDirectory: root, home: root.path),
+            stateDirectory: root, machine: "mac")
+
+        _ = await desk.leadStopped(lead)
+        let answered = await desk.call(lead, tool: "peer_wait", arguments: PeerArguments(["seconds": 1]))
+        #expect(answered.text.contains("qwen#1"))
+        await desk.personSent(lead)
+        let carried = try #require(await desk.carried(lead))
+        #expect(carried.hasPrefix("<peer-results>"))
+        #expect(carried.contains("qwen#1"))
+        #expect(await desk.carried(lead) == nil)
+        await store.shutdownProcesses()
+    }
 }

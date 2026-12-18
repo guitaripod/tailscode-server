@@ -1249,7 +1249,7 @@ actor SessionStore {
             return
         }
         registerTurnProcess(id, pid: pid)
-        let prompt = briefed(id, prompt)
+        let prompt = await withPeerResults(id, briefed(id, prompt))
         do {
             try await process.send(prompt)
         } catch {
@@ -2314,6 +2314,7 @@ actor SessionStore {
 
     private var peerTools: (@Sendable (String) async -> PeersMCP.Launch?)?
     private var peerSent: (@Sendable (String) async -> Void)?
+    private var peerCarry: (@Sendable (String) async -> String?)?
     private var peerStopped: (@Sendable (String) async -> Void)?
     private var peerGone: (@Sendable (String) async -> Void)?
     private var peerMachine = "this machine"
@@ -2322,9 +2323,11 @@ actor SessionStore {
     func attach(
         peerTools: @escaping @Sendable (String) async -> PeersMCP.Launch?, machine: String,
         sent: @escaping @Sendable (String) async -> Void,
+        carry: @escaping @Sendable (String) async -> String?,
         stopped: @escaping @Sendable (String) async -> Void,
         gone: @escaping @Sendable (String) async -> Void
     ) {
+        peerCarry = carry
         peerStopped = stopped
         peerGone = gone
         self.peerTools = peerTools
@@ -2337,6 +2340,15 @@ actor SessionStore {
     private func peerToolLaunch(_ id: String) async -> PeersMCP.Launch? {
         guard let peers = sessions.peek(id)?.peers, !peers.isEmpty, let peerTools else { return nil }
         return await peerTools(id)
+    }
+
+    /// The prompt with the peer results no turn has been handed yet set before it, for a
+    /// conversation that leads peers.
+    private func withPeerResults(_ id: String, _ prompt: String) async -> String {
+        guard sessions.peek(id)?.peers?.isEmpty == false, let peerCarry, let results = await peerCarry(id) else {
+            return prompt
+        }
+        return "\(results)\n\n\(prompt)"
     }
 
     private func withPeerTools(_ launch: ClaudeLaunch, for id: String) async -> ClaudeLaunch {
@@ -2674,7 +2686,7 @@ actor SessionStore {
             }
             agentChoices[id] = choice
             if agentConnections[id] === connection { agentSessionFacts[id] = facts }
-            let text = agentPrompt(id, briefed(id, prompt))
+            let text = agentPrompt(id, await withPeerResults(id, briefed(id, prompt)))
             agentPromptTurns[id] = turn.began
             let stop = try await connection.prompt(text)
             agentPromptEnded(id, connection, stopReason: stop, failure: nil)

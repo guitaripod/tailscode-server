@@ -611,8 +611,8 @@ actor PeerDesk {
             let ready = runs.filter { $0.state.isSettled && !$0.delivered }
             let waitingOnPerson = runs.filter { $0.state == .waitsForPerson }
             if !ready.isEmpty || runs.allSatisfy({ $0.state.isSettled }) || !waitingOnPerson.isEmpty || Date() >= deadline {
-                for run in ready { update(session, run.id) { $0.delivered = true } }
-                if !ready.isEmpty { wakes[session]?.cancel(); wakes[session] = nil }
+                deliver(session, ready.map(\.id))
+                if !ready.isEmpty, !stoppedByPerson.contains(session) { wakes[session]?.cancel(); wakes[session] = nil }
                 let shown = named == nil ? runs.filter { !$0.state.isSettled || ready.contains($0) } : runs
                 guard !shown.isEmpty else { return ToolAnswer(text: "No runs are going.", isError: false) }
                 return ToolAnswer(text: results(session, shown), isError: false)
@@ -631,7 +631,7 @@ actor PeerDesk {
         let from = (arguments["from"] as? Int) ?? 0
         switch await link.transcript(hostID, from: from) {
         case .success(let text):
-            if run.state.isSettled { update(session, run.id) { $0.delivered = true } }
+            if run.state.isSettled { deliver(session, [run.id]) }
             return ToolAnswer(text: results(session, [run]) + "\n\n" + text, isError: false)
         case .failure(let failure): return ToolAnswer(text: failure.words, isError: true)
         }
@@ -740,9 +740,28 @@ actor PeerDesk {
         prompt += going.isEmpty
             ? "Every run you started has settled. Read the results, apply the changes you accept with peer_apply, and tell the person what is true now."
             : "These runs settled; \(going.count) more are still going and come back the same way. Act on what is here."
+        for run in ready { update(session, run.id) { $0.delivered = true } }
         guard await store.wakeForPeers(session, prompt: prompt, notice: said, title: names.joined(separator: ", ")) else {
+            for run in ready { update(session, run.id) { $0.delivered = false } }
             return
         }
+    }
+
+    /// The results no turn of the lead's has been handed, for the turn starting now: a message the
+    /// person sends while results wait carries them, so the wait for a wake ends here too.
+    func carried(_ session: String) -> String? {
+        let ready = (ledgers[session] ?? []).filter { $0.state.isSettled && !$0.delivered && $0.checking == nil }
+        guard !ready.isEmpty else { return nil }
+        wakes[session]?.cancel()
+        wakes[session] = nil
         for run in ready { update(session, run.id) { $0.delivered = true } }
+        return "<peer-results>\n" + results(session, ready) + "\n</peer-results>"
+    }
+
+    /// Marks results as handed to the lead, unless the turn that asked is being stopped: its
+    /// answer never reaches the lead, so the results wait for the next turn.
+    private func deliver(_ session: String, _ ids: [String]) {
+        guard !stoppedByPerson.contains(session) else { return }
+        for id in ids { update(session, id) { $0.delivered = true } }
     }
 }
