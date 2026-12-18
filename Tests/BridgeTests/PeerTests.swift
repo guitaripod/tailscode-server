@@ -101,6 +101,9 @@ struct PeerTests {
 
         try Machines.write(worktree, "App.swift", "let a = 1\nlet b = 20\nlet c = 30\n")
         try Machines.write(worktree, "Tests.swift", "func test() {}\n")
+        try Machines.write(worktree, "Sources/__pycache__/app.cpython-314.pyc", "litter")
+        try Machines.write(worktree, ".DS_Store", "litter")
+        try Machines.write(worktree, "deploy/.env", "TOKEN=made-there\n")
         let captured = try #require(PeerTree.capture(path: worktree, base: base))
         #expect(Set(captured.files.files.map(\.path)) == ["App.swift", "Tests.swift"])
         #expect(captured.files.added == 2)

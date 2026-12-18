@@ -141,6 +141,16 @@ enum PeerTree {
         return name == "credentials.json" || name == ".netrc" || name == ".npmrc" || name == ".pypirc"
     }
 
+    /// What a peer's change never carries home, as pathspecs: the caches its own test runs leave
+    /// in a repository that does not ignore them (`__pycache__`, `.pytest_cache`, `node_modules`,
+    /// `.build`, `.DS_Store`), and anything named like a secret, which never travelled out either.
+    static let keptHome: [String] = [
+        "__pycache__/**", "*.pyc", ".pytest_cache/**", ".mypy_cache/**", ".ruff_cache/**", "node_modules/**",
+        ".build/**", ".DS_Store", ".env", ".env.*", "*.env", "id_rsa*", "id_ed25519*", "id_ecdsa*", "*.pem",
+        "*.p12", "*.pfx", "*.key", "*.keystore", "*.jks", "*.mobileprovision", "*.p8", "credentials.json",
+        ".netrc", ".npmrc", ".pypirc",
+    ].map { ":(exclude,glob)**/\($0)" }
+
     /// The top of the repository `folder` is in, or nil outside one.
     static func root(of folder: String) -> String? {
         let outcome = PeerGit.run(["rev-parse", "--show-toplevel"], in: folder, timeout: 10)
@@ -303,7 +313,7 @@ enum PeerTree {
 
     /// What the worktree at `path` changed since `base`, as a patch and its numbers.
     static func capture(path: String, base: String) -> (patch: String, files: PatchFiles)? {
-        guard PeerGit.run(["add", "-A"], in: path, timeout: 60).succeeded else { return nil }
+        guard PeerGit.run(["add", "-A", "--", "."] + keptHome, in: path, timeout: 60).succeeded else { return nil }
         let after = PeerGit.run(["write-tree"], in: path, timeout: 30)
         guard after.succeeded else { return nil }
         let patch = PeerGit.run(["diff", "--binary", base, after.trimmed], in: path, timeout: 60)
