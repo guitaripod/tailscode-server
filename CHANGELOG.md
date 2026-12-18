@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.74.0 — 2026-12-18
+
+- **A spent free allowance is its own refusal.** opencode Zen's "Free usage limit reached" was read as an empty balance, and since a balance never marks free models, none of them were marked and the next free pick failed the same way. It now reads as `free`: only that provider's free models wear it ("OpenCode Zen's free models have reached their usage limit."), its paid models stay ready, a free model's answer clears it, and it lapses after an hour. A free allowance and a balance refusal on the same provider stand side by side.
+- Built on CodingAgentKit 0.100.0.
+
 ## 1.73.0 — 2026-12-18
 
 - **A model's provider saying no is named, not dumped.** A turn or peer run that fails for an empty balance or plan, a rate limit, a missing key, a missing sign-in or a model the agent doesn't run now ends with one plain sentence and when the provider takes requests again ("OpenCode Go has no balance or plan left for this model. It takes requests again in 14 days."), instead of the provider's raw error text.
