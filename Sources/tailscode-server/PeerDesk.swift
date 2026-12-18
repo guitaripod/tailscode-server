@@ -115,7 +115,7 @@ actor PeerDesk {
                 asks: report?.asks, headline: report?.answer.map(Self.headline), files: report?.files,
                 applied: run.applied, checks: run.checks, checking: run.checking, spendUSD: report?.spendUSD,
                 ran: report?.ran, failure: run.failure ?? report?.failure, startedAt: run.startedAt,
-                settledAt: run.settledAt)
+                settledAt: run.settledAt, awaySince: run.awaySince)
             return summary
         }
     }
@@ -445,6 +445,7 @@ actor PeerDesk {
                 guard let link = await self.link(for: run, session: session) else { return }
                 switch await link.report(hostID, after: run.report?.version ?? 0, wait: 25) {
                 case .success(let report):
+                    if awaySince != nil { await self.update(session, id) { $0.awaySince = nil } }
                     awaySince = nil
                     await self.take(session, id, report)
                     if report.state.isSettled {
@@ -464,7 +465,10 @@ actor PeerDesk {
                 case .failure(.away):
                     let since = awaySince ?? Date()
                     awaySince = since
-                    await self.update(session, id) { $0.state = .waitingForMachine }
+                    await self.update(session, id) {
+                        $0.state = .waitingForMachine
+                        $0.awaySince = since
+                    }
                     if Date().timeIntervalSince(since) > Self.awayLimit {
                         await self.fail(session, id, "\(run.server.name) went quiet for ten minutes.")
                         return

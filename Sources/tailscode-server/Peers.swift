@@ -277,6 +277,8 @@ struct PeerRun: Codable, Sendable, Equatable {
     /// The lead has been handed the settled result, by a tool or by a wake.
     var delivered: Bool
     var settledAt: Date?
+    /// When the peer's machine stopped answering, while it has not answered since.
+    var awaySince: Date? = nil
 }
 
 /// What a client draws for a run, riding on ``SubagentSummary`` as `peer`. Added to, never renamed.
@@ -304,6 +306,7 @@ struct PeerCard: Codable, Sendable, Equatable {
     var failure: String?
     var startedAt: Date
     var settledAt: Date?
+    var awaySince: Date? = nil
 }
 
 /// What this machine is called where peers are named: its tailnet name, as the person's apps show
