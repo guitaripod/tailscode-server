@@ -266,9 +266,10 @@ Task { await agentConversations.run() }
 let scheduler = Scheduler(
     url: stateDirectory.appendingPathComponent("schedules.json"), store: store)
 await scheduler.start()
+let modelRefusals = ModelRefusals()
 registerMachineRoutes(
     router, agents: agentService, conversations: agentConversations, scheduler: scheduler,
-    cores: cores)
+    cores: cores, refusals: modelRefusals)
 registerRecoveryRoutes(router, groups: workGroups, warden: warden)
 let formerServers = FormerServerDesk.machine(home: home)
 let formerRetirement = FormerServerRetirement(
@@ -289,6 +290,10 @@ await expertStore.observeGuardFlips { expert, item, _ in
 let peerMachine = PeerMachine.name(tailscale: tailscaleCLI)
 let peerKeys = PeerKeys(stateDirectory: stateDirectory)
 let peerHost = PeerHost(store: store, stateDirectory: stateDirectory, home: home)
+await peerHost.attach(machine: peerMachine) { model in
+    let agent = SessionStore.agentID(inModel: model) ?? model
+    return (await agentService.runs(model), await agentService.name(of: agent))
+}
 let peerDesk = PeerDesk(store: store, host: peerHost, stateDirectory: stateDirectory, machine: peerMachine)
 let peerBridge = "http://\(bindAddress == "0.0.0.0" || bindAddress == "::" ? "127.0.0.1" : bindAddress):\(port)"
 let peerExecutable = Bundle.main.executablePath ?? URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path
@@ -315,6 +320,12 @@ await store.observeTurnEnds { id, note in
     await scheduler.turnEnded(id, note)
     await expertStore.turnEnded(id)
     await peerHost.turnEnded(id, note: note)
+    if let session = await store.record(id), let agent = session.agent {
+        await modelRefusals.turnEnded(
+            agent: agent, agentName: session.agentName ?? agent,
+            model: SessionStore.agentModel(inModel: session.model), failure: note.failure,
+            stopped: note.stopped)
+    }
     await peerDesk.leadTurnEnded(id)
 }
 await expertStore.watches { id in await scheduler.watches(of: id) }

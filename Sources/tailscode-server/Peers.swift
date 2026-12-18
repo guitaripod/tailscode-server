@@ -206,6 +206,8 @@ struct PeerRunReport: Codable, Sendable, Equatable {
     /// What actually answered, when the turns recorded it.
     var ran: String?
     var failure: String?
+    /// Why the provider would not answer, when that is why the run failed.
+    var refusal: ModelRefusal? = nil
     var startedAt: Date
     var settledAt: Date?
 }
@@ -304,6 +306,7 @@ struct PeerCard: Codable, Sendable, Equatable {
     var spendUSD: Double?
     var ran: String?
     var failure: String?
+    var refusal: ModelRefusal? = nil
     var startedAt: Date
     var settledAt: Date?
     var awaySince: Date? = nil

@@ -86,6 +86,8 @@ struct AgentModelRow: Codable, Sendable, Equatable {
     var agent: Bool
     var variants: [String]?
     var contextWindow: Int?
+    /// Why the model's provider would not answer lately, while that still stands.
+    var refusal: ModelRefusal? = nil
 }
 
 struct BrainRequest: Codable, Sendable {
@@ -249,6 +251,21 @@ actor AgentService {
     static let defaultModelID = "default"
 
     func isAgent(_ id: String) -> Bool { ledger.added.contains(id) }
+
+    /// Whether a ready agent runs the model a send names (`opencode/opencode-go/glm-5.3`). Nil
+    /// when this cannot say: a Claude model, an agent that is not ready, or one that offers no
+    /// choice of model.
+    func runs(_ model: String) -> Bool? {
+        guard let agent = SessionStore.agentID(inModel: model), isReady(agent), let probe = ledger.probes[agent]
+        else { return nil }
+        guard let wanted = SessionStore.agentModel(inModel: model) else { return true }
+        let offered = visibleModels(agent, probe)
+        guard !offered.isEmpty else { return nil }
+        return offered.contains { $0.id == wanted }
+    }
+
+    /// The agent's name as a person reads it.
+    func name(of agent: String) -> String { displayName(agent) }
 
     func isReady(_ id: String) -> Bool {
         ledger.added.contains(id) && ledger.probes[id]?.state == "ready"

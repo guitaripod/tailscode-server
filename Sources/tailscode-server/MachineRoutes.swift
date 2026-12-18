@@ -23,7 +23,7 @@ struct AgentInstallRequest: Codable, Sendable {
 /// beside Claude, the schedules it keeps, and the cores its work runs on.
 func registerMachineRoutes(
     _ router: Router<BridgeRequestContext>, agents: AgentService, conversations: AgentConversations,
-    scheduler: Scheduler, cores: CoreService
+    scheduler: Scheduler, cores: CoreService, refusals: ModelRefusals = ModelRefusals()
 ) {
     @Sendable func failure(_ error: Error) -> Response {
         jsonResponse(["error": String(describing: error)], status: .unprocessableContent)
@@ -51,7 +51,7 @@ func registerMachineRoutes(
     }
 
     router.get("agents/models") { _, _ in
-        jsonResponse(await agents.modelRows())
+        jsonResponse(await refusals.annotate(await agents.modelRows()))
     }
 
     router.post("agents/install") { request, _ in

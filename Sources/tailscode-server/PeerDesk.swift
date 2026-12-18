@@ -114,7 +114,8 @@ actor PeerDesk {
                 local: run.local, sessionID: report?.sessionID, state: run.state, step: report?.step,
                 asks: report?.asks, headline: report?.answer.map(Self.headline), files: report?.files,
                 applied: run.applied, checks: run.checks, checking: run.checking, spendUSD: report?.spendUSD,
-                ran: report?.ran, failure: run.failure ?? report?.failure, startedAt: run.startedAt,
+                ran: report?.ran, failure: run.failure ?? report?.failure,
+                refusal: run.state == .failed ? report?.refusal : nil, startedAt: run.startedAt,
                 settledAt: run.settledAt, awaySince: run.awaySince)
             return summary
         }

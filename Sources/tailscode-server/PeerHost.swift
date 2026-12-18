@@ -30,6 +30,7 @@ actor PeerHost {
         var answer: String?
         var files: PatchFiles?
         var failure: String?
+        var refusal: ModelRefusal? = nil
         var startedAt: Date
         var settledAt: Date?
         var stopRequested: Bool
@@ -43,6 +44,8 @@ actor PeerHost {
     private var bySession: [String: String] = [:]
     private var last: [String: PeerRunReport] = [:]
     private var checkouts: [String: (root: String?, at: Date)] = [:]
+    private var modelCheck: (@Sendable (String) async -> (runs: Bool?, agent: String))?
+    private var machine = "this machine"
 
     static let settledKeep: TimeInterval = 7 * 24 * 3600
 
@@ -86,9 +89,21 @@ actor PeerHost {
 
     func owns(_ id: String, lead: String) -> Bool { runs[id]?.leadSession == lead }
 
+    /// How a start learns whether this machine's agent runs the model it names, and the agent's
+    /// name, so a model it does not run is refused at once instead of the agent's default
+    /// answering in its place.
+    func attach(machine: String, models: @escaping @Sendable (String) async -> (runs: Bool?, agent: String)) {
+        self.machine = machine
+        modelCheck = models
+    }
+
     /// Starts a run: finds or is handed the project, makes the copy, opens the conversation and
     /// sends the task.
     func start(_ request: PeerHostStart) async -> Result<PeerRunReport, PeerFailure> {
+        if let check = await modelCheck?(request.model), check.runs == false {
+            let model = SessionStore.agentModel(inModel: request.model) ?? request.model
+            return .failure(.words(ModelRefusal.unknownModel(model, agent: check.agent, machine: machine).words))
+        }
         let id = UUID().uuidString.lowercased()
         let scratch = folder.appendingPathComponent("scratch")
         var root: String?
@@ -217,6 +232,7 @@ actor PeerHost {
         reading.answer = run.answer
         reading.files = run.files
         reading.failure = run.failure
+        reading.refusal = run.refusal
         var unversioned = reading
         unversioned.version = 0
         var previous = last[id]
@@ -363,10 +379,12 @@ actor PeerHost {
             run.state = .stopped
         } else if let failure {
             run.state = .failed
-            run.failure = failure.isEmpty ? "The run ended in an error." : failure
+            run.refusal = await refusal(failure, session: run.sessionID)
+            run.failure = run.refusal?.words ?? (failure.isEmpty ? "The run ended in an error." : failure)
         } else if (files?.files.isEmpty ?? true), let refused = PeerAnswer.providerFailure(text) {
             run.state = .failed
-            run.failure = refused
+            run.refusal = await refusal(refused, session: run.sessionID)
+            run.failure = run.refusal?.words ?? refused
         } else {
             run.state = .done
         }
@@ -374,6 +392,14 @@ actor PeerHost {
         run.version += 1
         runs[id] = run
         persist()
+    }
+
+    /// The provider's refusal a failed run's words carry, read against the run's own model.
+    private func refusal(_ failure: String, session: String) async -> ModelRefusal? {
+        let record = await store.record(session)
+        let model = record.flatMap { SessionStore.agentModel(inModel: $0.model) }
+        let agent = record?.agentName ?? record?.agent ?? "The agent"
+        return ModelRefusal.read(failure, model: model, agent: agent)
     }
 
     /// The checkout of the repository named by `remote` on this machine: in a folder a
