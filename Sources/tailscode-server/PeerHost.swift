@@ -46,6 +46,10 @@ actor PeerHost {
 
     static let settledKeep: TimeInterval = 7 * 24 * 3600
 
+    /// A run's approvals wait on its card in the lead's chat for the person, never answered here on
+    /// their behalf.
+    static let features = [SessionStore.clientFeaturePermissions]
+
     init(store: SessionStore, stateDirectory: URL, home: String) {
         self.store = store
         folder = stateDirectory.appendingPathComponent("peers")
@@ -134,7 +138,10 @@ actor PeerHost {
         bySession[sessionID] = id
         persist()
         let text = Self.header(request, folder: directory, carried: worktree != nil && base != nil) + "\n\n" + request.task
-        switch await store.send(sessionID, request: SendRequest(text: text, model: request.model, effort: request.level)) {
+        switch await store.send(
+            sessionID, request: SendRequest(text: text, model: request.model, effort: request.level),
+            features: Self.features)
+        {
         case .unknownSession:
             return .failure(.words("The run's conversation could not be opened."))
         default:
@@ -305,7 +312,7 @@ actor PeerHost {
         run.version += 1
         runs[id] = run
         persist()
-        _ = await store.send(run.sessionID, request: SendRequest(text: text))
+        _ = await store.send(run.sessionID, request: SendRequest(text: text), features: Self.features)
         return .success(await report(id) ?? Self.placeholder(run))
     }
 
