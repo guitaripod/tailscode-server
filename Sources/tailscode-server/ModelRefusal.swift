@@ -15,6 +15,9 @@ struct ModelRefusal: Codable, Sendable, Equatable {
         case signIn
         /// The agent does not run that model.
         case model
+        /// The provider's free models are used up for now. Only its free models wear it; a paid
+        /// one may still answer.
+        case free
     }
 
     var kind: Kind
@@ -33,6 +36,7 @@ struct ModelRefusal: Codable, Sendable, Equatable {
     static func believed(_ kind: Kind) -> TimeInterval {
         switch kind {
         case .limit: return 2 * 60
+        case .free: return 3600
         case .balance: return 6 * 3600
         case .key, .signIn, .model: return 24 * 3600
         }
@@ -86,6 +90,8 @@ struct ModelRefusal: Codable, Sendable, Equatable {
 
     private static func kind(of text: String) -> Kind? {
         if text.contains("not signed in to") || text.contains("is signed out") { return .signIn }
+        let free = ["free usage limit", "free usage", "free tier", "free quota", "free limit", "free requests"]
+        if free.contains(where: text.contains) { return .free }
         let balance = [
             "usage limit reached", "insufficient balance", "insufficient_balance", "insufficient credit",
             "insufficient_quota", "exceeded your current quota", "quota exceeded", "out of credits",
@@ -171,6 +177,7 @@ struct ModelRefusal: Codable, Sendable, Equatable {
         case .key: return "\(provider) has no working key on this machine. Add one, or pick another model."
         case .signIn: return "\(agent) is not signed in to \(provider) on this machine. Sign in there, or pick another model."
         case .model: return "\(agent) does not run \(model ?? "that model") here. Pick one of the models it lists."
+        case .free: return "\(provider)'s free models have reached their usage limit.\(after)"
         }
     }
 
@@ -198,9 +205,17 @@ actor ModelRefusals {
         return agent + "/" + model[..<slash]
     }
 
+    /// Where a provider's free allowance is kept, apart from its balance, so neither hides the other.
+    static func freeKey(agent: String, model: String?) -> String {
+        key(agent: agent, model: model) + "~free"
+    }
+
     func record(_ refusal: ModelRefusal, agent: String, model: String?) {
-        let key = refusal.kind == .model ? agent + "#" + (model ?? "") : Self.key(agent: agent, model: model)
-        heard[key] = refusal
+        switch refusal.kind {
+        case .model: heard[agent + "#" + (model ?? "")] = refusal
+        case .free: heard[Self.freeKey(agent: agent, model: model)] = refusal
+        default: heard[Self.key(agent: agent, model: model)] = refusal
+        }
     }
 
     /// Whether the model costs nothing, so a provider's empty balance does not stop it and its
@@ -213,19 +228,25 @@ actor ModelRefusals {
     func clear(agent: String, model: String?) {
         heard[agent + "#" + (model ?? "")] = nil
         let key = Self.key(agent: agent, model: model)
-        if let model, Self.isFree(model), heard[key]?.kind == .balance { return }
-        heard[key] = nil
+        guard let model, Self.isFree(model) else {
+            heard[key] = nil
+            return
+        }
+        heard[Self.freeKey(agent: agent, model: model)] = nil
+        if heard[key]?.kind != .balance { heard[key] = nil }
     }
 
     /// The refusal standing for one model, if any.
     func refusal(agent: String, model: String, now: Date = Date()) -> ModelRefusal? {
-        for key in [agent + "#" + model, Self.key(agent: agent, model: model)] {
+        let keys = [agent + "#" + model, Self.key(agent: agent, model: model), Self.freeKey(agent: agent, model: model)]
+        for key in keys {
             guard let found = heard[key] else { continue }
             guard found.stands(at: now) else {
                 heard[key] = nil
                 continue
             }
             if found.kind == .balance, Self.isFree(model) { continue }
+            if found.kind == .free, !Self.isFree(model) { continue }
             return found
         }
         return nil

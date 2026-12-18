@@ -115,4 +115,39 @@ struct ModelRefusalTests {
             stopped: false)
         #expect(await refusals.refusal(agent: "opencode", model: "opencode-go/kimi-k3")?.kind == .balance)
     }
+
+    @Test func aSpentFreeAllowanceIsFreeNotBalance() throws {
+        let failure =
+            "Internal error: Free usage limit reached. This workspace has OpenCode Go, turn on Use balance to keep going."
+        let refusal = try #require(ModelRefusal.read(failure, model: "opencode/flint-v1.1-free", agent: "opencode", now: now))
+        #expect(refusal.kind == .free)
+        #expect(refusal.provider == "opencode")
+    }
+
+    @Test func aSpentFreeAllowanceMarksOnlyFreeModels() async {
+        let refusals = ModelRefusals()
+        await refusals.turnEnded(
+            agent: "opencode", agentName: "opencode", model: "opencode/flint-v1.1-free",
+            failure: "Internal error: Free usage limit reached.", stopped: false)
+        #expect(await refusals.refusal(agent: "opencode", model: "opencode/nova-free")?.kind == .free)
+        #expect(await refusals.refusal(agent: "opencode", model: "opencode/claude-sonnet-5-5") == nil)
+        await refusals.turnEnded(
+            agent: "opencode", agentName: "opencode", model: "opencode/claude-sonnet-5-5", failure: nil, stopped: false)
+        #expect(await refusals.refusal(agent: "opencode", model: "opencode/nova-free")?.kind == .free)
+        await refusals.turnEnded(
+            agent: "opencode", agentName: "opencode", model: "opencode/nova-free", failure: nil, stopped: false)
+        #expect(await refusals.refusal(agent: "opencode", model: "opencode/flint-v1.1-free") == nil)
+    }
+
+    @Test func aFreeAllowanceAndABalanceStandSideBySide() async {
+        let refusals = ModelRefusals()
+        await refusals.turnEnded(
+            agent: "opencode", agentName: "opencode", model: "opencode/claude-sonnet-5-5",
+            failure: "402 Insufficient Balance", stopped: false)
+        await refusals.turnEnded(
+            agent: "opencode", agentName: "opencode", model: "opencode/flint-v1.1-free",
+            failure: "Free usage limit reached.", stopped: false)
+        #expect(await refusals.refusal(agent: "opencode", model: "opencode/claude-sonnet-5-5")?.kind == .balance)
+        #expect(await refusals.refusal(agent: "opencode", model: "opencode/nova-free")?.kind == .free)
+    }
 }
