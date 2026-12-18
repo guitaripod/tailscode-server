@@ -108,5 +108,6 @@ struct NoClaudeMachineTests {
             proto: 2, epoch: "e", turnWait: 2, marks: 2, queue: 1)
         let plain = try JSONSerialization.jsonObject(with: JSONEncoder().encode(usual)) as? [String: Any]
         #expect(plain?["claudeInstalled"] as? Bool == true)
+        #expect(plain?["peers"] as? Int == 1)
     }
 }

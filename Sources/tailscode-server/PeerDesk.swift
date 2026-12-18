@@ -17,6 +17,8 @@ actor PeerDesk {
 
     static let ledgerLimit = 200
     static let awayLimit: TimeInterval = 600
+    static let idleLimit: TimeInterval = 3600
+    static let patchLife: TimeInterval = 30 * 86_400
     static let wakeDelay: Duration = .seconds(20)
     static let answerLimit = 16_000
 
@@ -40,9 +42,15 @@ actor PeerDesk {
         publisher = publish
     }
 
-    /// Picks up every run that was live when the bridge last stopped.
+    /// Picks up every run that was live when the bridge last stopped, and clears the changes that
+    /// settled more than thirty days ago.
     func resume() {
+        let cutoff = Date().addingTimeInterval(-Self.patchLife)
         for (session, runs) in ledgers {
+            for run in runs where run.patchBytes != nil && (run.settledAt ?? Date()) < cutoff {
+                try? FileManager.default.removeItem(at: patchURL(session, run.id))
+                update(session, run.id) { $0.patchBytes = nil }
+            }
             for run in runs where !run.state.isSettled && run.report?.id != nil {
                 follow(session, run.id)
             }
@@ -421,6 +429,8 @@ actor PeerDesk {
         followers[key]?.cancel()
         followers[key] = Task { [weak self] in
             var awaySince: Date?
+            var movedAt = Date()
+            var seen: Int?
             while !Task.isCancelled {
                 guard let self, let run = await self.run(session, id), let hostID = run.report?.id else { return }
                 if run.state.isSettled || run.state == .checking { return }
@@ -432,6 +442,13 @@ actor PeerDesk {
                     if report.state.isSettled {
                         await self.settled(session, id)
                         return
+                    }
+                    if report.version != seen || report.state == .waitsForPerson {
+                        seen = report.version
+                        movedAt = Date()
+                    } else if Date().timeIntervalSince(movedAt) > Self.idleLimit {
+                        await self.stopIdle(session, id)
+                        movedAt = Date()
                     }
                 case .failure(.refused(let words)):
                     await self.fail(session, id, words)
@@ -448,6 +465,13 @@ actor PeerDesk {
                 }
             }
         }
+    }
+
+    /// A run that has shown nothing new for an hour while nobody owed it an answer is stopped, and
+    /// says why.
+    private func stopIdle(_ session: String, _ id: String) async {
+        await stop(session, id)
+        update(session, id) { $0.failure = "Stopped after an hour with no progress." }
     }
 
     private func take(_ session: String, _ id: String, _ report: PeerRunReport) {

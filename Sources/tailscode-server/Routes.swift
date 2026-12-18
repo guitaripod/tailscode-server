@@ -207,6 +207,9 @@ struct BridgeStatus: Encodable {
     /// not on the device that queued them), so a client can tell a bridge that holds one from an
     /// older bridge, whose queue only the sending device knows.
     let queue: Int
+    /// Protocol version of model peers: the bridge takes `SendRequest.peers`, serves the peer
+    /// tools and the `/peers` routes, and draws runs as `SubagentSummary.peer`. Absent before 1.72.
+    var peers = 1
     /// Protocol version of the ACP agents this bridge hosts besides Claude (`/agents`).
     var agents = 1
     /// Protocol version of the desks this bridge keeps (`/presence`): who is at a computer, and
@@ -320,7 +323,7 @@ func registerRoutes(
                 version: BridgeVersion.describe(source: BridgeVersion.sourceDirectory()),
                 authenticated: await auth.status().loggedIn,
                 access: context.access,
-                proto: 2, epoch: await hub.epoch, turnWait: 2, marks: 2, queue: 1,
+                proto: 2, epoch: await hub.epoch, turnWait: 2, marks: 2, queue: 1, peers: 1,
                 claudeInstalled: await store.hasClaude))
     }
 

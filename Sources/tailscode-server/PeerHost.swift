@@ -56,7 +56,12 @@ actor PeerHost {
             let saved = try? JSONCoding.decoder.decode([HostRun].self, from: data)
         {
             let cutoff = Date().addingTimeInterval(-Self.settledKeep)
-            for run in saved where (run.settledAt ?? Date()) > cutoff {
+            for run in saved {
+                guard (run.settledAt ?? Date()) > cutoff else {
+                    try? FileManager.default.removeItem(
+                        at: folder.appendingPathComponent("patches").appendingPathComponent("\(run.id).patch"))
+                    continue
+                }
                 runs[run.id] = run
                 bySession[run.sessionID] = run.id
             }
