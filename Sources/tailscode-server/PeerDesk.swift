@@ -167,6 +167,14 @@ actor PeerDesk {
         try? FileManager.default.removeItem(at: folder.appendingPathComponent(session))
     }
 
+    /// The ■ on a run's card: that run alone, whichever turn started it. False when the run is
+    /// not this conversation's or has already settled.
+    func stopFromCard(_ session: String, run id: String) async -> Bool {
+        guard let run = run(session, id), !run.state.isSettled else { return false }
+        await stop(session, run.id)
+        return true
+    }
+
     private func stop(_ session: String, _ id: String) async {
         guard let run = run(session, id) else { return }
         update(session, id) { $0.failure = nil }

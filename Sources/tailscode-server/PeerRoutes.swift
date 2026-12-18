@@ -138,6 +138,16 @@ func registerPeerRoutes(
         return jsonResponse(PeerSessionReport(roster: roster, runs: runs))
     }
 
+    router.post("sessions/:id/peers/:run/stop") { _, context in
+        let id = context.parameters.get("id") ?? ""
+        let raw = context.parameters.get("run") ?? ""
+        let run = raw.removingPercentEncoding ?? raw
+        guard await desk.stopFromCard(id, run: run) else {
+            return jsonResponse(["error": "no such run going"], status: .notFound)
+        }
+        return jsonResponse(["ok": true])
+    }
+
     router.post("peers/tool") { request, _ in
         let session = request.headers[.init("X-Peer-Session")!] ?? ""
         let token = request.headers[.init("X-Peer-Lead")!] ?? ""

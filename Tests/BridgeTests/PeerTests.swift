@@ -319,6 +319,8 @@ struct PeerTests {
             store: store, host: PeerHost(store: store, stateDirectory: root, home: root.path),
             stateDirectory: root, machine: "mac")
 
+        #expect(await desk.stopFromCard(lead, run: "qwen#1") == false)
+        #expect(await desk.stopFromCard(lead, run: "astra#1") == false)
         _ = await desk.leadStopped(lead)
         let answered = await desk.call(lead, tool: "peer_wait", arguments: PeerArguments(["seconds": 1]))
         #expect(answered.text.contains("qwen#1"))
