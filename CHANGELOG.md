@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.73.0 — 2026-12-18
+
+- **A model's provider saying no is named, not dumped.** A turn or peer run that fails for an empty balance or plan, a rate limit, a missing key, a missing sign-in or a model the agent doesn't run now ends with one plain sentence and when the provider takes requests again ("OpenCode Go has no balance or plan left for this model. It takes requests again in 14 days."), instead of the provider's raw error text.
+- `/agents/models` marks every model of that provider with the refusal (`refusal` on each row), so a client can rank it below ready models and warn before a send. A successful turn clears it, a free model neither wears nor clears a balance refusal, and an unconfirmed refusal lapses on its own (a rate limit after 2 minutes, a balance after 6 hours, anything else after a day).
+- A peer run asked for a model its agent doesn't run is refused at the start (422) instead of quietly running the agent's default model, and a failed run's card carries the refusal.
+- Built on CodingAgentKit 0.99.0.
+
 ## 1.72.1 — 2026-12-18
 
 - A queued Claude prompt given its own effort level no longer reads back with an extra `/effort medium` message above it: the level the bridge sets before the prompt is a setting, and the transcript no longer shows it as something the person sent.
