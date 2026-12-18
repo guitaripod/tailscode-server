@@ -1219,9 +1219,10 @@ func registerRoutes(
         return revertResponse(await store.restoreRevert(id))
     }
 
-    router.post("sessions/:id/abort") { _, context in
+    router.post("sessions/:id/abort") { request, context in
         let id = context.parameters.get("id") ?? ""
-        let result = await store.abortTurn(id)
+        let keepsPeers = request.uri.queryParameters.get("peers") == "keep"
+        let result = await store.abortTurn(id, keepingPeers: keepsPeers)
         if result.stopped || result.discarded > 0 || result.paused {
             return jsonResponse(
                 AbortResult(

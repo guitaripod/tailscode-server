@@ -3516,8 +3516,10 @@ actor SessionStore {
     /// is not sent to it: the launch sees the stop before it hands the prompt over and closes the
     /// turn instead. The interrupt used to fail on a process not yet running, or reach the CLI
     /// ahead of the prompt, and the prompt then ran to its end.
-    func abortTurn(_ id: String) -> (stopped: Bool, discarded: Int, paused: Bool) {
-        if let peerStopped, sessions.peek(id)?.peers?.isEmpty == false { Task { await peerStopped(id) } }
+    func abortTurn(_ id: String, keepingPeers: Bool = false) -> (stopped: Bool, discarded: Int, paused: Bool) {
+        if !keepingPeers, let peerStopped, sessions.peek(id)?.peers?.isEmpty == false {
+            Task { await peerStopped(id) }
+        }
         let discarded = pendingPrompts.removeValue(forKey: id)?.count ?? 0
         let stopping = openTurns[id] != nil || isAdoptedTurn(id)
         let paused = (stopping || !(sharedQueues[id] ?? []).isEmpty) && pauseQueue(id)
