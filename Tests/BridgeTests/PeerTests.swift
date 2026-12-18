@@ -243,8 +243,8 @@ struct PeerTests {
         #expect(await keys.leadSession(of: answer.grant, now: now) == "lead-1")
         #expect(await keys.leadSession(of: answer.grant, now: now.addingTimeInterval(PeerKeys.grantLife + 1)) == nil)
         var forged = answer.grant
-        forged.removeLast()
-        forged += forged.hasSuffix("0") ? "1" : "0"
+        let last = forged.removeLast()
+        forged.append(last == "0" ? "1" : "0")
         #expect(await keys.leadSession(of: forged, now: now) == nil)
         let again = PeerKeys(stateDirectory: folder)
         #expect(await again.leadSession(of: answer.grant, now: now) == "lead-1")
