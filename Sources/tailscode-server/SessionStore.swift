@@ -1589,12 +1589,7 @@ actor SessionStore {
         guard let awaited = awaitedAgentJobs[id], !awaited.isEmpty else { return }
         let finished = jobs.filter { awaited.contains($0.id) && !$0.isLive }
         guard !finished.isEmpty else { return }
-        // A turn already open has the notice in its context and a queued prompt goes next on its
-        // own; only a free conversation needs the bridge to start the turn that follows up.
-        guard openTurns[id] == nil, !inFlight.contains(id),
-            pendingPrompts[id]?.isEmpty ?? true,
-            (sharedQueues[id] ?? []).isEmpty, !pausedQueues.contains(id)
-        else { return }
+        guard isFreeForFollowUp(id) else { return }
         let remaining = awaited.subtracting(finished.map(\.id))
         awaitedAgentJobs[id] = remaining.isEmpty ? nil : remaining
         let reportable = finished.filter { ($0.outcome ?? "completed") != "cancelled" }
@@ -1642,15 +1637,20 @@ actor SessionStore {
         awaitedAgentJobs[id] = awaited.isEmpty ? nil : awaited
     }
 
+    /// Whether nothing else will carry a conversation forward: a turn already open has a finished
+    /// job's notice in its context and a queued prompt goes next on its own, so only a free
+    /// conversation needs the bridge to start the turn that follows up.
+    private func isFreeForFollowUp(_ id: String) -> Bool {
+        openTurns[id] == nil && !inFlight.contains(id) && (pendingPrompts[id]?.isEmpty ?? true)
+            && (sharedQueues[id] ?? []).isEmpty && !pausedQueues.contains(id)
+    }
+
     /// What makes an unattended Oh My Pi turn actually unattended: when the result notice of a
     /// job the turn left running lands in the agent's transcript, the bridge hands the agent a
     /// prompt to pick the work back up. An ACP session records that notice without starting a
     /// turn, so without this the work waits for the person to type anything.
     private func wakeForAgentBackground(_ id: String, jobs: [AgentBackgroundJob]) {
-        guard sessions.contains(id), openTurns[id] == nil, !inFlight.contains(id),
-            pendingPrompts[id]?.isEmpty ?? true,
-            (sharedQueues[id] ?? []).isEmpty, !pausedQueues.contains(id),
-            sessions.peek(id)?.interruption == nil
+        guard sessions.contains(id), isFreeForFollowUp(id), sessions.peek(id)?.interruption == nil
         else { return }
         let attempts = autoContinues[id] ?? 0
         guard attempts < AutoContinue.limit else { return }

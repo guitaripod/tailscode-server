@@ -2,6 +2,10 @@ import AgentCore
 import Foundation
 import Testing
 
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
+
 @testable import tailscode_server
 
 @Suite("Composer prediction asks only settled words of a warm model and stays quiet otherwise")

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.71.2 — 2026-12-18
+
+- Composer predictions no longer drop a short answer to the assistant's own question as an echo: "Ship it now" after a reply that asked whether to ship was silenced because most of its words appeared somewhere in the reply. An echo is now judged by the rule the prediction model was measured under (CodingAgentKit 0.97.2), and a reply whose reasoning block never closed stays silent instead of offering its first line of thinking.
+
 ## 1.71.1 — 2026-12-16
 
 - Oh My Pi background jobs that finish while a turn is waiting on them no longer stay shown as running after they end, and a bridge update waits for carried background work before restarting instead of ending it.

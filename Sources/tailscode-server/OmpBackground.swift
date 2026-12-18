@@ -104,6 +104,13 @@ enum OmpBackground {
             }
         }
 
+        /// `wait` answers with the same job snapshot under details.jobs, and it is the only record
+        /// that a job finished while the turn was watching it: no async-result notice follows, so
+        /// without reading it the job reads live for ever.
+        func noteWaitReport(_ details: [String: Any], at stamp: Date?) {
+            note(details["jobs"] as? [[String: Any]] ?? [], at: stamp)
+        }
+
         for line in raw.split(separator: 0x0A) {
             guard !line.isEmpty,
                 let row = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any]
@@ -160,10 +167,7 @@ enum OmpBackground {
                             finish(jobID, outcome: job["status"] as? String ?? "cancelled", at: stamp)
                         }
                     }
-                    // `wait` answers with the same job snapshot under details.jobs, and it is the
-                    // only record that a job finished while the turn was watching it: no
-                    // async-result notice follows, so without this the job reads live for ever.
-                    note(details["jobs"] as? [[String: Any]] ?? [], at: stamp)
+                    noteWaitReport(details, at: stamp)
                 }
             }
             if type == "custom_message", row["customType"] as? String == "async-result" {
