@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.72.1 — 2026-12-18
+
+- A queued Claude prompt given its own effort level no longer reads back with an extra `/effort medium` message above it: the level the bridge sets before the prompt is a setting, and the transcript no longer shows it as something the person sent.
+
 ## 1.72.0 — 2026-12-18
 
 - **Model peers:** a chat's lead can start other models as peer runs on any bridge on your tailnet. Each send carries the roster the person @-mentioned, and the lead works it through `peer_*` tools over MCP: it starts a run with a task, carries its tree to a worktree on that machine, waits, reads, and applies a Work patch back once the roster's checkers pass. A peer's server answers only leads it granted, and every run is a chat of its own there that names the lead it works for.

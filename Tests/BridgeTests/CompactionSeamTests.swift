@@ -193,6 +193,28 @@ struct CompactionSeamTests {
         #expect(seam(messages[3])?.summary?.hasPrefix("This session") == true)
     }
 
+    @Test("An effort the bridge set before a prompt is never read back as a message")
+    func effortCommandStaysOut() {
+        let messages = fold([
+            user("push that", at: "2026-12-18T00:30:00.000Z"),
+            assistant("Pushed.", at: "2026-12-18T00:30:10.000Z"),
+            user(
+                "<local-command-caveat>The command below was run directly in Claude Code</local-command-caveat>",
+                at: "2026-12-18T00:35:54.288Z", meta: true),
+            user(
+                "<command-name>/effort</command-name>\n<command-message>effort</command-message>\n<command-args>medium</command-args>",
+                at: "2026-12-18T00:35:54.289Z"),
+            user("for flaccy at least", at: "2026-12-18T00:35:54.308Z"),
+            assistant("Looking.", at: "2026-12-18T00:36:10.000Z"),
+        ])
+        #expect(messages.map(\.role) == [.user, .assistant, .user, .assistant])
+        if case .text(let prompt) = messages[2].parts[0] {
+            #expect(prompt == "for flaccy at least")
+        } else {
+            Issue.record("the prompt was not read back as text")
+        }
+    }
+
     @Test("A compacted chat is over once the compaction is")
     func manualCompactCloses() throws {
         let file = URL(fileURLWithPath: NSTemporaryDirectory())

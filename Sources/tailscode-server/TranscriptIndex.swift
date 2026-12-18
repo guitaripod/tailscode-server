@@ -1712,12 +1712,18 @@ enum TranscriptParser {
         return "\(seconds / 3600)h \((seconds % 3600) / 60)m"
     }
 
-    /// Renders a slash-command invocation (`<command-name>/foo</command-name>…`) as `/foo args`.
+    /// Renders a slash-command invocation (`<command-name>/foo</command-name>…`) as `/foo args`,
+    /// or nil for a command that only changes a setting (``settingCommands``): the bridge sends
+    /// `/effort` itself when a prompt carries its own level, and the CLI records it as if the
+    /// person had typed it, so reading it back would show a message nobody sent.
     static func commandText(_ content: String) -> String? {
-        guard let name = tagValue("command-name", in: content) else { return nil }
+        guard let name = tagValue("command-name", in: content), !settingCommands.contains(name)
+        else { return nil }
         let args = tagValue("command-args", in: content) ?? ""
         return args.isEmpty ? name : "\(name) \(args)"
     }
+
+    static let settingCommands: Set<String> = ["/effort"]
 
     /// Whether a line is one of the harness's background-work reports at all, answered without
     /// building anything — this is asked of every user line in every transcript.
