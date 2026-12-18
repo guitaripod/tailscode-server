@@ -116,6 +116,14 @@ enum AcpFailure: Error, Sendable, Equatable, CustomStringConvertible {
         }
     }
 
+    /// The agent is signed in, and the model's provider is the one that is not: opencode answers a
+    /// turn on a provider with no stored key "Authentication required: provider authentication
+    /// required" under the spec's sign-in code.
+    var isProviderSignIn: Bool {
+        guard case .rpc(_, let message, let detail) = self else { return false }
+        return (message + " " + (detail ?? "")).lowercased().contains("provider authentication required")
+    }
+
     /// The agent asked to be signed in, by the spec's code or in so many words.
     var isAuthRequired: Bool {
         if case .rpc(let code, let message, let detail) = self {

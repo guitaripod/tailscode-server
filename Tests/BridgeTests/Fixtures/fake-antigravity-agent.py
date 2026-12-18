@@ -269,6 +269,10 @@ for line in sys.stdin:
             send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32000, "message": "Authentication required"}})
             continue
         text = "".join(block.get("text", "") for block in params.get("prompt", []))
+        if "NOKEY" in text:
+            send({"jsonrpc": "2.0", "id": request_id, "error": {
+                "code": -32000, "message": "Authentication required", "data": "provider authentication required"}})
+            continue
         prompt(request_id, params["sessionId"], text)
     elif method == "session/cancel":
         held = sleeping.pop(params.get("sessionId"), None)

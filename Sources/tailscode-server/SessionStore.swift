@@ -2681,7 +2681,10 @@ actor SessionStore {
         } catch {
             let connection = agentConnections[id]
             var words = (error as? AcpFailure)?.description ?? String(describing: error)
-            if (error as? AcpFailure)?.isAuthRequired == true {
+            if (error as? AcpFailure)?.isProviderSignIn == true {
+                let name = sessions.peek(id)?.agentName ?? agent
+                words = Self.providerSignedOutWords(name, model: (sessions.peek(id)?.model).flatMap(Self.agentModel(inModel:)))
+            } else if (error as? AcpFailure)?.isAuthRequired == true {
                 let name = sessions.peek(id)?.agentName ?? agent
                 await agentService?.noteSignedOut(agent, failure: words)
                 words = Self.signedOutWords(name)
@@ -2799,6 +2802,14 @@ actor SessionStore {
         }
         guard waiter == nil, fed == nil || openTurns[id]?.startedAt == fed else { return }
         finishAgentTurn(id, connection, stopReason: stopReason, failure: failure)
+    }
+
+    /// What a turn says when the agent is signed in but the model's provider is not: only that
+    /// model is out of reach, so the agent stays ready for every other one.
+    static func providerSignedOutWords(_ name: String, model: String?) -> String {
+        let provider = model.flatMap { $0.contains("/") ? $0.split(separator: "/").first.map(String.init) : nil }
+        let whose = provider.map { "\($0), the provider of \(model ?? $0)," } ?? "this model's provider"
+        return "\(name) is not signed in to \(whose) on this machine. Pick another model, or sign in to that provider there."
     }
 
     /// What a turn says when its agent turned out to be signed out, in place of the agent's own

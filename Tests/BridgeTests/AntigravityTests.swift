@@ -289,6 +289,22 @@ struct AntigravityTests {
         await machine.cleanUp()
     }
 
+    @Test("A model whose provider has no sign-in fails that turn alone and leaves the agent ready for every other model")
+    func providerSignedOut() async throws {
+        let machine = try await AntigravityMachine()
+        let session = await machine.store.create(CreateRequest(directory: machine.root.path))
+        try await machine.send(session.id, "NOKEY please")
+        #expect(
+            text(of: try await machine.answer(session.id))
+                == SessionStore.providerSignedOutWords("Antigravity", model: "fast"))
+        #expect(await machine.store.lastEnding(session.id)?.ending == .failed)
+        let row = try #require(await machine.agents.report().agents.first { $0.id == AntigravityMachine.id })
+        #expect(row.state == "ready")
+        try await machine.send(session.id, "still here")
+        #expect(text(of: try await machine.answer(session.id)).contains("you said: still here"))
+        await machine.cleanUp()
+    }
+
     @Test("The sign-in is the agent's own, run in a terminal on the machine: its link out, the code back")
     func signInRelay() async throws {
         #if !os(macOS)
