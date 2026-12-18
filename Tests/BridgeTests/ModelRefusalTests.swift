@@ -33,6 +33,17 @@ struct ModelRefusalTests {
         #expect(refusal.providerName == "DeepSeek")
     }
 
+    @Test func deepSeekHarnessNamesDeepSeekForItsPairedModel() throws {
+        let refusal = try #require(
+            ModelRefusal.read(
+                "Internal error: turn failed: Insufficient Balance (request_id: 4712f75e)",
+                model: #"["deepseek-official","deepseek-v4-flash"]"#, agent: "DeepSeek Harness", now: now))
+        #expect(refusal.kind == .balance)
+        #expect(refusal.provider == "deepseek-official")
+        #expect(refusal.providerName == "DeepSeek")
+        #expect(refusal.words.hasPrefix("DeepSeek has no balance"))
+    }
+
     @Test func ollamaCloudPaymentIsBalance() throws {
         let refusal = try #require(
             ModelRefusal.read("HTTP 402 from https://ollama.com/api/chat", model: "ollama-cloud/qwen4", agent: "Oh My Pi", now: now))

@@ -114,11 +114,21 @@ struct ModelRefusal: Codable, Sendable, Equatable {
 
     /// The provider the refusal is about: the model's own first part, or a provider the words name.
     private static func provider(in text: String, model: String?) -> String? {
+        if let route = model.flatMap(routeOfPair) { return route }
         if let model, let slash = model.firstIndex(of: "/"), slash != model.startIndex {
             return String(model[..<slash])
         }
         for (id, _) in names where text.contains(id) { return id }
         return nil
+    }
+
+    /// The provider route of a model DeepSeek Harness names as a pair,
+    /// `["deepseek-official","deepseek-v4-flash"]`, so its refusal names DeepSeek, not the agent.
+    private static func routeOfPair(_ model: String) -> String? {
+        guard model.hasPrefix("["), let data = model.data(using: .utf8),
+            let pair = try? JSONDecoder().decode([String].self, from: data), let route = pair.first, !route.isEmpty
+        else { return nil }
+        return route
     }
 
     private static let names: [(String, String)] = [
