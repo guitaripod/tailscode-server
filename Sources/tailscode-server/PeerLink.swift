@@ -27,6 +27,7 @@ protocol PeerLink: Sendable {
     func stop(_ id: String) async
     func patch(_ id: String) async -> Result<String, PeerLinkFailure>
     func transcript(_ id: String, from: Int) async -> Result<String, PeerLinkFailure>
+    func messages(_ id: String) async -> Result<[Message], PeerLinkFailure>
 }
 
 struct LocalPeerLink: PeerLink {
@@ -60,6 +61,13 @@ struct LocalPeerLink: PeerLink {
             return .failure(.refused("This machine no longer has that run."))
         }
         return .success(text)
+    }
+
+    func messages(_ id: String) async -> Result<[Message], PeerLinkFailure> {
+        guard let messages = await host.messages(id) else {
+            return .failure(.refused("This machine no longer has that run."))
+        }
+        return .success(messages)
     }
 }
 
@@ -136,6 +144,15 @@ struct RemotePeerLink: PeerLink {
     func transcript(_ id: String, from: Int) async -> Result<String, PeerLinkFailure> {
         await request("GET", "/peers/runs/\(id)/transcript?from=\(from)", timeout: 60).map {
             String(decoding: $0, as: UTF8.self)
+        }
+    }
+
+    func messages(_ id: String) async -> Result<[Message], PeerLinkFailure> {
+        await request("GET", "/peers/runs/\(id)/messages", timeout: 60).flatMap { data in
+            guard let messages = try? JSONCoding.decoder.decode([Message].self, from: data) else {
+                return .failure(.refused("\(machine) answered with something that is not a conversation."))
+            }
+            return .success(messages)
         }
     }
 }

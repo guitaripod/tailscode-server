@@ -339,7 +339,8 @@ registerRoutes(
     projectsDir: projectsDir, tickets: fileTickets, edits: editLedger,
     conversations: agentConversations, agents: agentService,
     waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800,
-    peerCards: { session in await peerDesk.cards(session) })
+    peerCards: { session in await peerDesk.cards(session) },
+    peerSteps: { session, agent in await peerDesk.steps(session, agentID: agent) })
 let workLedger = WorkLedger(
     root: URL(fileURLWithPath: projectsDir),
     stateURL: storeURL.deletingLastPathComponent().appendingPathComponent("work-ledger.json"))

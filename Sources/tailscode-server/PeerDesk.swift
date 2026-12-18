@@ -138,6 +138,15 @@ actor PeerDesk {
     }
 
 
+    /// A run's own conversation, for the steps its card shows once opened: `agentID` is the
+    /// card's id, `peer:astra#1`.
+    func steps(_ session: String, agentID: String) async -> [Message]? {
+        guard agentID.hasPrefix("peer:"), let run = run(session, String(agentID.dropFirst(5))),
+            let hostID = run.report?.id, let link = await link(for: run, session: session)
+        else { return nil }
+        return try? await link.messages(hostID).get()
+    }
+
     /// The person sent a message: whatever they stopped before is theirs to restart.
     func personSent(_ session: String) {
         stoppedByPerson.remove(session)

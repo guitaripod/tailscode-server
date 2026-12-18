@@ -107,6 +107,14 @@ func registerPeerRoutes(
         return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(string: text)))
     }
 
+    router.get("peers/runs/:id/messages") { request, context in
+        let id = context.parameters.get("id") ?? ""
+        guard await admitted(request, context, run: id), let messages = await host.messages(id) else {
+            return jsonResponse(["error": "This machine no longer has that run."], status: .notFound)
+        }
+        return jsonResponse(messages)
+    }
+
     router.post("peers/runs/:id/message") { request, context in
         let id = context.parameters.get("id") ?? ""
         guard await admitted(request, context, run: id) else { return jsonResponse(["error": "not found"], status: .notFound) }

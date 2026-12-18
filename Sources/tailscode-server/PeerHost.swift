@@ -263,6 +263,12 @@ actor PeerHost {
         return lines.joined(separator: "\n\n")
     }
 
+    /// The run's conversation as a client draws it, for the steps on the lead's card.
+    func messages(_ id: String) async -> [Message]? {
+        guard let run = runs[id], let session = await store.record(run.sessionID) else { return nil }
+        return session.messages
+    }
+
     func patch(_ id: String) -> String? {
         guard runs[id] != nil, let data = try? Data(contentsOf: patchURL(id)) else { return nil }
         return String(decoding: data, as: UTF8.self)

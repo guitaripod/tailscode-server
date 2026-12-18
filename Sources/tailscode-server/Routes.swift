@@ -270,7 +270,8 @@ func registerRoutes(
     observer: ObserverLoop, defaults: MachineDefaults, hasAuth: Bool, projectsDir: String,
     tickets: FileTickets, edits: EditLedger? = nil, conversations: AgentConversations? = nil,
     agents: AgentService, waitMax: TimeInterval = 10800,
-    peerCards: (@Sendable (String) async -> [SubagentSummary])? = nil
+    peerCards: (@Sendable (String) async -> [SubagentSummary])? = nil,
+    peerSteps: (@Sendable (String, String) async -> [Message]?)? = nil
 ) {
     @Sendable func adoptIfNeeded(_ id: String) async {
         guard await store.record(id) == nil else { return }
@@ -1458,6 +1459,12 @@ func registerRoutes(
     router.get("sessions/:id/agents/:agentID") { _, context in
         let id = context.parameters.get("id") ?? ""
         let agentID = context.parameters.get("agentID") ?? ""
+        if agentID.hasPrefix("peer:") {
+            guard let messages = await peerSteps?(id, agentID) else {
+                return jsonResponse(["error": "not found"], status: .notFound)
+            }
+            return jsonResponse(SubagentTranscript(id: agentID, messages: messages))
+        }
         if let conversations, let theirs = await agentSession(of: id, store: store, conversations: conversations) {
             guard let messages = await conversations.subagentMessages(agentID, of: theirs.session) else {
                 return jsonResponse(["error": "not found"], status: .notFound)

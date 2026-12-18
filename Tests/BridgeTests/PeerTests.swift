@@ -319,6 +319,9 @@ struct PeerTests {
             store: store, host: PeerHost(store: store, stateDirectory: root, home: root.path),
             stateDirectory: root, machine: "mac")
 
+        #expect(await desk.steps(lead, agentID: "qwen#1") == nil)
+        #expect(await desk.steps(lead, agentID: "peer:astra#1") == nil)
+        #expect(await desk.steps(lead, agentID: "peer:qwen#1") == nil)
         #expect(await desk.stopFromCard(lead, run: "qwen#1") == false)
         #expect(await desk.stopFromCard(lead, run: "astra#1") == false)
         _ = await desk.leadStopped(lead)
