@@ -134,6 +134,23 @@ enum PeerRunState: String, Codable, Sendable, Equatable {
     var isSettled: Bool { self == .done || self == .failed || self == .stopped }
 }
 
+/// What a peer's answer says about how its run went.
+enum PeerAnswer {
+    /// The provider's refusal when an agent handed one back as its whole answer, the way Oh My Pi
+    /// and opencode pass on a model API's error as text: "402 Insufficient Balance (…)",
+    /// "HTTP 402 from https://ollama.com/api/chat" or "… (type=rate_limit_error …)". Nil for
+    /// anything longer or less certain than that, since a real answer may quote an error and still
+    /// be one.
+    static func providerFailure(_ answer: String) -> String? {
+        let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.count <= 600, !text.contains("\n\n") else { return nil }
+        let statusLed =
+            text.range(of: #"^(HTTP [45][0-9]{2} |[45][0-9]{2} [A-Z])"#, options: .regularExpression) != nil
+        let typed = text.range(of: #"type=[a-z_]*error"#, options: .regularExpression) != nil
+        return statusLed || typed ? text : nil
+    }
+}
+
 /// A check peer's word on one change.
 struct PeerVerdict: Codable, Sendable, Equatable {
     enum Word: String, Codable, Sendable {

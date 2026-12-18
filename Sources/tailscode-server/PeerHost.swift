@@ -343,6 +343,9 @@ actor PeerHost {
         } else if let failure {
             run.state = .failed
             run.failure = failure.isEmpty ? "The run ended in an error." : failure
+        } else if (files?.files.isEmpty ?? true), let refused = PeerAnswer.providerFailure(text) {
+            run.state = .failed
+            run.failure = refused
         } else {
             run.state = .done
         }

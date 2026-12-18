@@ -215,6 +215,20 @@ struct PeerTests {
         #expect(PeerVerdict.read("I would pass this.") == nil)
     }
 
+    @Test("a provider's refusal handed back as the whole answer is a failure, and a real answer quoting one is not")
+    func providerRefusals() {
+        let balance = "402 Insufficient Balance (request_id: 0edd) (type=insufficient_balance_error param=x)"
+        #expect(PeerAnswer.providerFailure(balance) == balance)
+        #expect(PeerAnswer.providerFailure("  429 Too Many Requests\n") == "429 Too Many Requests")
+        #expect(PeerAnswer.providerFailure("Overloaded (type=overloaded_error)") != nil)
+        let ollama = "HTTP 402 from https://ollama.com/api/chat\nAdd usage credits or subscribe: https://ollama.com/plans"
+        #expect(PeerAnswer.providerFailure(ollama) == ollama)
+        #expect(PeerAnswer.providerFailure("200 tests pass after the fix.") == nil)
+        #expect(PeerAnswer.providerFailure("404 lines went; the parser is one file now.") == nil)
+        #expect(PeerAnswer.providerFailure("Fixed median.\n\nThe API used to answer 500 Internal Server Error.") == nil)
+        #expect(PeerAnswer.providerFailure("") == nil)
+    }
+
     @Test("a grant speaks for one lead, for a day, until taken back")
     func grants() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("keys-\(UUID().uuidString)")
