@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.72.0 — 2026-12-18
+
+- **Model peers:** a chat's lead can start other models as peer runs on any bridge on your tailnet. Each send carries the roster the person @-mentioned, and the lead works it through `peer_*` tools over MCP: it starts a run with a task, carries its tree to a worktree on that machine, waits, reads, and applies a Work patch back once the roster's checkers pass. A peer's server answers only leads it granted, and every run is a chat of its own there that names the lead it works for.
+- A run shows on the lead's card as it works: its current step appears while its turn still streams, its steps open through the lead's agent route, a machine that stopped answering says since when, and a run that shows nothing new for an hour is stopped. A peer's approvals are held for the person on that card instead of allowed, and ■ on a card stops that one run (`POST /sessions/:id/peers/:run/stop`).
+- Stop ends a lead's turn and every peer run it started; `POST /sessions/:id/abort?peers=keep` ends the turn and leaves the runs going. Waiting results reach the lead in whatever turn comes next, a message from the person included. `/status` says `peers 1`.
+- A turn fails on its own when an agent's model provider has no sign-in, instead of marking the whole agent signed out.
+
 ## 1.71.2 — 2026-12-18
 
 - Composer predictions no longer drop a short answer to the assistant's own question as an echo: "Ship it now" after a reply that asked whether to ship was silenced because most of its words appeared somewhere in the reply. An echo is now judged by the rule the prediction model was measured under (CodingAgentKit 0.97.2), and a reply whose reasoning block never closed stays silent instead of offering its first line of thinking.
