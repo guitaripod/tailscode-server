@@ -232,6 +232,31 @@ struct AntigravityTests {
         await machine.cleanUp()
     }
 
+    @Test("A peer's steps on the lead's card include the turn still streaming")
+    func peerStepsCarryTheLiveTurn() async throws {
+        let machine = try await AntigravityMachine()
+        let session = await machine.store.create(CreateRequest(directory: machine.root.path))
+        let run = PeerHost.HostRun(
+            id: "agy#1", leadSession: "lead", leadRun: "agy#1", sessionID: session.id, role: .ask, root: nil,
+            worktree: nil, head: nil, baseDiffs: [], base: nil, directory: machine.root.path, state: .working,
+            answer: nil, files: nil, failure: nil, startedAt: Date(), settledAt: nil, stopRequested: false,
+            version: 1)
+        let peers = machine.root.appendingPathComponent("peers")
+        try FileManager.default.createDirectory(at: peers, withIntermediateDirectories: true)
+        try JSONCoding.encoder.encode([run]).write(to: peers.appendingPathComponent("host-runs.json"))
+        let host = PeerHost(store: machine.store, stateDirectory: machine.root, home: machine.root.path)
+        _ = await machine.store.send(
+            session.id, request: SendRequest(text: "SLEEP a while", model: "\(AntigravityMachine.id)/fast"))
+        try await until(.seconds(20)) { await machine.store.liveTurnMessage(session.id)?.parts.count ?? 0 > 1 }
+        let steps = try #require(await host.messages("agy#1"))
+        let live = try #require(await machine.store.liveTurnMessage(session.id))
+        #expect(steps.last?.id == live.id)
+        #expect(calls(in: try #require(steps.last)).first?.name == "Bash")
+        _ = await machine.store.abortTurn(session.id)
+        try await machine.settle(session.id)
+        await machine.cleanUp()
+    }
+
     @Test("Stopping a turn leaves its running command stopped, not failed")
     func stop() async throws {
         let machine = try await AntigravityMachine()
