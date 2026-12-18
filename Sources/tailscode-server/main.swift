@@ -71,6 +71,8 @@ if InstallMoveCommand.isRequest(CommandLine.arguments) {
     exit(await InstallMoveCommand.run(home: FileManager.default.homeDirectoryForCurrentUser.path))
 }
 
+if PeersMCP.isRequest(CommandLine.arguments) { PeersMCP.run(arguments: CommandLine.arguments) }
+
 if let unknown = BridgeVersion.unknownCommand(CommandLine.arguments) {
     FileHandle.standardError.write(
         Data("\(ServerIdentity.program): unknown command \"\(unknown)\". Started with no arguments it serves; --version prints the version; pair prints the link and code for the app; rename-install moves an install made as \(ServerIdentity.Former.program) to this name.\n".utf8))
@@ -284,9 +286,35 @@ await expertStore.observe { Task { await hub.publish(.machine(topic: "experts"))
 await expertStore.observeGuardFlips { expert, item, _ in
     await store.devicePusher.pushGuardFlip(expertID: expert.id, expertName: expert.name, guardName: item.name)
 }
+let peerMachine = PeerMachine.name(tailscale: tailscaleCLI)
+let peerKeys = PeerKeys(stateDirectory: stateDirectory)
+let peerHost = PeerHost(store: store, stateDirectory: stateDirectory, home: home)
+let peerDesk = PeerDesk(store: store, host: peerHost, stateDirectory: stateDirectory, machine: peerMachine)
+let peerBridge = "http://\(bindAddress == "0.0.0.0" || bindAddress == "::" ? "127.0.0.1" : bindAddress):\(port)"
+let peerExecutable = Bundle.main.executablePath ?? URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path
+await store.attach(
+    peerTools: { session in
+        PeersMCP.Launch(
+            executable: peerExecutable, bridge: peerBridge, session: session,
+            token: await peerKeys.leadToken(for: session))
+    },
+    machine: peerMachine,
+    sent: { session in await peerDesk.personSent(session) },
+    stopped: { session in _ = await peerDesk.leadStopped(session) },
+    gone: { session in await peerDesk.leadDeleted(session, keys: peerKeys) })
+await peerDesk.onCards { session, peers in
+    let claudeID = (await store.record(session))?.claudeSessionID ?? session
+    let native = await index.subagents(for: claudeID).filter { $0.peer == nil }
+    await hub.publish(.agents(sessionID: session, agents: native + peers))
+}
+await observer.attach(peerCards: { session in await peerDesk.cards(session) })
+await peerDesk.resume()
+registerPeerRoutes(router, desk: peerDesk, host: peerHost, keys: peerKeys, store: store, machine: peerMachine)
 await store.observeTurnEnds { id, note in
     await scheduler.turnEnded(id, note)
     await expertStore.turnEnded(id)
+    await peerHost.turnEnded(id, note: note)
+    await peerDesk.leadTurnEnded(id)
 }
 await expertStore.watches { id in await scheduler.watches(of: id) }
 await store.attach(briefs: { session, expert in await expertStore.briefFor(session: session, expertID: expert) })
@@ -309,7 +337,8 @@ registerRoutes(
     permissions: permissions, hub: hub, observer: observer, defaults: machineDefaults, hasAuth: !password.isEmpty || tailnetGate != nil,
     projectsDir: projectsDir, tickets: fileTickets, edits: editLedger,
     conversations: agentConversations, agents: agentService,
-    waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800)
+    waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800,
+    peerCards: { session in await peerDesk.cards(session) })
 let workLedger = WorkLedger(
     root: URL(fileURLWithPath: projectsDir),
     stateURL: storeURL.deletingLastPathComponent().appendingPathComponent("work-ledger.json"))

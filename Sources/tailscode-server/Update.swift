@@ -31,7 +31,7 @@ enum BridgeVersion {
     /// too old for the question must refuse it rather than answer by starting.
     static func unknownCommand(_ arguments: [String]) -> String? {
         guard let first = arguments.dropFirst().first, !isVersionRequest(arguments),
-            first != "pair", first != InstallMoveCommand.word
+            first != "pair", first != InstallMoveCommand.word, first != PeersMCP.word
         else {
             return nil
         }

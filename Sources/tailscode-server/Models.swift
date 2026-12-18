@@ -298,6 +298,14 @@ struct Session: Codable, Sendable, Equatable {
     var scheduleID: String? = nil
     /// The expert this conversation is a task of. Its processes start with the expert's brief.
     var expertID: String? = nil
+    /// The models the person named with @ for this conversation's model to lead, grants included.
+    var peers: [PeerEntry]? = nil
+    /// The lead model that asked for this conversation as a peer run.
+    var askedBy: AskedBy? = nil
+    /// A peer run that may only read: Claude is started without its file-editing tools.
+    var peerReadOnly: Bool? = nil
+    /// The permission mode a peer run carries from its lead, never wider than this machine's own.
+    var peerPermission: String? = nil
     /// Stamped when a session is served, never stored: the open turn is waiting on Anthropic
     /// between attempts, and why.
     var retry: RetryWait? = nil
@@ -316,7 +324,7 @@ struct Session: Codable, Sendable, Equatable {
         SessionSummary(
             id: id, title: title, directory: directory, model: model, effort: effort,
             createdAt: createdAt, updatedAt: updatedAt, agent: agent, agentName: agentName,
-            scheduled: scheduleID == nil ? nil : true, expert: expertID, imported: imported)
+            scheduled: scheduleID == nil ? nil : true, expert: expertID, imported: imported, askedBy: askedBy)
     }
 }
 
@@ -427,6 +435,8 @@ struct SessionSummary: Codable, Sendable, Equatable {
     /// The pull requests the conversation opened that GitHub has answered for, oldest first
     /// (see ``PullLedger``). Absent where it opened none.
     var pullRequests: [PullRequestSummary]? = nil
+    /// The lead model that asked for this conversation as a peer run, when one did.
+    var askedBy: AskedBy? = nil
 }
 
 /// The agents working for one session, as a list row can describe them.
@@ -459,6 +469,8 @@ struct SubagentSummary: Codable, Sendable, Equatable {
     var todosDone: Int?
     var todosTotal: Int?
     var currentTodo: String?
+    /// A run a lead model started on a peer, wherever it runs (``PeerCard``).
+    var peer: PeerCard? = nil
 }
 
 struct SubagentTranscript: Codable, Sendable {
@@ -531,6 +543,8 @@ struct SendRequest: Codable, Sendable {
     /// `plan`, `build`). One of the ids the agent's row lists; anything else is ignored.
     var mode: String?
     var attachments: [SendAttachment]?
+    /// The models the person named with @ in this message, for the conversation's model to lead.
+    var peers: [PeerEntry]? = nil
     /// How long the person wants replies from this message on (`ReplyStyle`); empty clears it.
     var replyStyle: String?
 }

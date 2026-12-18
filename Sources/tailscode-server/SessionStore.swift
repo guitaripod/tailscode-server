@@ -931,6 +931,7 @@ actor SessionStore {
     /// exit can close that turn, so the turn used to stay open for good, and the machine read as
     /// busy, keeping a waiting update from ever restarting it.
     func delete(_ id: String) {
+        if let peerGone { Task { await peerGone(id) } }
         pendingPrompts[id] = nil
         ownTitleSeen[id] = nil
         discardQueue(id)
@@ -1073,6 +1074,11 @@ actor SessionStore {
             }
         }
         chooseMode(id, request)
+        var request = request
+        if let peers = request.peers, !peers.isEmpty {
+            request.text = adoptPeers(id, peers, text: request.text)
+        }
+        if let peerSent { Task { await peerSent(id) } }
         if case .some(let style) = ReplyStyle.stored(request.replyStyle) {
             sessions.edit(id) { $0.replyStyle = style }
         }
@@ -1192,7 +1198,8 @@ actor SessionStore {
         journal.write(to: journalURL)
         let launch = ClaudeLaunch(
             resume: resume, fork: fork, directory: directory ?? runner.workdir,
-            ultracode: ultracode, mediaByPath: Self.showsMediaByPath(session))
+            ultracode: ultracode, mediaByPath: Self.showsMediaByPath(session),
+            readOnly: session.peerReadOnly == true)
         // The turn is open from here, before anything is awaited: the row is live and the empty
         // answer is on the wire before the CLI has said a word, exactly as the one-process-per-
         // turn runner did — and a line the process writes in the meantime finds a turn to land
@@ -1226,7 +1233,7 @@ actor SessionStore {
         retrying: Bool = false
     ) async {
         guard openTurns[id] != nil else { return }
-        let launch = await withBrief(launch, for: id)
+        let launch = await withPeerTools(await withBrief(launch, for: id), for: id)
         let process: ClaudeProcess
         do {
             process = try await self.process(for: id, launch: launch, model: model, effort: effort)
@@ -1297,7 +1304,8 @@ actor SessionStore {
         }
         if let registered = processes[id] { return registered }
         let process = ClaudeProcess(
-            claudePath: runner.claudePath, permissionMode: runner.permissionMode,
+            claudePath: runner.claudePath,
+            permissionMode: sessions.peek(id)?.peerPermission ?? runner.permissionMode,
             clientNote: runner.appendsClientNote, launch: launch, model: model, effort: effort,
             workLabel: id,
             sink: { [weak self] process, line in await self?.ingest(id, from: process, line: line) },
@@ -2304,6 +2312,123 @@ actor SessionStore {
         briefProvider = briefs
     }
 
+    private var peerTools: (@Sendable (String) async -> PeersMCP.Launch?)?
+    private var peerSent: (@Sendable (String) async -> Void)?
+    private var peerStopped: (@Sendable (String) async -> Void)?
+    private var peerGone: (@Sendable (String) async -> Void)?
+    private var peerMachine = "this machine"
+
+    /// How a conversation's agent is handed the peer tools, and who hears that the person sent.
+    func attach(
+        peerTools: @escaping @Sendable (String) async -> PeersMCP.Launch?, machine: String,
+        sent: @escaping @Sendable (String) async -> Void,
+        stopped: @escaping @Sendable (String) async -> Void,
+        gone: @escaping @Sendable (String) async -> Void
+    ) {
+        peerStopped = stopped
+        peerGone = gone
+        self.peerTools = peerTools
+        peerMachine = machine
+        peerSent = sent
+    }
+
+    /// The peer tools for a conversation that leads peers; nil for one that never named any, so
+    /// it carries nothing it does not use.
+    private func peerToolLaunch(_ id: String) async -> PeersMCP.Launch? {
+        guard let peers = sessions.peek(id)?.peers, !peers.isEmpty, let peerTools else { return nil }
+        return await peerTools(id)
+    }
+
+    private func withPeerTools(_ launch: ClaudeLaunch, for id: String) async -> ClaudeLaunch {
+        var withTools = launch
+        withTools.peerTools = await peerToolLaunch(id)
+        return withTools
+    }
+
+    /// Keeps the peers a message names on the conversation and writes the roster after the
+    /// person's words. An agent conversation that had no peers until now is opened again on its
+    /// next turn, because an agent takes its tool servers only when a session is opened.
+    private func adoptPeers(_ id: String, _ peers: [PeerEntry], text: String) -> String {
+        guard let session = sessions.peek(id) else { return text }
+        let before = session.peers ?? []
+        let roster = PeerRoster.merged(before, with: peers)
+        sessions.edit(id) { $0.peers = roster }
+        persist()
+        if before.isEmpty, let connection = agentConnections[id] {
+            agentConnections[id] = nil
+            Task { await connection.close() }
+        }
+        var folders: [String: String] = [:]
+        if let directory = session.directory {
+            for entry in PeerRoster.expanded(roster) where entry.server.address == nil {
+                folders[entry.handle] = directory
+            }
+        }
+        let block = PeerRoster.block(
+            lead: PeerDesk.modelWords(session.model), machine: peerMachine, entries: roster, folders: folders)
+        return text + "\n\n" + block
+    }
+
+    func peerRoster(_ id: String) -> [PeerEntry] { sessions.peek(id)?.peers ?? [] }
+
+    /// How many times the person has spoken in a conversation, which numbers its turns for Stop.
+    func userTurnCount(_ id: String) -> Int {
+        sessions.peek(id)?.messages.filter { $0.role == .user && $0.notice == nil }.count ?? 0
+    }
+
+    /// The permission mode a peer run started from here carries to its host.
+    func peerPermissionMode() -> String { runner.permissionMode }
+
+    /// Every folder a conversation here has worked in, newest first, for finding a project's copy.
+    func knownDirectories() -> [String] {
+        var seen: Set<String> = []
+        return order.compactMap { sessions.peek($0)?.directory }.filter { seen.insert($0).inserted }
+    }
+
+    /// Opens the conversation a peer run happens in.
+    func createPeerSession(
+        title: String, directory: String, model: String, effort: String?, askedBy: AskedBy, readOnly: Bool,
+        permissionMode: String?
+    ) -> String {
+        var session = create(CreateRequest(title: title, directory: directory, model: model, effort: effort))
+        session.agent = Self.agentID(inModel: model)
+        session.askedBy = askedBy
+        session.customTitle = true
+        session.peerReadOnly = readOnly ? true : nil
+        session.peerPermission = Self.narrower(permissionMode, than: runner.permissionMode)
+        sessions[session.id] = session
+        persist()
+        return session.id
+    }
+
+    /// The narrower of two permission modes: a peer never runs with more leave than its lead's
+    /// machine gives or than this one does.
+    static func narrower(_ asked: String?, than own: String) -> String? {
+        guard let asked, asked != own else { return nil }
+        let rank = ["plan": 0, "default": 1, "acceptEdits": 2, "bypassPermissions": 3]
+        return (rank[asked] ?? 1) < (rank[own] ?? 1) ? asked : nil
+    }
+
+    /// Starts the lead's own turn with the results its peers handed back, while the conversation is
+    /// idle. False when it is not, so the results wait for the next turn instead.
+    func wakeForPeers(_ id: String, prompt: String, notice: String, title: String) -> Bool {
+        guard sessions.contains(id), openTurns[id] == nil, !inFlight.contains(id),
+            pendingPrompts[id]?.isEmpty ?? true,
+            (sharedQueues[id] ?? []).isEmpty, !pausedQueues.contains(id),
+            sessions.peek(id)?.interruption == nil
+        else { return false }
+        inFlight.insert(id)
+        let message = Message(
+            id: UUID().uuidString, role: .user, parts: [.text(notice)], createdAt: Date(),
+            notice: Notice(work: .agent, outcome: .completed, title: title))
+        sessions[id]?.messages.append(message)
+        sessions.edit(id) { $0.updatedAt = Date() }
+        broadcaster(for: id).send(.messageUpserted(message))
+        persist()
+        startTurn(id, QueuedPrompt(prompt: prompt, displayPrompt: notice, model: nil, effort: nil))
+        return true
+    }
+
     /// The launch with the expert's brief added, for a conversation that is an expert's task.
     private func withBrief(_ launch: ClaudeLaunch, for id: String) async -> ClaudeLaunch {
         guard launch.appendix == nil, let expert = sessions.peek(id)?.expertID, let provider = briefProvider else {
@@ -2748,7 +2873,7 @@ actor SessionStore {
             do {
                 return try await connection.reopen(
                     sessionID: await agentSessionToResume(id, prior), directory: directory,
-                    signingInWith: method)
+                    signingInWith: method, tools: await peerToolLaunch(id))
             } catch let failure as AcpFailure where failure.isAuthRequired {
                 throw failure
             } catch {
@@ -2764,7 +2889,7 @@ actor SessionStore {
             ClientNote.forAgent(enabled: runner.appendsClientNote, mediaByPath: Self.showsMediaByPath($0))
         }
         let facts = try await connection.newSession(
-            directory: directory, signingInWith: method, note: note)
+            directory: directory, signingInWith: method, note: note, tools: await peerToolLaunch(id))
         ownTitleSeen[id] = nil
         sessions.edit(id) { $0.agentSessionID = facts.sessionID }
         persist()
@@ -2779,7 +2904,8 @@ actor SessionStore {
     ) async -> AcpSessionFacts? {
         guard await connection.facts.forksSessions,
             let branch = try? await connection.fork(
-                sessionID: await agentSessionToResume(id, source), directory: directory)
+                sessionID: await agentSessionToResume(id, source), directory: directory,
+                tools: await peerToolLaunch(id))
         else { return nil }
         sessions.edit(id) { $0.agentSessionID = branch.sessionID }
         sessions.edit(id) { $0.agentForkOf = nil }
@@ -3368,6 +3494,7 @@ actor SessionStore {
     /// turn instead. The interrupt used to fail on a process not yet running, or reach the CLI
     /// ahead of the prompt, and the prompt then ran to its end.
     func abortTurn(_ id: String) -> (stopped: Bool, discarded: Int, paused: Bool) {
+        if let peerStopped, sessions.peek(id)?.peers?.isEmpty == false { Task { await peerStopped(id) } }
         let discarded = pendingPrompts.removeValue(forKey: id)?.count ?? 0
         let stopping = openTurns[id] != nil || isAdoptedTurn(id)
         let paused = (stopping || !(sharedQueues[id] ?? []).isEmpty) && pauseQueue(id)
@@ -4449,7 +4576,7 @@ actor SessionStore {
         return !answers.isEmpty && answers.allSatisfy(isBlank) ? .answerless : .finished
     }
 
-    private static func plainText(_ message: Message) -> String {
+    static func plainText(_ message: Message) -> String {
         message.parts.compactMap { part in
             if case .text(let value) = part { return value }
             return nil

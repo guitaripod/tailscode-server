@@ -1,0 +1,317 @@
+import Foundation
+
+/// What a peer is for, and so what it may do to the project.
+enum PeerRole: String, Codable, Sendable, Equatable {
+    /// Changes files in a copy of its own and hands the change back as a patch.
+    case work
+    /// Reads and answers; changes nothing.
+    case ask
+    /// Reads every change a working peer hands in, before the lead may apply it, and gives a verdict.
+    case check
+}
+
+/// A server a peer runs on, as the client that named it knows it.
+struct PeerServer: Codable, Sendable, Equatable {
+    /// The client's own id for the server, for the client's use only.
+    var id: String
+    /// The machine's name as people read it.
+    var name: String
+    /// Where another bridge reaches it (`http://arch:4098`). Nil is the lead's own bridge.
+    var address: String?
+}
+
+/// One model the person @-mentioned, as `SendRequest.peers` carries it. Added to, never renamed.
+struct PeerEntry: Codable, Sendable, Equatable {
+    /// What the lead calls it: the chip's name in lower case, hyphens for spaces.
+    var handle: String
+    /// The chip's name as the person reads it.
+    var name: String
+    var server: PeerServer
+    /// The model as the peer's bridge takes it: `opus`, or an agent's `codex/gpt-6.3-astra`.
+    var model: String
+    /// What the person reads the model as, with its door: "GPT-6.3 Astra via Codex".
+    var label: String?
+    var level: String?
+    var role: PeerRole
+    /// How many of it run, 1 to 4: each copy is its own run and chat (`qwen-1`, `qwen-2`).
+    var copies: Int?
+    /// The peer server's leave for this lead to start runs there (`POST /peers/grant`).
+    var grant: String?
+    /// The model runs on the machine itself, so a run of it costs nothing.
+    var local: Bool?
+}
+
+/// The roster as the lead works with it: every copy its own handle.
+enum PeerRoster {
+    static let liveRunLimit = 6
+    static let copyLimit = 4
+
+    /// Each entry spread into its copies, `qwen` with two copies becoming `qwen-1` and `qwen-2`.
+    static func expanded(_ entries: [PeerEntry]) -> [PeerEntry] {
+        entries.flatMap { entry -> [PeerEntry] in
+            let copies = min(max(entry.copies ?? 1, 1), copyLimit)
+            guard copies > 1 else {
+                var single = entry
+                single.copies = 1
+                return [single]
+            }
+            return (1...copies).map { index in
+                var copy = entry
+                copy.handle = "\(entry.handle)-\(index)"
+                copy.name = "\(entry.name) \(index)"
+                copy.copies = 1
+                return copy
+            }
+        }
+    }
+
+    /// Entries made safe to keep: handles reduced to letters, digits and hyphens, made unique,
+    /// copies held to the limit. A later roster replaces an earlier entry by handle and keeps
+    /// the rest, so naming one peer again never forgets the others.
+    static func merged(_ old: [PeerEntry], with new: [PeerEntry]) -> [PeerEntry] {
+        var result = old
+        for var entry in new {
+            entry.handle = handle(entry.handle)
+            guard !entry.handle.isEmpty else { continue }
+            entry.copies = min(max(entry.copies ?? 1, 1), copyLimit)
+            if let index = result.firstIndex(where: { $0.handle == entry.handle }) {
+                result[index] = entry
+            } else {
+                result.append(entry)
+            }
+        }
+        return result
+    }
+
+    static func handle(_ raw: String) -> String {
+        let lowered = raw.lowercased().replacingOccurrences(of: " ", with: "-")
+        let kept = lowered.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "." }
+        return String(String.UnicodeScalarView(kept)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    }
+
+    /// The block the lead reads after the person's words. The tag and its attributes are read
+    /// by every installed app, added to and never renamed.
+    static func block(lead: String, machine: String, entries: [PeerEntry], folders: [String: String]) -> String {
+        var lines = ["<peers lead=\"\(escaped(lead))\" machine=\"\(escaped(machine))\">"]
+        for entry in expanded(entries) {
+            var facts: [String] = []
+            facts.append("\(entry.label ?? entry.model) on \(entry.server.address == nil ? machine : entry.server.name)")
+            if entry.local == true { facts.append("local, costs nothing") }
+            if let level = entry.level, !level.isEmpty { facts.append("level \(level)") }
+            facts.append("role \(entry.role.rawValue)")
+            if let folder = folders[entry.handle] { facts.append("folder \(folder)") }
+            lines.append("@\(entry.handle): " + facts.joined(separator: ", "))
+        }
+        lines.append(
+            "You lead. Hand each peer a self-contained task with the tailscode peer tools (peer_start takes several runs at once; start the ones that do not depend on each other together). Peers do not see this conversation unless you pass carry. A work peer changes files in its own copy and hands the change back; apply it with peer_apply only after reading it. A check peer reviews every change before you may apply it. Results come back to you by themselves when runs settle, so you may end your turn while they work."
+        )
+        lines.append("</peers>")
+        return lines.joined(separator: "\n")
+    }
+
+    static func escaped(_ text: String) -> String {
+        text.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\n", with: " ")
+    }
+}
+
+/// Where a run is. The words for each are the client's.
+enum PeerRunState: String, Codable, Sendable, Equatable {
+    /// Being set up: the grant checked, the tree carried, the copy made.
+    case starting
+    case working
+    /// An approval or a question waits on the person.
+    case waitsForPerson
+    /// The peer's machine does not answer; the run starts or carries on when it does.
+    case waitingForMachine
+    /// A check peer waits for a change to check.
+    case waitingForChange
+    /// The change is with the check peers.
+    case checking
+    case done
+    case failed
+    case stopped
+
+    var isSettled: Bool { self == .done || self == .failed || self == .stopped }
+}
+
+/// A check peer's word on one change.
+struct PeerVerdict: Codable, Sendable, Equatable {
+    enum Word: String, Codable, Sendable {
+        case pass
+        case concerns
+        case fail
+    }
+
+    var handle: String
+    var run: String
+    var verdict: Word?
+    var notes: String?
+
+    /// Reads the `VERDICT:` line a checker is asked to end with. The last one wins; none is nil.
+    static func read(_ answer: String) -> Word? {
+        for line in answer.split(separator: "\n").reversed() {
+            let text = line.trimmingCharacters(in: .whitespaces).lowercased()
+                .replacingOccurrences(of: "*", with: "").replacingOccurrences(of: "`", with: "")
+            guard text.hasPrefix("verdict:") else { continue }
+            let word = text.dropFirst("verdict:".count).trimmingCharacters(in: .whitespaces)
+            if word.hasPrefix("pass") { return .pass }
+            if word.hasPrefix("concern") { return .concerns }
+            if word.hasPrefix("fail") { return .fail }
+        }
+        return nil
+    }
+}
+
+/// What waits on the person in a run.
+struct PeerAsk: Codable, Sendable, Equatable {
+    var id: String
+    var title: String
+    var tool: String?
+    var question: Bool?
+}
+
+/// One run as the peer's own bridge reports it. Added to, never renamed.
+struct PeerRunReport: Codable, Sendable, Equatable {
+    var id: String
+    /// Grows with every change, so a reader can wait for the next one.
+    var version: Int
+    var state: PeerRunState
+    var sessionID: String?
+    var folder: String?
+    var step: String?
+    var todosDone: Int?
+    var todosTotal: Int?
+    var asks: [PeerAsk]?
+    var answer: String?
+    var files: PatchFiles?
+    var spendUSD: Double?
+    var tokens: Int?
+    /// What actually answered, when the turns recorded it.
+    var ran: String?
+    var failure: String?
+    var startedAt: Date
+    var settledAt: Date?
+}
+
+/// `POST /peers/runs`: a run asked of this bridge. Added to, never renamed.
+struct PeerHostStart: Codable, Sendable {
+    struct Lead: Codable, Sendable {
+        var session: String
+        var title: String
+        var model: String
+        var machine: String
+    }
+
+    var lead: Lead
+    var handle: String
+    var name: String
+    var model: String
+    var level: String?
+    var role: PeerRole
+    var task: String
+    var title: String?
+    /// The folder on this machine, when the lead is on this machine too.
+    var folder: String?
+    /// The lead's repository, so a copy of it can be found here.
+    var remote: String?
+    var head: String?
+    var bundle: Data?
+    var baseDiffs: [String]?
+    var extraDiffs: [String]?
+    var permissionMode: String?
+    var run: String
+}
+
+/// `POST /peers/grant`: what the person's client asks a peer's server for before a lead on
+/// another server may start runs there.
+struct PeerGrantRequest: Codable, Sendable {
+    var leadSession: String
+    var leadMachine: String?
+}
+
+struct PeerGrantAnswer: Codable, Sendable {
+    var grant: String
+    var expires: Date
+}
+
+/// A run as the lead's bridge keeps it. Written to the session's ledger.
+struct PeerRun: Codable, Sendable, Equatable {
+    var id: String
+    var handle: String
+    var name: String
+    var role: PeerRole
+    var model: String
+    var level: String?
+    var server: PeerServer
+    var local: Bool?
+    var task: String
+    var title: String
+    /// The lead's turn that started it, so Stop under the box ends exactly that turn's runs.
+    var turn: Int
+    var startedAt: Date
+    var report: PeerRunReport?
+    var state: PeerRunState
+    var checks: [PeerVerdict]?
+    /// A check run: the work run it checks.
+    var checking: String?
+    var patchBytes: Int?
+    var applied: PeerTree.Applied?
+    var failure: String?
+    /// The lead has been handed the settled result, by a tool or by a wake.
+    var delivered: Bool
+    var settledAt: Date?
+}
+
+/// What a client draws for a run, riding on ``SubagentSummary`` as `peer`. Added to, never renamed.
+struct PeerCard: Codable, Sendable, Equatable {
+    var run: String
+    var handle: String
+    var name: String
+    var role: PeerRole
+    var model: String
+    var level: String?
+    var machine: String
+    var server: String
+    var local: Bool?
+    var sessionID: String?
+    var state: PeerRunState
+    var step: String?
+    var asks: [PeerAsk]?
+    var headline: String?
+    var files: PatchFiles?
+    var applied: PeerTree.Applied?
+    var checks: [PeerVerdict]?
+    var checking: String?
+    var spendUSD: Double?
+    var ran: String?
+    var failure: String?
+    var startedAt: Date
+    var settledAt: Date?
+}
+
+/// What this machine is called where peers are named: its tailnet name, as the person's apps show
+/// it, or its host name when tailscale does not say.
+enum PeerMachine {
+    private struct Status: Decodable {
+        struct Node: Decodable {
+            let HostName: String?
+            let DNSName: String?
+        }
+
+        let me: Node?
+
+        private enum CodingKeys: String, CodingKey { case me = "Self" }
+    }
+
+    static func name(tailscale: String?) -> String {
+        if let tailscale {
+            let data = Shell.data(tailscale, ["status", "--self", "--json"], timeout: 5)
+            if let status = try? JSONDecoder().decode(Status.self, from: data), let me = status.me {
+                if let dns = me.DNSName?.split(separator: ".").first, !dns.isEmpty { return String(dns) }
+                if let host = me.HostName, !host.isEmpty { return host.lowercased() }
+            }
+        }
+        let host = ProcessInfo.processInfo.hostName.split(separator: ".").first.map(String.init) ?? "this machine"
+        return host.lowercased()
+    }
+}

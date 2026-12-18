@@ -339,10 +339,10 @@ actor AcpConnection {
     /// `note` is added to the end of the agent's system prompt where the agent takes one. It is
     /// handed over here and nowhere else: the agent keeps it with the conversation through every
     /// resume, and one handed over again would be said twice.
-    func newSession(directory: String, signingInWith method: String? = nil, note: String? = nil)
-        async throws -> AcpSessionFacts
-    {
-        var params: [String: Any] = ["cwd": directory, "mcpServers": [Any]()]
+    func newSession(
+        directory: String, signingInWith method: String? = nil, note: String? = nil, tools: PeersMCP.Launch? = nil
+    ) async throws -> AcpSessionFacts {
+        var params: [String: Any] = ["cwd": directory, "mcpServers": Self.mcpServers(tools)]
         if let note, !note.isEmpty, let own = facts.systemPromptExtension {
             params["_meta"] = [own: ["systemPrompt": ["append": note]]]
         }
@@ -359,10 +359,10 @@ actor AcpConnection {
     /// Picks an existing conversation back up: `session/resume` where the agent has it (nothing is
     /// replayed), `session/load` otherwise (the replay is swallowed — the bridge already holds
     /// the transcript).
-    func reopen(sessionID id: String, directory: String, signingInWith method: String? = nil)
-        async throws -> AcpSessionFacts
-    {
-        let params: [String: Any] = ["sessionId": id, "cwd": directory, "mcpServers": [Any]()]
+    func reopen(
+        sessionID id: String, directory: String, signingInWith method: String? = nil, tools: PeersMCP.Launch? = nil
+    ) async throws -> AcpSessionFacts {
+        let params: [String: Any] = ["sessionId": id, "cwd": directory, "mcpServers": Self.mcpServers(tools)]
         let data: Data
         if facts.resumeSession {
             data = try await signedIn(with: method) {
@@ -415,9 +415,15 @@ actor AcpConnection {
     }
 
     /// Branches a conversation the agent holds and answers the branch, open on this connection.
-    func fork(sessionID id: String, directory: String) async throws -> AcpSessionFacts {
+    /// The tool servers a session is opened with: the peer tools when the conversation leads
+    /// peers, none otherwise.
+    static func mcpServers(_ tools: PeersMCP.Launch?) -> [Any] {
+        tools.map { [$0.acpServer] } ?? []
+    }
+
+    func fork(sessionID id: String, directory: String, tools: PeersMCP.Launch? = nil) async throws -> AcpSessionFacts {
         let data = try await request(
-            "session/fork", ["sessionId": id, "cwd": directory, "mcpServers": [Any]()],
+            "session/fork", ["sessionId": id, "cwd": directory, "mcpServers": Self.mcpServers(tools)],
             timeout: Self.sessionTimeout)
         guard let session = Self.sessionFacts(data, id: nil) else {
             throw AcpFailure.rpc(code: -32603, message: "The agent branched no session.", detail: nil)

@@ -143,6 +143,14 @@ actor ObserverLoop {
     var hasSwept: Bool { tick > 0 }
     private var lastActivity: [String: AgentActivity] = [:]
 
+    private var peerCards: (@Sendable (String) async -> [SubagentSummary])?
+
+    /// Where the runs a conversation's model started on peers come from, so a list of its agents
+    /// always carries them beside its own.
+    func attach(peerCards: @escaping @Sendable (String) async -> [SubagentSummary]) {
+        self.peerCards = peerCards
+    }
+
     init(index: TranscriptIndex, store: SessionStore, hub: Hub) {
         self.index = index
         self.store = store
@@ -276,7 +284,8 @@ actor ObserverLoop {
             guard live != (lastAgents[claudeID] ?? []) else { continue }
             lastAgents[claudeID] = live
             let sessionID = await store.sessionID(forClaudeID: claudeID) ?? claudeID
-            await hub.publish(.agents(sessionID: sessionID, agents: agents))
+            let peers = await peerCards?(sessionID) ?? []
+            await hub.publish(.agents(sessionID: sessionID, agents: agents + peers))
         }
     }
 }

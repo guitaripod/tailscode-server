@@ -270,6 +270,14 @@ struct AccessMiddleware: RouterMiddleware {
         request.method == .post && request.uri.path == FormerPairing.path
     }
 
+    /// A lead's bridge holding a grant for runs here, or a lead's own tool server holding its
+    /// token. Let through to the route, which checks the leave and admits nothing else with it.
+    static func carriesPeerLeave(_ request: Request) -> Bool {
+        let path = request.uri.path
+        if path.hasPrefix("/peers/runs"), request.headers[.init("X-Peer-Grant")!] != nil { return true }
+        return path == "/peers/tool" && request.method == .post && request.headers[.init("X-Peer-Lead")!] != nil
+    }
+
     /// Compares every byte whatever the first difference, so how long a wrong password takes to
     /// refuse says nothing about how much of it was right.
     static func matches(_ supplied: String?, _ expected: String) -> Bool {
@@ -289,6 +297,7 @@ struct AccessMiddleware: RouterMiddleware {
     ) async throws -> Response {
         var context = context
         if Self.isAskedBeforeSignIn(request) { return try await next(request, context) }
+        if Self.carriesPeerLeave(request) { return try await next(request, context) }
         if let expected, Self.matches(request.headers[.authorization], expected) {
             context.access = .password
             return try await next(request, context)

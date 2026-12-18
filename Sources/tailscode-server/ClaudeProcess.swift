@@ -14,6 +14,10 @@ struct ClaudeLaunch: Equatable, Sendable {
     /// is what the note tells Claude to do to show one. Never a reason to replace a process: the
     /// note is fixed at a conversation's first request.
     var mediaByPath = false
+    /// The peer tools, when the conversation leads peers.
+    var peerTools: PeersMCP.Launch? = nil
+    /// A peer run that may only read.
+    var readOnly = false
 }
 
 /// One long-lived `claude -p --input-format stream-json` for one conversation.
@@ -585,6 +589,7 @@ actor ClaudeProcess {
         guard isRunning, wanted.directory == launch.directory else { return false }
         guard !wanted.ultracode || launch.ultracode else { return false }
         guard wanted.appendix == launch.appendix else { return false }
+        guard wanted.peerTools == launch.peerTools, wanted.readOnly == launch.readOnly else { return false }
         return wanted.resume == currentSessionID
     }
 
@@ -615,6 +620,12 @@ actor ClaudeProcess {
         }
         if launch.ultracode {
             arguments += ["--settings", #"{"ultracode":true}"#]
+        }
+        if let tools = launch.peerTools {
+            arguments += ["--mcp-config", tools.claudeConfig, "--allowedTools", "mcp__tailscode"]
+        }
+        if launch.readOnly {
+            arguments += ["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"]
         }
         arguments += ClientNote.arguments(
             enabled: clientNote, appendix: launch.appendix, mediaByPath: launch.mediaByPath)

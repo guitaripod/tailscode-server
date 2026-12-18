@@ -266,7 +266,8 @@ func registerRoutes(
     permissions: MachinePermissionService, hub: Hub,
     observer: ObserverLoop, defaults: MachineDefaults, hasAuth: Bool, projectsDir: String,
     tickets: FileTickets, edits: EditLedger? = nil, conversations: AgentConversations? = nil,
-    agents: AgentService, waitMax: TimeInterval = 10800
+    agents: AgentService, waitMax: TimeInterval = 10800,
+    peerCards: (@Sendable (String) async -> [SubagentSummary])? = nil
 ) {
     @Sendable func adoptIfNeeded(_ id: String) async {
         guard await store.record(id) == nil else { return }
@@ -763,6 +764,11 @@ func registerRoutes(
             if live.turnOpen { session.retry = await store.retryWait(for: id) }
             let asks = await store.heldPermissions(id)
             if !asks.isEmpty { session.permissions = asks }
+            session.peers = session.peers?.map { entry in
+                var shown = entry
+                shown.grant = nil
+                return shown
+            }
             if await store.canRevert(session) { session.canRevert = true }
             if let partial = await store.liveTurnMessage(id) {
                 session.messages.append(partial)
@@ -1439,10 +1445,11 @@ func registerRoutes(
     router.get("sessions/:id/agents") { _, context in
         let id = context.parameters.get("id") ?? ""
         if let conversations, let theirs = await agentSession(of: id, store: store, conversations: conversations) {
-            return jsonResponse(await conversations.subagents(of: theirs.session, running: theirs.running))
+            return jsonResponse(
+                await conversations.subagents(of: theirs.session, running: theirs.running) + (await peerCards?(id) ?? []))
         }
         let claudeID = (await store.record(id))?.claudeSessionID ?? id
-        return jsonResponse(await index.subagents(for: claudeID))
+        return jsonResponse(await index.subagents(for: claudeID) + (await peerCards?(id) ?? []))
     }
 
     router.get("sessions/:id/agents/:agentID") { _, context in
