@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.74.1 — 2026-12-18
+
+- A DeepSeek Harness turn or peer run refused for its balance now says "DeepSeek has no balance or plan left for this model." instead of naming the harness: its paired model ids (`["deepseek-official","deepseek-v4-flash"]`) are read for the provider.
+
 ## 1.74.0 — 2026-12-18
 
 - **A spent free allowance is its own refusal.** opencode Zen's "Free usage limit reached" was read as an empty balance, and since a balance never marks free models, none of them were marked and the next free pick failed the same way. It now reads as `free`: only that provider's free models wear it ("OpenCode Zen's free models have reached their usage limit."), its paid models stay ready, a free model's answer clears it, and it lapses after an hour. A free allowance and a balance refusal on the same provider stand side by side.
