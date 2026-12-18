@@ -1461,10 +1461,11 @@ func registerRoutes(
         let id = context.parameters.get("id") ?? ""
         let agentID = context.parameters.get("agentID") ?? ""
         if agentID.hasPrefix("peer:") {
-            guard let messages = await peerSteps?(id, agentID) else {
+            let run = agentID.removingPercentEncoding ?? agentID
+            guard let messages = await peerSteps?(id, run) else {
                 return jsonResponse(["error": "not found"], status: .notFound)
             }
-            return jsonResponse(SubagentTranscript(id: agentID, messages: messages))
+            return jsonResponse(SubagentTranscript(id: run, messages: messages))
         }
         if let conversations, let theirs = await agentSession(of: id, store: store, conversations: conversations) {
             guard let messages = await conversations.subagentMessages(agentID, of: theirs.session) else {
