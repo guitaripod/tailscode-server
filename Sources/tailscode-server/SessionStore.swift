@@ -2226,10 +2226,12 @@ actor SessionStore {
         }
     }
 
-    /// Partial assistant message of the in-flight turn, under the same message
-    /// id the event stream uses — so a client that fetches mid-turn sees the
-    /// turn so far and subsequent deltas still land on it.
-    private var liveTurns: [String: Message] = [:]
+    /// Every message of the in-flight turn so far, in stream order and under the ids the event
+    /// stream uses: each assistant chunk and each compaction seam between them. A fetch mid-turn
+    /// sees the whole turn, deltas still land on the chunk they address, and a client that missed
+    /// a compaction finishing on the stream finds its seam in the next read instead of holding
+    /// "compacting" until the turn ends.
+    private var liveTurns: [String: [Message]] = [:]
     /// Turns already settled by ``finishTurn``. Mirroring runs in a detached task, so the final
     /// `messageUpserted` can arrive after the turn was persisted — without this it would re-open a
     /// live turn nothing will ever close, and every later fetch would serve the last assistant
@@ -3395,36 +3397,60 @@ actor SessionStore {
         }
     }
 
-    func liveTurnMessage(_ id: String) -> Message? { liveTurns[id] }
+    func liveTurnMessage(_ id: String) -> Message? {
+        liveTurns[id]?.last { $0.role == .assistant }
+    }
+
+    func liveTurnMessages(_ id: String) -> [Message] { liveTurns[id] ?? [] }
 
     private func mirrorLiveTurn(_ id: String, _ event: BridgeEvent) {
         switch event {
         case .messageUpserted(let message) where message.role == .assistant:
             guard settledTurnMessageIDs[id] != message.id else { return }
-            liveTurns[id] = message
+            mirrorUpsert(id, message)
+        case .messageUpserted(let message) where Self.isSeam(message):
+            guard liveTurns[id] != nil || inFlight.contains(id) else { return }
+            mirrorUpsert(id, message)
         case .partTextDelta(let messageID, let delta):
-            guard var message = liveTurns[id], message.id == messageID else { return }
-            if case .text(let existing) = message.parts.last {
-                message.parts[message.parts.count - 1] = .text(existing + delta)
-            } else {
-                message.parts.append(.text(delta))
+            mirrorEdit(id, messageID) { message in
+                if case .text(let existing) = message.parts.last {
+                    message.parts[message.parts.count - 1] = .text(existing + delta)
+                } else {
+                    message.parts.append(.text(delta))
+                }
             }
-            liveTurns[id] = message
         case .toolUpserted(let messageID, let tool):
-            guard var message = liveTurns[id], message.id == messageID else { return }
-            let index = message.parts.firstIndex { part in
-                if case .tool(let call) = part { return call.id == tool.id }
-                return false
+            mirrorEdit(id, messageID) { message in
+                let index = message.parts.firstIndex { part in
+                    if case .tool(let call) = part { return call.id == tool.id }
+                    return false
+                }
+                if let index {
+                    message.parts[index] = .tool(tool)
+                } else {
+                    message.parts.append(.tool(tool))
+                }
             }
-            if let index {
-                message.parts[index] = .tool(tool)
-            } else {
-                message.parts.append(.tool(tool))
-            }
-            liveTurns[id] = message
         default:
             break
         }
+    }
+
+    private func mirrorUpsert(_ id: String, _ message: Message) {
+        var turn = liveTurns[id] ?? []
+        if let index = turn.firstIndex(where: { $0.id == message.id }) {
+            turn[index] = message
+        } else {
+            turn.append(message)
+        }
+        liveTurns[id] = turn
+    }
+
+    private func mirrorEdit(_ id: String, _ messageID: String, _ change: (inout Message) -> Void) {
+        guard var turn = liveTurns[id], let index = turn.firstIndex(where: { $0.id == messageID })
+        else { return }
+        change(&turn[index])
+        liveTurns[id] = turn
     }
 
     /// The end of background work, seated on the stored call that started it.

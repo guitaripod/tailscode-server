@@ -774,8 +774,10 @@ func registerRoutes(
                 return shown
             }
             if await store.canRevert(session) { session.canRevert = true }
-            if let partial = await store.liveTurnMessage(id) {
-                session.messages.append(partial)
+            let turnSoFar = await store.liveTurnMessages(id)
+            if !turnSoFar.isEmpty {
+                let held = Set(session.messages.map(\.id))
+                session.messages.append(contentsOf: turnSoFar.filter { !held.contains($0.id) })
             } else if let claudeID = session.claudeSessionID,
                 await !store.hasRunnerTurnInFlight(claudeSessionID: claudeID),
                 let transcriptDate = await index.updatedAt(for: claudeID),

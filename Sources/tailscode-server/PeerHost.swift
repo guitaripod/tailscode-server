@@ -291,8 +291,7 @@ actor PeerHost {
     /// the moment the peer takes it rather than when its turn is saved.
     func messages(_ id: String) async -> [Message]? {
         guard let run = runs[id], let session = await store.record(run.sessionID) else { return nil }
-        guard let live = await store.liveTurnMessage(run.sessionID) else { return session.messages }
-        return session.messages + [live]
+        return session.messages + (await store.liveTurnMessages(run.sessionID))
     }
 
     func patch(_ id: String) -> String? {

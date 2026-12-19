@@ -55,6 +55,17 @@ private struct StdinClaude {
                 *)
                   $P '%s\\n' '{"type":"system","subtype":"init","session_id":"persist-session"}'
                   case "$line" in
+                    *compacts*)
+                      $P '%s\\n' '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}'
+                      $P '%s\\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"before"}}}'
+                      $P '%s\\n' '{"type":"system","subtype":"status","status":"compacting","compact_output_chars":0}'
+                      $P '%s\\n' '{"type":"system","subtype":"status","compact_result":"success"}'
+                      $P '%s\\n' '{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":900000,"post_tokens":14000}}'
+                      $P '%s\\n' '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}'
+                      $P '%s\\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"after"}}}'
+                      touch "\(root.appendingPathComponent("compacted").path)"
+                      ( sleep 3; $P '%s\\n' '{"type":"result","subtype":"success","is_error":false}' ) &
+                      ;;
                     *slow*)
                       rm -f "\(stop)"
                       touch "\(root.appendingPathComponent("slow").path)"
@@ -241,6 +252,35 @@ struct PersistentProcessTests {
         #expect(fake.starts == 1)
         #expect(await assistantTexts(store, session.id) == ["answer", "answer"])
         #expect(await store.get(session.id)?.claudeSessionID == "persist-session")
+    }
+
+    @Test("A read mid-turn holds the whole turn so far: the chunk before a compaction, its seam and the chunk after")
+    func midTurnReadHoldsTheSeam() async throws {
+        let fake = try StdinClaude()
+        defer { fake.cleanUp() }
+        let store = makeStore(fake)
+        let session = await store.create(CreateRequest(directory: fake.root.path))
+
+        _ = await store.send(session.id, request: SendRequest(text: "compacts"))
+        await waitUntil {
+            let turn = await store.liveTurnMessages(session.id)
+            return turn.last?.parts.contains { part in
+                if case .text("after") = part { return true }
+                return false
+            } == true
+        }
+
+        let turn = await store.liveTurnMessages(session.id)
+        #expect(turn.map(\.role) == [.assistant, .system, .assistant])
+        #expect(turn.filter { message in
+            message.parts.contains { part in
+                if case .compaction = part { return true }
+                return false
+            }
+        }.count == 1)
+        #expect(await store.liveTurnMessage(session.id)?.id == turn.last?.id)
+        await waitUntil(.seconds(10)) { await !store.hasQueuedOrRunningTurn(session.id) }
+        #expect(await store.liveTurnMessages(session.id).isEmpty)
     }
 
     @Test("Background work ending between turns is a turn of its own, not silence")
