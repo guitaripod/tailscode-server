@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.76.0 — 2026-12-19
+
+- `/status` says how many phones and iPads running the iOS app registered here for pushes in the last 30 days (`phones`), so a desktop app stops offering the phone app to someone who already carries it. Only the iOS app registers, so a desk never counts itself.
+
 ## 1.75.0 — 2026-12-19
 
 - **One Live Activity per server: the board.** iOS shows only five Live Activities at a time across every app and starts no more while they stand, so a card per chat runs out of room. A chat registered with `POST /sessions/:id/live-activity/board` becomes a row on its device's board for that server instead of a card of its own: every push composes the board from each row's card in the Agents board's order (waiting on the person, then working, then failed, then done; a row keeps its slot within its band), at most six rows and never over the 4 KB an update may weigh, with rows cut for room named in `hidden` so a client never reads them as read, and a row beside others carrying only its pulse and clock. Updates to one board are gathered for 0.3 s so a burst lands as one push, an ending alerts with `news` naming its row, the board ends itself once its last row leaves, and a turn sent elsewhere starts a board by push-to-start (`attributes-type: BoardActivityAttributes`) and the chats that begin while it is on its way join it. A token that moves or dies moves or drops every row on it. The card route is unchanged, and an app that never calls the board route sees nothing new.
