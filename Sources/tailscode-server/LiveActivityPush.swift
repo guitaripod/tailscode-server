@@ -16,6 +16,10 @@ struct LiveActivityRegistration: Codable, Sendable, Equatable {
     /// Which installation the card is on. Two devices following one conversation each hold a card
     /// of their own, and both are pushed; absent from apps before it, which read as one device.
     var deviceID: String?
+    /// The token is the device's board, the one card that follows every chat of this machine: the
+    /// conversation is a row on it, and a push carries every row the device follows. Set by the
+    /// route the app registers a row through, never read from the body.
+    var board: Bool?
 
     /// Whether this registration is the same card on the same installation as `other`: the same
     /// device when both say which. An app from before the device's name followed a conversation
@@ -45,16 +49,19 @@ struct LiveActivityStarter: Codable, Sendable, Equatable {
     /// from the rules it registered with rather than from the starter it sent.
     var quietAtDesk: Bool?
     var awayAfter: Int?
+    /// The device follows this machine's chats on one board: `token` starts a board rather than a
+    /// card, and `cardLimit` counts the board's live rows. Absent from apps before boards.
+    var board: Bool?
 
     private enum CodingKeys: String, CodingKey {
         case token, deviceID, profileID, profileName, follows, cardLimit, muted, environment, lastSeenAt
-        case quietAtDesk, awayAfter
+        case quietAtDesk, awayAfter, board
     }
 
     init(
         token: String, deviceID: String, profileID: String, profileName: String, follows: Bool,
         cardLimit: Int? = nil, muted: [String]? = nil, environment: String = "production",
-        lastSeenAt: Date = Date()
+        lastSeenAt: Date = Date(), board: Bool? = nil
     ) {
         self.token = token
         self.deviceID = deviceID
@@ -65,6 +72,7 @@ struct LiveActivityStarter: Codable, Sendable, Equatable {
         self.muted = muted
         self.environment = environment
         self.lastSeenAt = lastSeenAt
+        self.board = board
     }
 
     init(from decoder: Decoder) throws {
@@ -80,6 +88,7 @@ struct LiveActivityStarter: Codable, Sendable, Equatable {
         lastSeenAt = try values.decodeIfPresent(Date.self, forKey: .lastSeenAt) ?? Date()
         quietAtDesk = try values.decodeIfPresent(Bool.self, forKey: .quietAtDesk)
         awayAfter = try values.decodeIfPresent(Int.self, forKey: .awayAfter)
+        board = try values.decodeIfPresent(Bool.self, forKey: .board)
     }
 
     /// Takes the desk wish from the rules the device registered with.
@@ -385,28 +394,36 @@ actor LiveActivityPusher {
     /// The type the app's cards decode as, which a start push names.
     static let attributesType = "ChatActivityAttributes"
 
-    private static let deadTokenReasons: Set<String> = [
+    static let deadTokenReasons: Set<String> = [
         "BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic", "ExpiredToken",
     ]
 
-    private let transport: (any LiveActivityTransport)?
+    let transport: (any LiveActivityTransport)?
     private let activitiesURL: URL?
-    private var cards: [String: LiveActivityCard]
+    var cards: [String: LiveActivityCard]
     private var countedTools: [String: Set<String>] = [:]
     private var openTools: [String: [OpenTool]] = [:]
     /// The conversations whose turn has stopped to ask the person's leave.
     private var awaitingLeave: Set<String> = []
-    private var deliveries: [String: (id: UUID, task: Task<Void, Never>)] = [:]
+    var deliveries: [String: (id: UUID, task: Task<Void, Never>)] = [:]
     /// Whether the latest turn this bridge started for each conversation runs at ultracode, by the
     /// chat's effort or by the word. Kept beside the cards rather than on one, because the turn
     /// starts before the phone has handed over the token of the card that will follow it.
-    private var ultracode: [String: Bool] = [:]
+    var ultracode: [String: Bool] = [:]
     /// The installations this bridge may start cards on, by device.
     private var starters: [String: LiveActivityStarter]
     /// The devices a card was started on for each conversation's current turn, by when the turn
     /// began, so one turn starts at most one card on a device however often it is looked at.
-    private var started: [String: (turn: Date, devices: Set<String>)] = [:]
+    var started: [String: (turn: Date, devices: Set<String>)] = [:]
     private let startDelay: TimeInterval
+    /// What each board is waiting to be told, by its token: the boards a burst of news reaches are
+    /// pushed once, composed when the push leaves from every row as it stands then.
+    var boardQueue: [String: BoardNews] = [:]
+    /// When a board was started on each device, so the turns that begin while the phone wakes to
+    /// take it up join it instead of starting a board each.
+    var boardStarts: [String: Date] = [:]
+    /// How long a board waits for the rest of a burst of news before it is pushed.
+    let boardGather: TimeInterval
     private let desks: DeskRegistry?
     /// Each installation's wish to stay quiet at a desk and its patience, from the rules it last
     /// registered with, whether or not this bridge can start its cards.
@@ -423,11 +440,13 @@ actor LiveActivityPusher {
 
     init(
         transport: (any LiveActivityTransport)?, activitiesURL: URL? = nil,
-        startDelay: TimeInterval = LiveActivityPusher.startDelay, desks: DeskRegistry? = nil
+        startDelay: TimeInterval = LiveActivityPusher.startDelay, desks: DeskRegistry? = nil,
+        boardGather: TimeInterval = LiveActivityPusher.boardGather
     ) {
         self.transport = transport
         self.activitiesURL = activitiesURL
         self.startDelay = startDelay
+        self.boardGather = boardGather
         self.desks = desks
         cards = Self.load(from: activitiesURL)
         starters = Self.loadStarters(from: activitiesURL.map(Self.startersURL))
@@ -505,6 +524,7 @@ actor LiveActivityPusher {
     /// Island on time.
     func register(_ registration: LiveActivityRegistration, sessionID: String, turnOpen: Bool) {
         let previous = cards[sessionID]
+        defer { if registration.board == true { joinBoard(registration, sessionID: sessionID) } }
         if var card = previous, Self.isRefresh(registration, of: card) {
             card.upsert(registration)
             if card.title.isEmpty { card.title = registration.title }
@@ -829,6 +849,10 @@ actor LiveActivityPusher {
         var pending = deliveries[sessionID]?.task
         for starter in targets {
             record.devices.insert(starter.deviceID)
+            if starter.board == true {
+                startRow(sessionID, on: starter, now: now)
+                continue
+            }
             guard let body = Self.startBody(card, starter: starter, now: now, ultra: ultra) else { continue }
             let previous = pending
             let task = Task {
@@ -853,7 +877,7 @@ actor LiveActivityPusher {
         return live >= limit
     }
 
-    private func startDelivered(
+    func startDelivered(
         sessionID: String, deviceID: String, token: String, status: Int, reason: String?
     ) {
         if status == 200 {
@@ -1027,10 +1051,11 @@ actor LiveActivityPusher {
         dismissal: Date? = nil, alerts: Bool = false
     ) {
         guard let transport, !card.registrations.isEmpty else { return }
+        tellBoards(card, priority: priority, now: now, alerts: alerts)
         let ultra = ultracode[card.sessionID] == true
         var bodies: [String: Data] = [:]
         var sends: [(LiveActivityRegistration, Data)] = []
-        for registration in card.registrations {
+        for registration in card.registrations where registration.board != true {
             let alert =
                 alerts && !quietAtDesk(registration.deviceID, now: now) ? registration.endAlert : nil
             let key = alert ?? ""
@@ -1041,6 +1066,7 @@ actor LiveActivityPusher {
             guard let body = bodies[key] else { continue }
             sends.append((registration, body))
         }
+        guard !sends.isEmpty else { return }
         let sessionID = card.sessionID
         let previous = deliveries[sessionID]?.task
         let id = UUID()
@@ -1117,7 +1143,7 @@ actor LiveActivityPusher {
             }, uniquingKeysWith: { _, new in new })
     }
 
-    private func persist() {
+    func persist() {
         guard let activitiesURL else { return }
         let snapshot = cards.values.sorted { $0.sessionID < $1.sessionID }
         guard let data = try? JSONCoding.encoder.encode(snapshot) else { return }
@@ -1143,7 +1169,7 @@ actor LiveActivityPusher {
         try? data.write(to: url, options: .atomic)
     }
 
-    private func log(_ message: String) {
+    func log(_ message: String) {
         FileHandle.standardError.write(Data("[live-activity] \(message)\n".utf8))
     }
 }

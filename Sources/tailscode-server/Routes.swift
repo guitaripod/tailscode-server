@@ -994,9 +994,21 @@ func registerRoutes(
 
     router.post("sessions/:id/live-activity") { request, context in
         let id = context.parameters.get("id") ?? ""
-        guard let body = try? await decodeBody(LiveActivityRegistration.self, request) else {
+        guard var body = try? await decodeBody(LiveActivityRegistration.self, request) else {
             return jsonResponse(["error": "bad request"], status: .badRequest)
         }
+        body.board = nil
+        await store.pusher.register(
+            body, sessionID: id, turnOpen: await store.hasQueuedOrRunningTurn(id))
+        return jsonResponse(["ok": true])
+    }
+
+    router.post("sessions/:id/live-activity/board") { request, context in
+        let id = context.parameters.get("id") ?? ""
+        guard var body = try? await decodeBody(LiveActivityRegistration.self, request) else {
+            return jsonResponse(["error": "bad request"], status: .badRequest)
+        }
+        body.board = true
         await store.pusher.register(
             body, sessionID: id, turnOpen: await store.hasQueuedOrRunningTurn(id))
         return jsonResponse(["ok": true])
