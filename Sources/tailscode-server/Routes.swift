@@ -248,6 +248,9 @@ struct BridgeStatus: Encodable {
     /// ready agent runs, and a client offers none of Claude's models and asks for no sign-in.
     /// A bridge that does not say is one that takes Claude Code to be there.
     var claudeInstalled = true
+    /// How many phones and iPads running the iOS app have registered for pushes here in the last
+    /// 30 days, so a desk stops offering the phone app to someone who has it. Absent before 1.76.
+    var phones = 0
 }
 
 /// The answer to a permission card: `once`, `always` or `reject`.
@@ -325,7 +328,7 @@ func registerRoutes(
                 authenticated: await auth.status().loggedIn,
                 access: context.access,
                 proto: 2, epoch: await hub.epoch, turnWait: 2, marks: 2, queue: 1, peers: 1,
-                claudeInstalled: await store.hasClaude))
+                claudeInstalled: await store.hasClaude, phones: await store.devicePusher.phoneCount()))
     }
 
     /// One sequenced stream of everything: session deltas, list rows, agents, statuses. Every

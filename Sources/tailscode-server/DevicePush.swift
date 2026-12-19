@@ -252,6 +252,13 @@ actor DevicePusher {
     /// push from one that only ever answers `{"ok":true}` because there is nothing behind it.
     var delivers: Bool { client != nil }
 
+    /// How many of the person's phones and iPads have registered here within the time a
+    /// registration is kept, which a desk reads from `/status` to stop offering the phone app to
+    /// someone already carrying it. Only the iOS app registers, so a desk never counts itself.
+    func phoneCount(now: Date = Date()) -> Int {
+        devices.values.filter { now.timeIntervalSince($0.lastSeenAt) < Self.registrationMaxAge }.count
+    }
+
     func register(token: String, environment: String, rules: DeviceRules? = nil) {
         devices[token] = DeviceRegistration(
             token: token, environment: environment, lastSeenAt: Date(), rules: rules)
