@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.75.0 — 2026-12-19
+
+- **One Live Activity per server: the board.** iOS shows only five Live Activities at a time across every app and starts no more while they stand, so a card per chat runs out of room. A chat registered with `POST /sessions/:id/live-activity/board` becomes a row on its device's board for that server instead of a card of its own: every push composes the board from each row's card in the Agents board's order (waiting on the person, then working, then failed, then done; a row keeps its slot within its band), at most six rows and never over the 4 KB an update may weigh, with rows cut for room named in `hidden` so a client never reads them as read, and a row beside others carrying only its pulse and clock. Updates to one board are gathered for 0.3 s so a burst lands as one push, an ending alerts with `news` naming its row, the board ends itself once its last row leaves, and a turn sent elsewhere starts a board by push-to-start (`attributes-type: BoardActivityAttributes`) and the chats that begin while it is on its way join it. A token that moves or dies moves or drops every row on it. The card route is unchanged, and an app that never calls the board route sees nothing new.
+- A read mid-turn (`GET /sessions/:id`) serves the whole turn so far, every chunk and the compaction seam between them, instead of only its latest chunk. A client that missed a compaction finishing on the stream (backgrounded, reconnecting) now finds the seam in its next read and stops showing "compacting" until the turn ends.
+
 ## 1.74.1 — 2026-12-18
 
 - A DeepSeek Harness turn or peer run refused for its balance now says "DeepSeek has no balance or plan left for this model." instead of naming the harness: its paired model ids (`["deepseek-official","deepseek-v4-flash"]`) are read for the provider.
