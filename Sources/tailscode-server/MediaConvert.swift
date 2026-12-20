@@ -17,7 +17,7 @@ actor MediaConvert {
     }
 
     private var running: [String: Task<String, any Error>] = [:]
-    private var pruned = false
+    private var lastPrune: Date?
 
     /// Whether Apple's players read a file of this extension as it is.
     nonisolated static func playsOnApple(_ path: String) -> Bool {
@@ -46,7 +46,7 @@ actor MediaConvert {
             return target
         }
         if let underway = running[target] { return try await underway.value }
-        pruneOnce()
+        pruneIfDue()
         let task = Task<String, any Error> {
             try await Self.convert(path, to: target, audio: audio, ffmpeg: ffmpeg)
             return target
@@ -123,20 +123,11 @@ actor MediaConvert {
         return String(hash, radix: 16)
     }
 
-    private func pruneOnce() {
-        guard !pruned else { return }
-        pruned = true
-        let directory = Self.directory
-        Task.detached(priority: .background) {
-            let cutoff = Date().addingTimeInterval(-7 * 86400)
-            let files =
-                (try? FileManager.default.contentsOfDirectory(
-                    at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-            for file in files {
-                let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?
-                    .contentModificationDate
-                if let modified, modified < cutoff { try? FileManager.default.removeItem(at: file) }
-            }
-        }
+    private func pruneIfDue() {
+        CacheFolder(directory: Self.directory, keep: 7 * 86400, cap: Self.cap)
+            .pruneIfDue(last: &lastPrune)
     }
+
+    /// The most the folder holds, a few dozen converted films.
+    static let cap = 2 << 30
 }

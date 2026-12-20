@@ -22,7 +22,7 @@ actor MediaPreview {
     ]
 
     private var running: [String: Task<String?, Never>] = [:]
-    private var pruned = false
+    private var lastPrune: Date?
 
     /// The longest side asked for, rounded up to a step so near sizes share one copy.
     nonisolated static func fit(_ raw: String?) -> Int? {
@@ -50,7 +50,7 @@ actor MediaPreview {
             }
         }
         if let underway = running[stem] { return await underway.value }
-        pruneOnce()
+        pruneIfDue()
         let task = Task<String?, Never> {
             await Self.cut(path, stem: stem, fit: fit)
         }
@@ -156,20 +156,11 @@ actor MediaPreview {
         return format.contains("a") && !format.hasPrefix("gray") || format.contains("pal8")
     }
 
-    private func pruneOnce() {
-        guard !pruned else { return }
-        pruned = true
-        let directory = Self.directory
-        Task.detached(priority: .background) {
-            let cutoff = Date().addingTimeInterval(-7 * 86400)
-            let files =
-                (try? FileManager.default.contentsOfDirectory(
-                    at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-            for file in files {
-                let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?
-                    .contentModificationDate
-                if let modified, modified < cutoff { try? FileManager.default.removeItem(at: file) }
-            }
-        }
+    private func pruneIfDue() {
+        CacheFolder(directory: Self.directory, keep: 7 * 86400, cap: Self.cap)
+            .pruneIfDue(last: &lastPrune)
     }
+
+    /// The most the folder holds, a few thousand previews.
+    static let cap = 256 << 20
 }
