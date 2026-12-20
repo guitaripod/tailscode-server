@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.79.0 — 2026-12-20
+
+- **The bridge's media caches stay small however long it runs.** Picture previews and the copies converted for Apple's players were pruned once when the bridge started, and a bridge runs for weeks. Each folder is now pruned at most once an hour as it is written to: copies nobody asked for in a week go, then the least recently asked for until previews hold at most 256 MB and converted copies 2 GB.
+
 ## 1.78.0 — 2026-12-20
 
 - **What a tool call made is sent with the call, proved on disk.** An agent asked to change a picture would run a command, say it saved the result and never name the file, and the person on a phone saw a sentence and no picture. Each finished call now carries `made`: the pictures, videos and songs its input names (a file tool's path, a command's output, an MCP tool's argument, a relative name read in the folder the call ran in) or its output printed, whose last change (contents, or status for a file moved into place) fell while the call ran, at most eight. An input the command only read is never in it, a file made again belongs to the later call, and a background command's files are read again when its report arrives. The live turn and a transcript read back off disk say the same thing. Tailscode 2.x draws them after the turn's answer.
