@@ -51,6 +51,8 @@ struct TranscriptFold: Sendable {
     private var messages: [Message] = []
     private var turn: Message?
     private var toolLocation: [String: (messageIndex: Int?, partIndex: Int)] = [:]
+    private var toolStarted: [String: Date] = [:]
+    private var cwd: String?
     private var pending = Data()
     /// The compaction boundary still waiting for the summary record that always follows it.
     private var openCompactionIndex: Int?
@@ -156,6 +158,7 @@ struct TranscriptFold: Sendable {
         let uuid = line["uuid"] as? String ?? UUID().uuidString
         let stamp =
             (line["timestamp"] as? String).flatMap(TranscriptParser.parseTimestamp) ?? Date()
+        if let folder = line["cwd"] as? String, !folder.isEmpty { cwd = folder }
 
         openCompactionIndex = nil
         switch type {
@@ -182,7 +185,8 @@ struct TranscriptFold: Sendable {
                         guard let toolID = block["tool_use_id"] as? String else { continue }
                         resolveTool(
                             toolID, output: TranscriptParser.flatten(block["content"]),
-                            isError: block["is_error"] as? Bool == true, changed: &changed)
+                            isError: block["is_error"] as? Bool == true, at: stamp,
+                            changed: &changed)
                         attachImage(
                             toolID,
                             mime: ImageResult.mime(block: block, result: line["toolUseResult"]),
@@ -243,6 +247,7 @@ struct TranscriptFold: Sendable {
                         input: input, status: .running)
                     turn?.parts.append(.tool(call))
                     toolLocation[toolID] = (nil, (turn?.parts.count ?? 1) - 1)
+                    toolStarted[toolID] = stamp
                     markTurnChanged(&changed)
                 default:
                     break
@@ -486,14 +491,20 @@ struct TranscriptFold: Sendable {
     }
 
     private mutating func resolveTool(
-        _ toolID: String, output: String, isError: Bool, changed: inout Set<String>
+        _ toolID: String, output: String, isError: Bool, at stamp: Date,
+        changed: inout Set<String>
     ) {
         guard let location = toolLocation[toolID] else { return }
         rememberLaunchedTask(in: output, of: toolID)
+        let started = toolStarted[toolID] ?? stamp
+        let folder = cwd
         let update: (inout Message) -> Void = { message in
             guard case .tool(var call) = message.parts[location.partIndex] else { return }
             call.output = String(output.prefix(TranscriptParser.toolOutputLimit))
             call.status = isError ? .error : .completed
+            call.made = MadeMedia.files(
+                tool: call.name, input: call.input, output: output, cwd: folder, toolID: toolID,
+                from: started, to: stamp)
             message.parts[location.partIndex] = .tool(call)
         }
         if let index = location.messageIndex {
@@ -601,9 +612,16 @@ struct TranscriptFold: Sendable {
         _ toolID: String, outcome: BackgroundOutcome, changed: inout Set<String>
     ) {
         guard let location = toolLocation[toolID] else { return }
+        let started = toolStarted[toolID]
+        let folder = cwd
         let update: (inout Message) -> Void = { message in
             guard case .tool(var call) = message.parts[location.partIndex] else { return }
             call.background = outcome
+            if let started, let ended = outcome.reportedAt {
+                call.made = MadeMedia.files(
+                    tool: call.name, input: call.input, output: outcome.result ?? call.output,
+                    cwd: folder, toolID: toolID, from: started, to: ended) ?? call.made
+            }
             message.parts[location.partIndex] = .tool(call)
         }
         if let index = location.messageIndex {

@@ -132,6 +132,10 @@ struct Assembler {
     /// that lands in it, so a seam nothing follows leaves no empty bubble behind.
     private var chunkAnnounced = true
     private var tools: [String: ToolCall] = [:]
+    /// When each call began, and the folder the agent works in: what `MadeMedia` reads a call's
+    /// relative paths against and the window a file it made was written in.
+    private var toolStarted: [String: Date] = [:]
+    private var workdir: String?
     /// Task id to the id of the call that launched it, read out of launch banners. The fold keeps
     /// the same book for the same reason — see ``rememberLaunchedTask(in:of:)``.
     private var taskLaunches: [String: String] = [:]
@@ -155,6 +159,7 @@ struct Assembler {
             switch object["subtype"] as? String {
             case "init":
                 if let sid = object["session_id"] as? String { sessionID = sid }
+                if let cwd = object["cwd"] as? String, !cwd.isEmpty { workdir = cwd }
             case "status":
                 ingestCompactionStatus(object, emit: emit)
             case "compact_boundary":
@@ -434,6 +439,7 @@ struct Assembler {
                 let call = ToolCall(
                     id: id, name: block["name"] as? String ?? "tool", input: "", status: .running)
                 tools[id] = call
+                toolStarted[id] = Date()
                 segments.append(.tool(id))
                 currentBlock = (index, id)
                 blockBoundary = true
@@ -553,6 +559,13 @@ struct Assembler {
     ) {
         if var call = tools[toolID] {
             call.background = outcome
+            if let started = toolStarted[toolID] {
+                call.made =
+                    MadeMedia.files(
+                        tool: call.name, input: call.input, output: outcome.result ?? call.output,
+                        cwd: workdir, toolID: toolID, from: started,
+                        to: outcome.reportedAt ?? Date()) ?? call.made
+            }
             tools[toolID] = call
             emit(.toolUpserted(messageID: chunkID(holding: toolID), call))
         }
@@ -590,6 +603,9 @@ struct Assembler {
             // a turn read live and the same turn read back off disk say the same thing.
             call.output = String(flattened.prefix(TranscriptParser.toolOutputLimit))
             call.status = (block["is_error"] as? Bool == true) ? .error : .completed
+            call.made = MadeMedia.files(
+                tool: call.name, input: call.input, output: flattened, cwd: workdir,
+                toolID: toolID, from: toolStarted[toolID] ?? Date(), to: Date())
             tools[toolID] = call
             emit(.toolUpserted(messageID: chunkID(holding: toolID), call))
             appendImage(

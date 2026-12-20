@@ -26,6 +26,9 @@ struct ToolCall: Codable, Sendable, Equatable {
     /// own `output` is a receipt for a launch and says nothing about an ending. The harness reports
     /// the ending in its own line later, naming the call; this is that report seated back on it.
     var background: BackgroundOutcome?
+    /// The pictures, videos and songs the call wrote, proved on disk (`MadeMedia`), so a client
+    /// shows what a turn made even when the reply never names its path.
+    var made: [FileRef]?
 }
 
 /// The end of work a tool call handed to the background, as the harness reported it.
