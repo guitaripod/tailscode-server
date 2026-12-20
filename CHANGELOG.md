@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.77.0 — 2026-12-20
+
+- **A working Live Activity is pushed at most once every 30 seconds, at low priority.** Every push wakes the phone's widget extension to draw every presentation of the card again, and a busy turn pushed each change of tool at APNs' high priority: 600 card pushes and 2,806 board pushes in ten busy minutes, which kept the extension running about two hours a day and was the largest drain on the phone's battery. A push that only moves a working card or board on (its tool, its line, its steps, its pulse) now waits until 30 seconds have passed since that card's or board's last push and goes at priority 5, carrying everything that happened meanwhile, so the last of a burst is never left unsaid; the gap stays inside the 45 seconds after which a card reads as quiet. A question or an approval, and a turn going back to work after one, a start, a settle and an end go at once, as before. The same busy ten minutes is now 20 pushes for a card and 20 for a six-row board.
+
 ## 1.76.0 — 2026-12-19
 
 - `/status` says how many phones and iPads running the iOS app registered here for pushes in the last 30 days (`phones`), so a desktop app stops offering the phone app to someone who already carries it. Only the iOS app registers, so a desk never counts itself.
