@@ -7,7 +7,10 @@ struct BoardNews: Sendable {
     var environment: String
     var now: Date
     var alert: Alert?
-    var scheduled = false
+    /// Whether everything gathered is only work moving on, which waits out `progressGap`.
+    var waits = false
+    /// When the push carrying it leaves, once one is on its way.
+    var due: Date?
 
     struct Alert: Sendable {
         let sessionID: String
@@ -59,48 +62,96 @@ extension LiveActivityPusher {
 
     /// Queues a push to every board the card is a row on, with the ending's alert where the
     /// device asked for one.
-    func tellBoards(_ card: LiveActivityCard, priority: String, now: Date, alerts: Bool) {
+    func tellBoards(
+        _ card: LiveActivityCard, priority: String, now: Date, alerts: Bool, progress: Bool = false
+    ) {
         for registration in card.registrations where registration.board == true {
             let sound =
                 alerts && !quietAtDesk(registration.deviceID, now: now) ? registration.endAlert : nil
             queueBoard(
                 registration.token, environment: registration.environment, priority: priority,
-                alert: sound.map { BoardNews.Alert(sessionID: card.sessionID, sound: $0) }, now: now)
+                alert: sound.map { BoardNews.Alert(sessionID: card.sessionID, sound: $0) }, now: now,
+                progress: progress)
         }
     }
 
-    /// Gathers a burst of news for one board into one push, composed when it leaves.
+    /// Gathers a burst of news for one board into one push, composed when it leaves. Work moving on
+    /// waits `progressGap` from the board's last push, so a board of six busy rows is pushed as
+    /// seldom as a card of one; anything else leaves once the burst is gathered.
     func queueBoard(
-        _ token: String, environment: String, priority: String, alert: BoardNews.Alert?, now: Date
+        _ token: String, environment: String, priority: String, alert: BoardNews.Alert?, now: Date,
+        progress: Bool = false
     ) {
         guard transport != nil else { return }
-        var news =
-            boardQueue[token] ?? BoardNews(priority: priority, environment: environment, now: now)
+        var news = boardQueue[token] ?? {
+            var fresh = BoardNews(priority: priority, environment: environment, now: now)
+            fresh.waits = progress
+            return fresh
+        }()
+        news.waits = news.waits && progress
         if priority == "10" { news.priority = "10" }
         if let alert { news.alert = alert }
         news.environment = environment
         news.now = max(news.now, now)
-        let scheduled = news.scheduled
-        news.scheduled = true
+        let due = boardDue(token, news: news, now: now)
+        if let held = news.due, held <= due {
+            boardQueue[token] = news
+            return
+        }
+        news.due = due
         boardQueue[token] = news
-        guard !scheduled else { return }
+        let wait = due.timeIntervalSince(now)
+        guard wait > boardGather else {
+            deliverBoard(token, due: due, after: max(0, wait))
+            return
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            await self?.deliverBoard(token, due: due, after: 0)
+        }
+    }
+
+    /// When the board's news may leave: once the burst is gathered, and work moving on no sooner
+    /// than `progressGap` after the board's last push.
+    private func boardDue(_ token: String, news: BoardNews, now: Date) -> Date {
+        let gathered = now.addingTimeInterval(boardGather)
+        guard news.waits, let last = boardPushedAt[token] else { return gathered }
+        return max(gathered, last.addingTimeInterval(progressGap))
+    }
+
+    /// Sends every board whose news is due by `now`: what the clock does by itself, and what a
+    /// test does in its place.
+    func flushBoards(now: Date) {
+        for (token, news) in boardQueue {
+            guard let due = news.due, due <= now else { continue }
+            deliverBoard(token, due: due, after: 0)
+        }
+    }
+
+    /// Pushes the board after every push before it, once the burst has been gathered.
+    private func deliverBoard(_ token: String, due: Date, after gather: TimeInterval) {
         let key = "board:" + token
         let previous = deliveries[key]?.task
         let id = UUID()
-        let gather = boardGather
         let task = Task {
             await previous?.value
             if gather > 0 { try? await Task.sleep(for: .seconds(gather)) }
-            await self.flushBoard(token)
+            await self.flushBoard(token, due: due)
             if self.deliveries[key]?.id == id { self.deliveries[key] = nil }
         }
         deliveries[key] = (id, task)
     }
 
-    private func flushBoard(_ token: String) async {
-        guard let transport, let news = boardQueue.removeValue(forKey: token) else { return }
+    /// Sends the board's news as its rows stand now, dated when it leaves so it is never older than
+    /// a write the phone made meanwhile, unless that news was already sent or has been put back for
+    /// later than the push that came for it.
+    private func flushBoard(_ token: String, due: Date) async {
+        guard let transport, var news = boardQueue[token], let held = news.due, held <= due else { return }
+        boardQueue[token] = nil
+        news.now = max(news.now, held)
         let rows = rows(onBoard: token)
         guard let body = Self.boardBody(rows, news: news, ultracode: ultracode) else { return }
+        boardPushedAt[token] = body.event == "end" ? nil : news.now
         let (status, reason) = await transport.pushLiveActivity(
             body: body.data, token: token, environment: news.environment, priority: news.priority)
         boardDelivered(token: token, event: body.event, rows: rows.count, status: status, reason: reason)
@@ -311,6 +362,7 @@ extension LiveActivityPusher {
         }
         log("board \(event) push failed \(status): \(reason ?? "no reason")")
         guard status == 410 || Self.deadTokenReasons.contains(reason ?? "") else { return }
+        boardPushedAt[token] = nil
         for (id, held) in cards where held.registrations.contains(where: { $0.token == token }) {
             var card = held
             card.registrations.removeAll { $0.token == token }

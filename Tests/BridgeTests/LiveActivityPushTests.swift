@@ -259,6 +259,7 @@ struct LiveActivityPushTests {
             sessionID: "s", toolCount: 0, ending: .finished, title: "", now: start.addingTimeInterval(30))
         await pusher.noteEvent(.status("running"), sessionID: "s", now: start.addingTimeInterval(60))
         await pusher.noteEvent(running("t1"), sessionID: "s", now: start.addingTimeInterval(61))
+        await pusher.flushProgress(now: start.addingTimeInterval(90))
         await pusher.settled()
         let pushes = await recorder.pushes()
         #expect(pushes.map(\.detail) == ["approval", "finished", "thinking", "tool"])
@@ -283,11 +284,12 @@ struct LiveActivityPushTests {
         #expect(await pusher.card("s")?.tool == "Bash")
         await pusher.noteEvent(finished("t1"), sessionID: "s", now: start.addingTimeInterval(5))
         await pusher.noteEvent(finished("old"), sessionID: "s", now: start.addingTimeInterval(6))
+        await pusher.flushProgress(now: start.addingTimeInterval(31))
         await pusher.settled()
         let pushes = await recorder.pushes()
         #expect(pushes.map(\.detail) == ["tool", "thinking"])
         #expect(pushes.last?.state["lastTool"] as? String == "Bash")
-        #expect(pushes.last?.priority == "10")
+        #expect(pushes.map(\.priority) == ["5", "5"])
         #expect(await pusher.card("s")?.toolCount == 2)
     }
 

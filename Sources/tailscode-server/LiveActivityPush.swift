@@ -163,6 +163,10 @@ enum CardDetail: String, Sendable {
         }
     }
 
+    /// The turn has stopped until the person answers: the one moment a working card is news that
+    /// cannot wait for the next progress push.
+    var waitsOnPerson: Bool { self == .question || self == .approval }
+
     /// The sentence an app from before the key draws instead, in the words it used to be sent.
     func fallback(tool: String?, toolCount: Int, duration: TimeInterval) -> String {
         switch self {
@@ -376,9 +380,14 @@ actor LiveActivityPusher {
     static let lockScreen: TimeInterval = 4 * 60 * 60
     static let staleAfter: TimeInterval = 30 * 60
     static let heartbeatAfter: TimeInterval = 10 * 60
-    static let progressGap: TimeInterval = 8
-    /// The least time between two pushes that only move the card's steps, plan or question on.
-    static let briefGap: TimeInterval = 2
+    /// The least time between two pushes that only move a working card on: its tool, its line,
+    /// its steps, its pulse. Every push wakes the phone's widget extension to draw every
+    /// presentation of the card again, and a turn that pushed each change of tool kept the
+    /// extension running for hours a day, the largest drain on the phone's battery. Inside the
+    /// quiet threshold, so a card still moving never reads as quiet between two pushes, and
+    /// sent at APNs' power-considerate priority. A card that needs the person, starts, settles
+    /// or ends goes at once.
+    static let progressGap: TimeInterval = 30
     /// How long a live card may hear nothing before the phone redraws it as quiet: the Agents
     /// wall's own threshold, so a stall reads the same on the Lock Screen as on the wall.
     static let quietAfter: TimeInterval = 45
@@ -406,6 +415,12 @@ actor LiveActivityPusher {
     /// The conversations whose turn has stopped to ask the person's leave.
     private var awaitingLeave: Set<String> = []
     var deliveries: [String: (id: UUID, task: Task<Void, Never>)] = [:]
+    /// The working cards that moved on since their last push, each with the clock that pushes it
+    /// once `progressGap` has passed.
+    private var heldProgress: [String: Task<Void, Never>] = [:]
+    /// When each board was last pushed, by its token, which its next push of work moving on waits
+    /// `progressGap` from.
+    var boardPushedAt: [String: Date] = [:]
     /// Whether the latest turn this bridge started for each conversation runs at ultracode, by the
     /// chat's effort or by the word. Kept beside the cards rather than on one, because the turn
     /// starts before the phone has handed over the token of the card that will follow it.
@@ -424,6 +439,8 @@ actor LiveActivityPusher {
     var boardStarts: [String: Date] = [:]
     /// How long a board waits for the rest of a burst of news before it is pushed.
     let boardGather: TimeInterval
+    /// The least time between two pushes of a working card's or a board's work moving on.
+    let progressGap: TimeInterval
     private let desks: DeskRegistry?
     /// Each installation's wish to stay quiet at a desk and its patience, from the rules it last
     /// registered with, whether or not this bridge can start its cards.
@@ -441,12 +458,14 @@ actor LiveActivityPusher {
     init(
         transport: (any LiveActivityTransport)?, activitiesURL: URL? = nil,
         startDelay: TimeInterval = LiveActivityPusher.startDelay, desks: DeskRegistry? = nil,
-        boardGather: TimeInterval = LiveActivityPusher.boardGather
+        boardGather: TimeInterval = LiveActivityPusher.boardGather,
+        progressGap: TimeInterval = LiveActivityPusher.progressGap
     ) {
         self.transport = transport
         self.activitiesURL = activitiesURL
         self.startDelay = startDelay
         self.boardGather = boardGather
+        self.progressGap = progressGap
         self.desks = desks
         cards = Self.load(from: activitiesURL)
         starters = Self.loadStarters(from: activitiesURL.map(Self.startersURL))
@@ -607,7 +626,6 @@ actor LiveActivityPusher {
         }
         guard !card.isSettled else { return }
         let before = card.detail
-        let shapeBefore = card.brief?.shape
         var brief = card.brief ?? CardBrief()
         switch event {
         case .messageUpserted(let message):
@@ -654,16 +672,51 @@ actor LiveActivityPusher {
             return
         }
         if awaitingLeave.contains(sessionID) { card.detail = CardDetail.approval.rawValue }
-        let changed = card.detail != before
-        let since = now.timeIntervalSince(card.lastPushAt)
-        let moved = card.brief?.shape != shapeBefore && since > Self.briefGap
-        guard changed || moved || since > Self.progressGap else {
+        let urgent = card.reading.waitsOnPerson != (CardDetail(rawValue: before) ?? .thinking).waitsOnPerson
+        guard urgent || now.timeIntervalSince(card.lastPushAt) >= progressGap else {
             cards[sessionID] = card
+            holdProgress(sessionID, now: now)
             return
         }
         card.lastPushAt = now
         cards[sessionID] = card
-        push(card, event: "update", priority: changed ? "10" : "5", now: now)
+        push(card, event: "update", priority: urgent ? "10" : "5", now: now, progress: !urgent)
+    }
+
+    /// Keeps a working card's news until `progressGap` has passed since its last push, then
+    /// pushes the card as it stands by then: a burst of tools is one push, and the last of it is
+    /// never left unsaid.
+    private func holdProgress(_ sessionID: String, now: Date) {
+        guard heldProgress[sessionID] == nil, let card = cards[sessionID] else { return }
+        let wait = max(0, card.lastPushAt.addingTimeInterval(progressGap).timeIntervalSince(now))
+        heldProgress[sessionID] = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(wait))) != nil else { return }
+            await self?.progressFell(sessionID)
+        }
+    }
+
+    private func progressFell(_ sessionID: String) {
+        heldProgress[sessionID] = nil
+        if !flushProgress(sessionID, now: Date()) { holdProgress(sessionID, now: Date()) }
+    }
+
+    /// Pushes every held card whose gap has passed by `now`: what the clock does by itself, and
+    /// what a test does in its place.
+    func flushProgress(now: Date) {
+        for sessionID in Array(heldProgress.keys) {
+            guard flushProgress(sessionID, now: now) else { continue }
+            heldProgress.removeValue(forKey: sessionID)?.cancel()
+        }
+    }
+
+    /// Whether the held card was pushed, or had nothing left to push.
+    private func flushProgress(_ sessionID: String, now: Date) -> Bool {
+        guard var card = cards[sessionID], !card.isSettled, card.turnOpen else { return true }
+        guard now.timeIntervalSince(card.lastPushAt) >= progressGap else { return false }
+        card.lastPushAt = now
+        cards[sessionID] = card
+        push(card, event: "update", priority: "5", now: now, progress: true)
+        return true
     }
 
     /// A hosted agent stopped to ask the person's leave, or was answered. While it asks, the card
@@ -810,6 +863,8 @@ actor LiveActivityPusher {
                 push(refreshed, event: "update", priority: "5", now: now)
             }
         }
+        flushProgress(now: now)
+        flushBoards(now: now)
     }
 
     /// Runs `tick` for the life of the process.
@@ -1046,12 +1101,14 @@ actor LiveActivityPusher {
     /// Sends in order, one conversation at a time, to every installation following it: an update
     /// that raced ahead of the one before it would leave a phone showing the older of the two.
     /// `alerts` carries each registration's own choice of alert at the ending.
+    /// `progress` marks a push that only moves a working card on, which a board waits out.
     private func push(
         _ card: LiveActivityCard, event: String, priority: String, now: Date,
-        dismissal: Date? = nil, alerts: Bool = false
+        dismissal: Date? = nil, alerts: Bool = false, progress: Bool = false
     ) {
+        heldProgress.removeValue(forKey: card.sessionID)?.cancel()
         guard let transport, !card.registrations.isEmpty else { return }
-        tellBoards(card, priority: priority, now: now, alerts: alerts)
+        tellBoards(card, priority: priority, now: now, alerts: alerts, progress: progress)
         let ultra = ultracode[card.sessionID] == true
         var bodies: [String: Data] = [:]
         var sends: [(LiveActivityRegistration, Data)] = []

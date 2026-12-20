@@ -82,13 +82,6 @@ struct CardBrief: Codable, Sendable, Equatable {
         if tool.status == .completed { countEdit(name: name, input: input) }
     }
 
-    /// What a push tells apart from the last one: a step landing or coming back, the plan moving,
-    /// a question asked, a file changed. The pulse and the words are left out; they ride along.
-    var shape: String {
-        let marks = steps.map { "\($0.id):\($0.state)" }.joined(separator: ",")
-        return "\(marks)|\(plan?.done ?? -1)/\(plan?.total ?? -1)|\(ask ?? "")|\(files.count)"
-    }
-
     /// An answer was written or rewritten: who wrote it, and its last words.
     mutating func absorb(_ message: Message) {
         guard message.role == .assistant else { return }

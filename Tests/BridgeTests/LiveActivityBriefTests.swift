@@ -58,6 +58,7 @@ struct LiveActivityBriefTests {
         await pusher.noteEvent(
             tool("t2", "Bash", ["command": "swift test", "description": "Run tests", "timeout": 100], .running),
             sessionID: "s", now: start.addingTimeInterval(6))
+        await pusher.flushProgress(now: start.addingTimeInterval(31))
         await pusher.settled()
         let last = try #require(await recorder.bodies().last)
         let sent = brief(last)

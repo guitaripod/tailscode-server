@@ -150,6 +150,7 @@ struct LiveActivityBoardTests {
         #expect(alone["steps"] != nil)
         await pusher.register(row(), sessionID: "b", turnOpen: true)
         await pusher.noteEvent(running("t2", "Grep"), sessionID: "a", now: start.addingTimeInterval(20))
+        await pusher.flushProgress(now: start.addingTimeInterval(35))
         await pusher.settled()
         let beside = await recorder.all().last?.card("a")?["brief"] as? [String: Any] ?? [:]
         #expect(beside["steps"] == nil)
