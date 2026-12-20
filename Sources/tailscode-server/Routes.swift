@@ -881,6 +881,15 @@ func registerRoutes(
         let rangeHeader = request.headers[.range]
         let streaming = ticketed != nil || rangeHeader != nil
         if let size = FileBrowsing.readableSize(path, cap: streaming ? Int.max : 40 * 1024 * 1024) {
+            if !streaming,
+                let fit = MediaPreview.fit(request.uri.queryParameters.get("fit").map { String($0) }),
+                let preview = await MediaPreview.shared.preview(of: path, size: size, fit: fit),
+                let previewSize = FileBrowsing.readableSize(preview, cap: Int.max)
+            {
+                return fileResponse(
+                    path: preview, size: previewSize,
+                    mime: mimeType(forExtension: (preview as NSString).pathExtension))
+            }
             return fileResponse(
                 path: path, size: size,
                 mime: mimeType(forExtension: (path as NSString).pathExtension),
