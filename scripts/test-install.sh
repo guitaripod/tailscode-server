@@ -255,7 +255,8 @@ expect_has "$OUT" "Install an agent on this computer: Claude Code" "ending: a co
 expect_has "$OUT" "opencode (https://opencode.ai) or Oh My Pi" "ending: and every agent the bridge hosts is named"
 expect_has "$OUT" "What is left to do" "ending: lists what is left"
 expect_has "$OUT" "https://tailscale.com/download" "ending: says where to get Tailscale"
-expect_has "$OUT" "Then run  $STATE/bin/tailscode-server pair  to show the code your phone scans." "ending: says how to get the code once Tailscale is up"
+expect_has "$OUT" "$STATE/bin/tailscode-server pair  shows it any time." "ending: says how to get the code once Tailscale is up"
+expect_lacks "$OUT" "Waiting for Tailscale" "ending: output that is not a person's terminal is not held waiting"
 expect_has "$OUT" "installed but not started" "ending: says it did not start a service"
 expect_has "$OUT" "Password  sekret123" "ending: prints the password when the program cannot pair"
 expect_has "$OUT" "BRIDGE_PASSWORD=sekret123" "ending: prints the one line the app takes"
@@ -300,6 +301,46 @@ if [ "$(uname -s)" = Linux ]; then
   check "service: enables it and restarts it as a user service" \
     bash -c "grep -Fxq 'systemctl --user daemon-reload' '$SERVICE_LOG' && grep -Fxq 'systemctl --user enable test-bridge.service' '$SERVICE_LOG' && grep -Fxq 'systemctl --user restart test-bridge.service' '$SERVICE_LOG'"
   expect_has "$OUT" "tailscode-server is running." "ending: says running once the bridge answers"
+fi
+
+if [ "$(uname -s)" = Linux ] && command -v script >/dev/null 2>&1; then
+  fresh_home
+  shim systemctl "echo \"systemctl \$*\" >>'$SERVICE_LOG'; exit 0"
+  shim loginctl 'exit 0'
+  shim claude 'echo "{\"loggedIn\": true}"'
+  touch_pair="$STATE/pair-ok"
+  LATER="$SHIMS/tailscale-later"
+  ( sleep 4
+    mkdir -p "$STATE" && touch "$touch_pair"
+    printf '#!/bin/sh\ncase "$1" in status) exit 0;; ip) echo 100.64.0.8;; esac\n' >"$LATER.tmp"
+    chmod 755 "$LATER.tmp" && mv "$LATER.tmp" "$LATER" ) &
+  later_pid=$!
+  waiting=(env -i HOME="$HOME_DIR" USER=tester PATH="$SHIMS:$TOOLS" BRIDGE_PORT="$SERVER_PORT"
+    BRIDGE_MOVE_PATIENCE=2 BRIDGE_HEALTH_ATTEMPTS=2 BRIDGE_TAILSCALE="$LATER" BRIDGE_TAILNET_WAIT=30
+    BRIDGE_CLAUDE="$SHIMS/claude" BRIDGE_STATE_DIR="$STATE" BRIDGE_RELEASE_BASE="$SERVER/good"
+    BRIDGE_UNIT=test-bridge.service "$BASH_BIN" "$ROOT/install.sh")
+  OUT="$(script -qec "$(printf '%q ' "${waiting[@]}")" /dev/null 2>&1)" && RC=0 || RC=$?
+  wait "$later_pid" 2>/dev/null || true
+  check "tailnet wait: the install still succeeds" test "$RC" -eq 0
+  expect_has "$OUT" "Waiting for Tailscale on this computer" "tailnet wait: a person's terminal waits for Tailscale"
+  expect_has "$OUT" "Tailscale is connected." "tailnet wait: and says when it arrives"
+  check "tailnet wait: the server is started again so it lets the person's devices in" \
+    test "$(grep -c 'systemctl --user restart test-bridge.service' "$SERVICE_LOG")" -ge 2
+  expect_has "$(printf '%s' "$OUT" | sed -n '/Tailscale is connected/,$p')" "PAIRING-LINK" \
+    "tailnet wait: the code is printed once Tailscale is up"
+
+  fresh_home
+  shim systemctl "echo \"systemctl \$*\" >>'$SERVICE_LOG'; exit 0"
+  shim loginctl 'exit 0'
+  waiting=(env -i HOME="$HOME_DIR" USER=tester PATH="$SHIMS:$TOOLS" BRIDGE_PORT="$SERVER_PORT"
+    BRIDGE_MOVE_PATIENCE=2 BRIDGE_HEALTH_ATTEMPTS=2 BRIDGE_TAILSCALE="$TMP/no-tailscale" BRIDGE_TAILNET_WAIT=3
+    BRIDGE_STATE_DIR="$STATE" BRIDGE_RELEASE_BASE="$SERVER/good" BRIDGE_UNIT=test-bridge.service
+    "$BASH_BIN" "$ROOT/install.sh")
+  OUT="$(script -qec "$(printf '%q ' "${waiting[@]}")" /dev/null 2>&1)" && RC=0 || RC=$?
+  check "tailnet wait: giving up still ends the install well" test "$RC" -eq 0
+  expect_has "$OUT" "Stopped waiting for Tailscale. Once it is connected, run  $STATE/bin/tailscode-server pair  to show the code." "tailnet wait: and says how to get the code later"
+  check "tailnet wait: no restart without Tailscale" \
+    test "$(grep -c 'systemctl --user restart test-bridge.service' "$SERVICE_LOG")" -eq 1
 fi
 
 fresh_home

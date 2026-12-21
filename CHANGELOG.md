@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A computer installed without Tailscale shows the code to scan the moment Tailscale is connected.** The installer used to end with an address and a password and ask the person to install Tailscale and then run `pair` themselves. On a person's terminal it now waits up to fifteen minutes for Tailscale to come up, starts the server again when Tailscale was not on the computer at all (a server started without it cannot vouch for the person's own devices, and would turn away the phone the code lets in), and prints the code. Linux is told the one line that installs Tailscale and a Mac where to get the app. Output that is not a terminal ends as before; `BRIDGE_TAILNET_WAIT` sets the wait in seconds, 0 for none.
+
 ## 1.79.0 — 2026-12-20
 
 - **The bridge's media caches stay small however long it runs.** Picture previews and the copies converted for Apple's players were pruned once when the bridge started, and a bridge runs for weeks. Each folder is now pruned at most once an hour as it is written to: copies nobody asked for in a week go, then the least recently asked for until previews hold at most 256 MB and converted copies 2 GB.

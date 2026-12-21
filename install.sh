@@ -651,6 +651,8 @@ kickstart_service() {
 }
 
 TAILSCALE=""
+TAILNET_UP=""
+TAILSCALE_WAS_MISSING=""
 find_tailscale() {
   local candidate
   if [ -n "${BRIDGE_TAILSCALE:-}" ]; then
@@ -672,12 +674,14 @@ preflight_tailscale() {
   local output="" status=0
   if ! find_tailscale; then
     say "  Tailscale: not installed"
-    add_left "Install Tailscale on this computer and on your phone (https://tailscale.com/download) and sign in to both with the same account. Until then the bridge works on this computer and on your home network only. Then run  @PAIR@  to show the code your phone scans."
+    TAILSCALE_WAS_MISSING="1"
+    add_left "Install Tailscale on this computer ($(tailscale_install_hint)) and on your phone (https://tailscale.com/download), and sign in to both with the same account. Until then the bridge works on this computer and on your home network only. The code your phone scans appears here once Tailscale is connected, and  @PAIR@  shows it any time."
     return 0
   fi
   output="$(bounded 10 "$TAILSCALE" status 2>&1 </dev/null)" || status=$?
   if [ "$status" -eq 0 ]; then
     say "  Tailscale: connected"
+    TAILNET_UP="1"
     return 0
   fi
   case "$output" in
@@ -691,6 +695,58 @@ preflight_tailscale() {
       say "  Tailscale: installed, but not running"
       add_left "Start Tailscale: open the Tailscale app, or on Linux run  sudo systemctl enable --now tailscaled  and then  sudo tailscale up. Until then the bridge works on this computer and on your home network only. Then run  @PAIR@  to show the code your phone scans." ;;
   esac
+}
+
+# How Tailscale gets onto this computer, as one thing to do: its own install line on Linux, which
+# asks for the password sudo wants and nothing else, and the app on a Mac.
+tailscale_install_hint() {
+  if [ "$(uname -s)" = "Darwin" ]; then
+    printf 'get the app from https://tailscale.com/download/mac'
+  else
+    printf 'run  curl -fsSL https://tailscale.com/install.sh | sh  and then  sudo tailscale up'
+  fi
+}
+
+# This computer's address on the tailnet, found afresh each time because Tailscale may have been
+# installed since the last look.
+tailnet_address() {
+  local address=""
+  find_tailscale || return 1
+  address="$(bounded 5 "$TAILSCALE" ip -4 2>/dev/null </dev/null | head -1 || true)"
+  case "$address" in 100.*) printf '%s' "$address" ;; *) return 1 ;; esac
+}
+
+# A server that started on a computer with no Tailscale on it has no one to ask who a tailnet device
+# is, so it would turn away the phone the new code lets in without a password. Started again, it
+# finds Tailscale and lets the person's own devices in.
+readmit_tailnet() {
+  [ -n "$TAILSCALE_WAS_MISSING" ] || return 0
+  restart_service
+  wait_for_health || true
+}
+
+# Tailscale was not connected when this run looked, so the code a phone scans was the one thing it
+# could not print. On a person's terminal it waits for Tailscale to come up and prints the code
+# then, rather than leaving them to find the pair command. Anything that is not a person's terminal
+# (a pipe, the app's own update) gets the install's usual end at once.
+await_tailnet_then_pair() {
+  local waited=0 limit="${BRIDGE_TAILNET_WAIT:-900}"
+  [ -z "$TAILNET_UP" ] && [ -z "$NO_SERVICE" ] && [ -t 1 ] || return 0
+  case "$limit" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$limit" -gt 0 ] || return 0
+  printf '\nWaiting for Tailscale on this computer. The code your phone scans appears here once it is connected.\n'
+  printf 'Press Ctrl-C to stop waiting; %s pair shows the code any time.\n' "$BIN"
+  while [ "$waited" -lt "$limit" ]; do
+    if tailnet_address >/dev/null; then
+      printf '\nTailscale is connected.\n'
+      readmit_tailnet
+      print_pairing
+      return 0
+    fi
+    sleep 3
+    waited=$(( waited + 3 ))
+  done
+  printf '\nStopped waiting for Tailscale. Once it is connected, run  %s pair  to show the code.\n' "$BIN"
 }
 
 # The agents the bridge hosts besides Claude Code that are on this computer, as a person reads
@@ -944,3 +1000,4 @@ if [ -z "$NO_SERVICE" ]; then
 fi
 await_move
 report
+await_tailnet_then_pair
