@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.80.0 — 2026-12-21
 
+- **A local model known by a codename says whose model it is.** `/agents/models` now carries `family` on a model a local server on the machine runs and describes, the first field of a llama-swap description such as `Qwen4-35B-A3B-Optimus-Crime · qwengine · NVFP4`, so Tailscode shows Qwen's face for a Qwen fine-tune called Optimus Crime instead of only the agent's. Local servers are read for every catalog, not only for an agent pointed at one, at most once a minute.
 - **A computer installed without Tailscale shows the code to scan the moment Tailscale is connected.** The installer used to end with an address and a password and ask the person to install Tailscale and then run `pair` themselves. On a person's terminal it now waits up to fifteen minutes for Tailscale to come up, starts the server again when Tailscale was not on the computer at all (a server started without it cannot vouch for the person's own devices, and would turn away the phone the code lets in), and prints the code. Linux is told the one line that installs Tailscale and a Mac where to get the app. Output that is not a terminal ends as before; `BRIDGE_TAILNET_WAIT` sets the wait in seconds, 0 for none.
 
 ## 1.79.0 — 2026-12-20
