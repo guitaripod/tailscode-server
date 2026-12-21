@@ -99,8 +99,8 @@ A server whose `/status` says `tail: 1` answers part of a conversation two ways.
   `through` or a rewritten id missing from its copy drops the copy and reads again without a tag.
 - **The end.** `GET /sessions/:id?last=N` answers with the newest messages, at most N (200 at most)
   and about 256 KB, but always back to the person's latest prompt. It carries no tag, no `goal`, and
-  stands only until the whole has been read: words a terminal added to a stored conversation may be
-  missing from it.
+  stands only until the whole has been read: a message a terminal added to a stored conversation may
+  wear another id in it, or be missing when the turn it is in is larger than 8 MB.
 
 An older server ignores both and answers in full.
 

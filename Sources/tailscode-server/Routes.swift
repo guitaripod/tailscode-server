@@ -94,13 +94,6 @@ private func sessionResponse(_ session: Session, request: Request, answers: Answ
     return Response(status: status, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: data)))
 }
 
-/// The whole of a conversation always reads what its transcript holds beyond the store; its end
-/// does only when that is quick.
-private func readsTranscript(for last: Int?, of claudeID: String, in index: TranscriptIndex) async -> Bool {
-    if last == nil { return true }
-    return await index.holdsFold(of: claudeID)
-}
-
 private func takesTranscriptDelta(_ request: Request) -> Bool {
     request.headers[HTTPField.Name("A-IM")!]?.split(separator: ",")
         .contains { $0.trimmingCharacters(in: .whitespaces) == transcriptDeltaManipulation } == true
@@ -842,12 +835,12 @@ func registerRoutes(
                 session.messages.append(contentsOf: turnSoFar.filter { !held.contains($0.id) })
             } else if let claudeID = session.claudeSessionID,
                 await !store.hasRunnerTurnInFlight(claudeSessionID: claudeID),
-                await readsTranscript(for: last, of: claudeID, in: index),
                 let said = await index.lastSaid(claudeID, after: session.updatedAt.addingTimeInterval(2)),
-                let fresh = await index.session(claudeID)
+                let fresh = last == nil
+                    ? await index.session(claudeID)?.messages : await index.end(of: claudeID)
             {
                 session.messages = SessionStore.named(
-                    fresh.messages, asPublishedIn: session.messages)
+                    fresh, asPublishedIn: last == nil ? session.messages : Array(session.messages.suffix(fresh.count)))
                 session.updatedAt = said
             }
             // A session with no linked transcript — every fresh chat before its first turn — has

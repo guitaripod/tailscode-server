@@ -161,6 +161,26 @@ private struct Transcript {
         #expect(end.count >= 10 && end.count < whole.count)
         #expect(end == Array(whole.suffix(end.count)))
     }
+
+    @Test func theEndOfATranscriptIsReadWithoutFoldingUnlessItIsShort() async throws {
+        var transcript = try Transcript()
+        try transcript.prompt("one")
+        try transcript.answer("two")
+        #expect(await transcript.index().end(of: transcript.id)?.count == 2)
+
+        for turn in 0..<30 {
+            try transcript.prompt("prompt \(turn)")
+            try transcript.answer(String(repeating: "z", count: 100_000))
+        }
+        let index = transcript.index()
+        let end = try #require(await index.end(of: transcript.id))
+        #expect(end.count >= 10 && end.count < 62)
+        #expect(end.last?.id == transcript.folded.snapshot.last?.id)
+
+        try transcript.prompt("one enormous turn")
+        for _ in 0..<9 { try transcript.answer(String(repeating: "y", count: 1 << 20)) }
+        #expect(await index.end(of: transcript.id) == nil)
+    }
 }
 
 @Suite struct HubFeedTests {

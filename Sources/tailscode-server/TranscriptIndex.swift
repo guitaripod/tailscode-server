@@ -1058,12 +1058,14 @@ actor TranscriptIndex {
         return said
     }
 
-    /// Whether reading this conversation's transcript costs only what was appended to it. The end of
-    /// a stored conversation is asked for because it is quick, so words its transcript alone holds
-    /// are left to the read of the whole when the transcript would have to be folded from its
-    /// beginning: hundreds of megabytes took four seconds to answer thirty messages.
-    func holdsFold(of id: String) -> Bool {
-        path(for: id).map { folds[$0] != nil } ?? false
+    /// The end of a stored conversation as its transcript has it, for words the store never heard:
+    /// off the end of the file unless the whole is short or already in memory. Nil when that end is
+    /// one enormous turn, which only folding hundreds of megabytes would answer; the store's own end
+    /// then stands until the read of the whole.
+    func end(of id: String) async -> [Message]? {
+        guard let path = path(for: id), let size = Self.statSize(path) else { return nil }
+        if folds[path] != nil || size <= Self.tailWindows[0] { return await session(id)?.messages }
+        return await recentSession(id)?.messages
     }
 
     /// Serialized per path by chaining onto the previous advance — never by
