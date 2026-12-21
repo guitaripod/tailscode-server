@@ -37,6 +37,7 @@ actor TranscriptWatcher {
 
     private nonisolated func tail(sessionID: String, transcriptID: String, path: String) async {
         let caster = await store.broadcaster(for: sessionID)
+        guard caster.hasSubscribers else { return }
         var fold: TranscriptFold
         var offset: Int
         if let primed = await index.foldHandoff(atPath: path) {

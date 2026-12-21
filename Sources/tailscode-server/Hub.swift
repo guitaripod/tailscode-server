@@ -260,20 +260,24 @@ actor ObserverLoop {
         for (claudeID, path) in paths {
             let size = TranscriptIndex.statSize(path)
             guard let size, size != lastSizes[path] else { continue }
+            let known = lastSizes[path] ?? 0
             lastSizes[path] = size
             let sessionID = await store.sessionID(forClaudeID: claudeID) ?? claudeID
-            if await store.hasRunnerTurnInFlight(claudeSessionID: claudeID) {
-                suppressedUntil[path] = Date().addingTimeInterval(Self.runnerGrace)
-                _ = await index.advanceReportingChanges(atPath: path)
-                continue
-            }
-            guard let advance = await index.advanceReportingChanges(atPath: path) else { continue }
-            if let goal = advance.goal, lastGoals[path] != .some(goal) {
+            if let goal = await index.goal(atPath: path), lastGoals[path] != .some(goal) {
                 lastGoals[path] = goal
                 await hub.publish(.session(id: sessionID, event: .goal(goal)))
             }
+            if await store.hasRunnerTurnInFlight(claudeSessionID: claudeID) {
+                suppressedUntil[path] = Date().addingTimeInterval(Self.runnerGrace)
+                continue
+            }
             if Date() < suppressedUntil[path] ?? .distantPast { continue }
-            guard !advance.changed.isEmpty else { continue }
+            guard
+                let advance = await index.advanceReportingChanges(
+                    atPath: path, since: size < known ? 0 : known),
+                !advance.changed.isEmpty
+            else { continue }
+            _ = await store.open(sessionID)
             let published = await store.namedAsPublished(advance.messages, in: sessionID)
             for (index, message) in advance.messages.enumerated()
             where advance.changed.contains(message.id) {

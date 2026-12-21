@@ -38,8 +38,23 @@ actor TranscriptIndex {
         var fold: TranscriptFold
         var offset: Int
         var includeSidechain: Bool
-        /// What the most recent advance changed — consumed by the observer, empty on no growth.
-        var lastChanged: Set<String> = []
+        /// Which messages each advance changed and how far into the file it had read by then. Any
+        /// reader may advance a fold, so the observer asks what changed past the byte it last saw
+        /// rather than what the last advance changed, which another reader's advance would hide.
+        private(set) var changes: [(end: Int, ids: Set<String>)] = []
+        private static let changesKept = 256
+
+        mutating func note(_ ids: Set<String>) {
+            guard !ids.isEmpty else { return }
+            changes.append((offset, ids))
+            if changes.count > Self.changesKept { changes.removeFirst(changes.count - Self.changesKept) }
+        }
+
+        func changed(since known: Int) -> Set<String> {
+            changes.reduce(into: []) { all, change in
+                if change.end > known { all.formUnion(change.ids) }
+            }
+        }
     }
 
     private let root: URL
@@ -51,6 +66,8 @@ actor TranscriptIndex {
     private var foldTouchedAt: [String: ContinuousClock.Instant] = [:]
     private var foldTasks: [String: Task<FoldState?, Never>] = [:]
     private static let foldCacheLimit = 24
+    private var goalReads: [String: GoalRead] = [:]
+    private var goalTasks: [String: Task<GoalRead, Never>] = [:]
     private var lastScanAt: ContinuousClock.Instant?
     private static let scanDebounce: Duration = .seconds(2)
 
@@ -926,6 +943,46 @@ actor TranscriptIndex {
             pendingFork: nil)
     }
 
+    /// The end of a conversation this machine holds only as a transcript, read off the end of the
+    /// file: from the first prompt in the last megabytes on, wearing the ids the whole fold gives
+    /// the same messages. Nil when the transcript is short, already folded, or one enormous turn,
+    /// in all of which reading it whole is the way.
+    func recentSession(_ id: String) async -> Session? {
+        guard let path = path(for: id), folds[path] == nil, let entry = cache[path]?.entry,
+            let size = Self.statSize(path), size > Self.tailWindows[0]
+        else { return nil }
+        let messages = await Task.detached(priority: .userInitiated) {
+            Self.recentMessages(atPath: path, size: size, sessionID: id)
+        }.value
+        guard let messages else { return nil }
+        return Session(
+            id: entry.id, title: entry.title, directory: entry.directory, claudeSessionID: entry.id,
+            model: entry.model ?? defaults.model(), effort: entry.effort ?? "",
+            createdAt: entry.createdAt, updatedAt: entry.updatedAt, messages: messages)
+    }
+
+    static let tailWindows = [1 << 20, 8 << 20]
+
+    nonisolated static func recentMessages(atPath path: String, size: Int, sessionID: String) -> [Message]? {
+        for window in tailWindows where window < size {
+            guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+            defer { try? handle.close() }
+            guard (try? handle.seek(toOffset: UInt64(size - window))) != nil,
+                let data = try? handle.read(upToCount: window),
+                let cut = data.firstIndex(of: 0x0A)
+            else { return nil }
+            var fold = TranscriptFold(sessionID: sessionID)
+            _ = fold.consume(Data(data[data.index(after: cut)...]))
+            let messages = fold.snapshot
+            if let prompt = messages.firstIndex(where: { $0.role == .user && $0.notice == nil }),
+                messages.count - prompt >= 2
+            {
+                return Array(messages[prompt...])
+            }
+        }
+        return nil
+    }
+
     /// Messages folded from a transcript, served from a per-path incremental cache: the fold
     /// state persists between calls and only appended bytes are read and parsed. The read+parse
     /// runs off the actor, so a large first parse never blocks other index consumers.
@@ -945,41 +1002,92 @@ actor TranscriptIndex {
         return pathByID
     }
 
-    /// Advances the fold over appended bytes and reports exactly which messages they changed,
-    /// so the observer publishes precise upserts instead of re-sending a transcript.
-    func advanceReportingChanges(atPath path: String)
-        async -> (messages: [Message], changed: Set<String>, goal: GoalStatus?)?
+    /// Advances the fold over appended bytes and reports exactly which messages the bytes past
+    /// `known` changed, so the observer publishes precise upserts instead of re-sending a
+    /// transcript. A transcript nothing has read lately is folded from its beginning to get
+    /// there, and what lies before `known` is history every client already has: reported as
+    /// changed, one line typed into an old chat sent the whole conversation to every open app.
+    func advanceReportingChanges(atPath path: String, since known: Int = 0)
+        async -> (messages: [Message], changed: Set<String>)?
     {
-        guard let state = await advanceFold(atPath: path, includeSidechain: false) else {
-            return nil
-        }
-        return (state.fold.snapshot, state.lastChanged, state.fold.goal)
+        guard let state = await advanceFold(atPath: path, includeSidechain: false, known: known)
+        else { return nil }
+        return (state.fold.snapshot, state.changed(since: known))
     }
 
-    /// The session's current `/goal`, read from the same incremental fold that serves its messages.
+    /// The session's current `/goal`, without folding its transcript (see ``GoalRead``).
     func goal(for id: String) async -> GoalStatus? {
         if pathByID[id] == nil { scan() }
         guard let path = pathByID[id] else { return nil }
-        return await advanceFold(atPath: path, includeSidechain: false)?.fold.goal
+        return await goal(atPath: path)
+    }
+
+    /// Reads of one transcript wait for the one before them, so a burst of them searches a long
+    /// file once.
+    func goal(atPath path: String) async -> GoalStatus? {
+        let previous = goalTasks[path]
+        let task = Task<GoalRead, Never> { [weak self] in
+            _ = await previous?.value
+            return await self?.advanceGoal(atPath: path) ?? GoalRead()
+        }
+        goalTasks[path] = task
+        return await task.value.goal
+    }
+
+    private func advanceGoal(atPath path: String) async -> GoalRead {
+        let prior = goalReads[path] ?? GoalRead()
+        guard Self.statSize(path) != prior.offset else { return prior }
+        let read = await Task.detached(priority: .userInitiated) {
+            var next = prior
+            next.advance(atPath: path)
+            return next
+        }.value
+        goalReads[path] = read
+        return read
+    }
+
+    /// When the conversation last said something, if that is later than `date`: what a stored
+    /// conversation asks before reading its transcript again. The file's own date is asked first
+    /// because it is one `stat`, and never believed alone: a process leaving the session writes
+    /// its bookkeeping half an hour after the last word, and taking that for a newer conversation
+    /// re-read the whole transcript on every open.
+    func lastSaid(_ id: String, after date: Date) -> Date? {
+        guard let path = path(for: id), let written = Self.statMtime(path), written > date,
+            let said = TranscriptParser.lastContentDate(atPath: path), said > date
+        else { return nil }
+        return said
+    }
+
+    /// Whether reading this conversation's transcript costs only what was appended to it. The end of
+    /// a stored conversation is asked for because it is quick, so words its transcript alone holds
+    /// are left to the read of the whole when the transcript would have to be folded from its
+    /// beginning: hundreds of megabytes took four seconds to answer thirty messages.
+    func holdsFold(of id: String) -> Bool {
+        path(for: id).map { folds[$0] != nil } ?? false
     }
 
     /// Serialized per path by chaining onto the previous advance — never by
     /// polling a shared slot, which can livelock the actor when a waiter
     /// re-checks faster than the owner's continuation clears it.
-    private func advanceFold(atPath path: String, includeSidechain: Bool) async -> FoldState? {
+    private func advanceFold(
+        atPath path: String, includeSidechain: Bool, known: Int = 0
+    ) async -> FoldState? {
         let previous = foldTasks[path]
         let task = Task<FoldState?, Never> { [weak self] in
             _ = await previous?.value
-            return await self?.performAdvance(path: path, includeSidechain: includeSidechain)
+            return await self?.performAdvance(
+                path: path, includeSidechain: includeSidechain, known: known)
         }
         foldTasks[path] = task
         return await task.value
     }
 
-    private func performAdvance(path: String, includeSidechain: Bool) async -> FoldState? {
+    private func performAdvance(
+        path: String, includeSidechain: Bool, known: Int
+    ) async -> FoldState? {
         let prior = folds[path].flatMap { $0.includeSidechain == includeSidechain ? $0 : nil }
         let parse = Task.detached(priority: .userInitiated) {
-            Self.advance(prior, path: path, includeSidechain: includeSidechain)
+            Self.advance(prior, path: path, includeSidechain: includeSidechain, known: known)
         }
         let state = await parse.value
         if let state {
@@ -992,7 +1100,7 @@ actor TranscriptIndex {
     }
 
     private nonisolated static func advance(
-        _ prior: FoldState?, path: String, includeSidechain: Bool
+        _ prior: FoldState?, path: String, includeSidechain: Bool, known: Int
     ) -> FoldState? {
         guard let size = statSize(path) else { return nil }
         let session = sessionID(forTranscriptPath: path)
@@ -1008,13 +1116,11 @@ actor TranscriptIndex {
                 offset: 0,
                 includeSidechain: includeSidechain)
         }
-        guard size > state.offset else {
-            state.lastChanged = []
-            return state
+        for end in [min(known, size), size] where end > state.offset {
+            let advanced = state.fold.consume(path: path, from: state.offset, upTo: end)
+            state.offset += advanced.read
+            state.note(advanced.changed)
         }
-        let advanced = state.fold.consume(path: path, from: state.offset, upTo: size)
-        state.lastChanged = advanced.changed
-        state.offset += advanced.read
         return state
     }
 
@@ -1113,6 +1219,8 @@ actor TranscriptIndex {
             if let id = cache[stale]?.entry?.id { pathByID[id] = nil }
             cache[stale] = nil
             sidecarProbes[stale] = nil
+            goalReads[stale] = nil
+            goalTasks[stale] = nil
         }
         pruneParseCaches()
     }
