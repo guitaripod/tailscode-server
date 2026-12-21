@@ -110,6 +110,22 @@ actor Hub {
     }
 }
 
+/// The one way into the hub for events told by code that cannot wait for it. Each event used to be
+/// handed over in a task of its own, and tasks reach an actor in whatever order the scheduler runs
+/// them: on a busy machine two pieces of one sentence could be numbered the wrong way round, and
+/// every client then wrote the answer down scrambled until its next read.
+struct HubFeed: Sendable {
+    private let continuation: AsyncStream<HubEvent>.Continuation
+
+    init(into hub: Hub) {
+        let (stream, continuation) = AsyncStream.makeStream(of: HubEvent.self)
+        self.continuation = continuation
+        Task { for await event in stream { await hub.publish(event) } }
+    }
+
+    func publish(_ event: HubEvent) { continuation.yield(event) }
+}
+
 /// Watching is a property of the machine, not of a subscriber. Every second this loop compares
 /// each session's summary against what it last published and pushes the difference; every
 /// transcript that grew is folded forward and its changed messages published — whether or not a

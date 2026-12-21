@@ -203,9 +203,8 @@ let index = TranscriptIndex(
 let watcher = TranscriptWatcher(index: index, store: store)
 let hub = Hub()
 await store.attach(index: index)
-await store.installHubTap { id, event in
-    Task { await hub.publish(.session(id: id, event: event)) }
-}
+let hubFeed = HubFeed(into: hub)
+await store.installHubTap { id, event in hubFeed.publish(.session(id: id, event: event)) }
 let observer = ObserverLoop(index: index, store: store, hub: hub)
 Task { await observer.run() }
 Task { await hub.runHeartbeats() }
