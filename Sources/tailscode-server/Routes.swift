@@ -63,6 +63,57 @@ private func validatedJSONResponse<T: Encodable>(_ value: T, request: Request) -
     }
 }
 
+/// How a client says it can put a difference together (RFC 3229): it names this manipulation in
+/// `A-IM`, and an answer made with it is `226 IM Used`. An app that never says so is answered whole.
+let transcriptDeltaManipulation = "tailscode-messages"
+
+/// A conversation for a client that may already hold it: nothing when it has not moved, what
+/// changed when the client can take that and its copy is still remembered (``AnswerLedger``), and
+/// otherwise the whole of it.
+private func sessionResponse(_ session: Session, request: Request, answers: AnswerLedger) -> Response {
+    guard let answer = try? answers.answer(for: session) else { return jsonResponse(session) }
+    var headers = HTTPFields()
+    headers[.cacheControl] = "no-cache"
+    headers[.eTag] = answer.tag
+    var served = session
+    var status = HTTPResponse.Status.ok
+    if let held = request.headers[.ifNoneMatch] {
+        if Validation.matches(held, answer.tag) {
+            return Response(status: .notModified, headers: headers)
+        }
+        if takesTranscriptDelta(request),
+            let partial = answers.difference(of: session, answer, ifNoneMatch: held)
+        {
+            served = partial
+            status = .init(code: 226, reasonPhrase: "IM Used")
+            headers[HTTPField.Name("IM")!] = transcriptDeltaManipulation
+        }
+    }
+    guard let data = try? JSONCoding.encoder.encode(served) else { return jsonResponse(session) }
+    headers[.contentType] = "application/json"
+    return Response(status: status, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: data)))
+}
+
+/// The whole of a conversation always reads what its transcript holds beyond the store; its end
+/// does only when that is quick.
+private func readsTranscript(for last: Int?, of claudeID: String, in index: TranscriptIndex) async -> Bool {
+    if last == nil { return true }
+    return await index.holdsFold(of: claudeID)
+}
+
+private func takesTranscriptDelta(_ request: Request) -> Bool {
+    request.headers[HTTPField.Name("A-IM")!]?.split(separator: ",")
+        .contains { $0.trimmingCharacters(in: .whitespaces) == transcriptDeltaManipulation } == true
+}
+
+/// The end of a conversation, untagged: it stands for a moment, until the read of the whole lands.
+private func tailResponse(_ session: Session, last: Int) -> Response {
+    var served = session
+    let start = TranscriptTail.start(in: session.messages, count: min(last, TranscriptTail.most))
+    served.messages = Array(session.messages[start...])
+    return jsonResponse(served)
+}
+
 /// A prompt the bridge accepted, and whether it is running now or waiting behind a turn already
 /// in flight — a client that sent it while another client's turn was running needs to be able to
 /// say so rather than showing it as sent-and-ignored.
@@ -244,6 +295,10 @@ struct BridgeStatus: Encodable {
     /// its agent's chats are here, and hands its password to a device that proves it held a
     /// former server's (`POST /pairing/former`).
     var formerServers = 1
+    /// Protocol version of the partial session reads: `GET /sessions/:id?last=N` answers the end
+    /// of a conversation, and a read that names `A-IM: tailscode-messages` beside the tag of the
+    /// copy it holds is answered with what changed since (`226`).
+    var tail = 1
     /// Whether Claude Code is on this machine. Where it is not, `model` names what the first
     /// ready agent runs, and a client offers none of Claude's models and asks for no sign-in.
     /// A bridge that does not say is one that takes Claude Code to be there.
@@ -271,7 +326,7 @@ func registerRoutes(
     watcher: TranscriptWatcher, updater: UpdateService, auth: AuthService,
     permissions: MachinePermissionService, hub: Hub,
     observer: ObserverLoop, defaults: MachineDefaults, hasAuth: Bool, projectsDir: String,
-    tickets: FileTickets, edits: EditLedger? = nil, conversations: AgentConversations? = nil,
+    tickets: FileTickets, answers: AnswerLedger = AnswerLedger(), edits: EditLedger? = nil, conversations: AgentConversations? = nil,
     agents: AgentService, waitMax: TimeInterval = 10800,
     peerCards: (@Sendable (String) async -> [SubagentSummary])? = nil,
     peerSteps: (@Sendable (String, String) async -> [Message]?)? = nil
@@ -753,9 +808,13 @@ func registerRoutes(
 
     router.get("sessions/:id") { request, context in
         let id = context.parameters.get("id") ?? ""
-        if let stored = await store.get(id) {
-            var session = showsAgentSessions(request) ? await caughtUp(stored) : stored
-            await store.backfillChaptersIfNeeded(id)
+        let last = request.uri.queryParameters.get("last").flatMap { Int($0) }.map { max(1, $0) }
+        if let stored = await store.open(id) {
+            var session = stored
+            if last == nil {
+                if showsAgentSessions(request) { session = await caughtUp(stored) }
+                await store.backfillChaptersIfNeeded(id)
+            }
             let live = await liveness(of: session)
             session.active = live.active
             session.turnOpen = live.turnOpen
@@ -783,13 +842,13 @@ func registerRoutes(
                 session.messages.append(contentsOf: turnSoFar.filter { !held.contains($0.id) })
             } else if let claudeID = session.claudeSessionID,
                 await !store.hasRunnerTurnInFlight(claudeSessionID: claudeID),
-                let transcriptDate = await index.updatedAt(for: claudeID),
-                transcriptDate > session.updatedAt.addingTimeInterval(2),
+                await readsTranscript(for: last, of: claudeID, in: index),
+                let said = await index.lastSaid(claudeID, after: session.updatedAt.addingTimeInterval(2)),
                 let fresh = await index.session(claudeID)
             {
                 session.messages = SessionStore.named(
                     fresh.messages, asPublishedIn: session.messages)
-                session.updatedAt = transcriptDate
+                session.updatedAt = said
             }
             // A session with no linked transcript — every fresh chat before its first turn — has
             // nothing the index could say about it: the store id is minted here and the CLI mints
@@ -801,9 +860,16 @@ func registerRoutes(
                     session.effort = SessionStore.reconciledEffort(
                         stored: session.effort, observed: observed.effort)
                 }
-                session.goal = await index.goal(for: claudeID)
+                if last == nil { session.goal = await index.goal(for: claudeID) }
             }
-            return validatedJSONResponse(session, request: request)
+            if let last { return tailResponse(session, last: last) }
+            return sessionResponse(session, request: request, answers: answers)
+        }
+        if let last, var end = await index.recentSession(id) {
+            let open = await index.hasOpenTurn(id)
+            end.active = open
+            end.turnOpen = open
+            return tailResponse(end, last: last)
         }
         if var discovered = await index.session(id) {
             discovered.goal = await index.goal(for: id)
@@ -815,14 +881,16 @@ func registerRoutes(
                 discovered.active = open
                 discovered.turnOpen = open
             }
-            return validatedJSONResponse(discovered, request: request)
+            if let last { return tailResponse(discovered, last: last) }
+            return sessionResponse(discovered, request: request, answers: answers)
         }
         if showsAgentSessions(request), var found = await conversations?.conversation(id) {
             await conversations?.noteInterest()
             found.active = false
             found.turnOpen = false
             if await store.canRevert(found) { found.canRevert = true }
-            return validatedJSONResponse(found, request: request)
+            if let last { return tailResponse(found, last: last) }
+            return sessionResponse(found, request: request, answers: answers)
         }
         return jsonResponse(["error": "not found"], status: .notFound)
     }
@@ -1387,6 +1455,7 @@ func registerRoutes(
             return jsonResponse(["error": "bad request"], status: .badRequest)
         }
         await adoptIfNeeded(id)
+        _ = await store.open(id)
         body.model = await store.agentModel(body.model, in: id)
         let claudeID = (await store.record(id))?.claudeSessionID ?? id
         if await !store.recentRunnerActivity(claudeSessionID: claudeID, within: 45),

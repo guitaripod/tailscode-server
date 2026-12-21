@@ -322,6 +322,9 @@ struct Session: Codable, Sendable, Equatable {
     /// Stamped when a session is served, never stored: the conversation's agent can wind it
     /// back, so a client offers that on the person's messages. Absent where it cannot.
     var canRevert: Bool? = nil
+    /// Stamped when a session is served, never stored: ``messages`` holds only what the client's
+    /// own copy lacks (`226`, see ``AnswerLedger``).
+    var delta: TranscriptDelta? = nil
 
     var summary: SessionSummary {
         SessionSummary(

@@ -23,8 +23,9 @@ enum Validation {
     }
 
     /// Ninety-six bits of the digest, quoted as a strong validator.
-    static func tag(of body: Data) -> String {
-        let digest = SHA256.hash(data: body)
+    static func tag(of body: Data) -> String { tag(digest: SHA256.hash(data: body)) }
+
+    static func tag(digest: SHA256.Digest) -> String {
         let hex = digest.prefix(12).map { byte in
             let text = String(byte, radix: 16)
             return byte < 16 ? "0" + text : text

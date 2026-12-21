@@ -12,7 +12,7 @@ identity when the gate is on — see Security.
 |---|---|---|---|
 | GET | `/health` | — | `ok` |
 | GET | `/recovery` | — | How the server is keeping itself answering ([recovery.md](recovery.md)): `apart` (whether it stands in a control group of its own), `limits` (`memoryHigh`, `memoryMax`, `swapMax` in bytes, absent for none; `cpu`), `watchdog` (`state` of `well`, `ailing` or `off`, `detail`, `limit`), `machineStall` and `workStall` (percent of the last ten seconds spent waiting for memory), `work` (each chat's processes: `label`, which is the chat's id, `resident`, `swapped`, `processes`, `abandonedFor`), and `events` (what it ended: `at`, `kind` of `ended`, `abandoned`, `not-ours` or `out-of-memory`, `label`, `bytes`, `processes`, the two stalls). Keys are added to and never renamed |
-| GET | `/status` | — | `{"agent": "claude", "model": …, "version": …, "authenticated": bool, "access": {…}, "proto": 2, "epoch": …, "turnWait": 2, "marks": 1, "queue": 1, "agents": 1, "agentSessions": 1, "permissions": 1, "schedules": 1, "detail": 1, "chapters": 1, "claudeInstalled": true}` — `proto`/`epoch` announce the sequenced `/stream` protocol, `turnWait` the protocol version of `/sessions/:id/wait` (`2` holds an `until=settled` wait until the work is over), `marks` that conversations carry `saved`/`pinned`/`archived`/`readAt`, `queue` that this bridge holds the shared queue (see Shared queue), `agents` that it hosts ACP agents (see Other agents), `agentSessions` that it lists the conversations those agents hold themselves to an app that asks (see Other agents), `permissions` that it holds what an agent asks leave for on a card for an app that shows one (see Other agents), `schedules` that it keeps schedules (see Schedules), `detail` that the session read answers the goal, cut-off turn and provider wait whole, `chapters` that it serves a conversation's chapters (see Chapters), `access` which door let the request in, and `claudeInstalled` whether Claude Code is on this machine: where it is not, `model` is what the first ready agent runs (`<agent>/<model>`), a chat that names no model starts there, and an app offers none of Claude's models and asks for no sign-in |
+| GET | `/status` | — | `{"agent": "claude", "model": …, "version": …, "authenticated": bool, "access": {…}, "proto": 2, "epoch": …, "turnWait": 2, "marks": 1, "queue": 1, "tail": 1, "agents": 1, "agentSessions": 1, "permissions": 1, "schedules": 1, "detail": 1, "chapters": 1, "claudeInstalled": true}` — `proto`/`epoch` announce the sequenced `/stream` protocol, `turnWait` the protocol version of `/sessions/:id/wait` (`2` holds an `until=settled` wait until the work is over), `marks` that conversations carry `saved`/`pinned`/`archived`/`readAt`, `queue` that this bridge holds the shared queue (see Shared queue), `agents` that it hosts ACP agents (see Other agents), `agentSessions` that it lists the conversations those agents hold themselves to an app that asks (see Other agents), `permissions` that it holds what an agent asks leave for on a card for an app that shows one (see Other agents), `schedules` that it keeps schedules (see Schedules), `detail` that the session read answers the goal, cut-off turn and provider wait whole, `chapters` that it serves a conversation's chapters (see Chapters), `tail` that it answers part of a session read (see [Partial session reads](#partial-session-reads)), `access` which door let the request in, and `claudeInstalled` whether Claude Code is on this machine: where it is not, `model` is what the first ready agent runs (`<agent>/<model>`), a chat that names no model starts there, and an app offers none of Claude's models and asks for no sign-in |
 | GET | `/stream` | `Last-Event-ID` header or `?since=epoch:seq` | one sequenced SSE stream of everything this bridge knows is happening (below) |
 | GET | `/auth` | — | whether the CLI is signed in, as whom, and the sign-in in progress if there is one |
 | POST | `/auth/login` | — | starts `claude auth login` on a pseudo-terminal and answers with the URL it printed |
@@ -32,7 +32,7 @@ identity when the gate is on — see Security.
 | POST | `/update/auto` | `{enabled}` | `UpdateStatus` — turns unattended updating on or off on this machine |
 | GET | `/sessions` | — | `[SessionSummary]`, newest first, store + discovered transcripts merged |
 | POST | `/sessions` | `{title?, directory?, model?, effort?}` | the created `Session`; `directory` sets the project directory its turns run in |
-| GET | `/sessions/:id` | — | `Session` (404 if unknown), including the turn in flight and, for an agent's conversation, the `permissions` its open turn is waiting on and the `mode` it works in; tagged, so `If-None-Match` gets a `304` |
+| GET | `/sessions/:id` | — | `Session` (404 if unknown), including the turn in flight and, for an agent's conversation, the `permissions` its open turn is waiting on and the `mode` it works in; tagged, so `If-None-Match` gets a `304`, or a `226` with what changed ([partial reads](#partial-session-reads)); `?last=N` answers only the end |
 | GET | `/sessions/:id/revision` | — | `{updatedAt, active, turnOpen, background*}` — the session's state in one small answer, for a client polling while its stream is quiet |
 | GET | `/sessions/:id/context` | — | what fills the conversation's context window as its own CLI counts it: the system prompt, tools, memory files, skills and agents, the messages split by kind, the buffer held back for auto-compaction, the window and where compaction starts; an agent's conversation answers the agent's own last count instead, as what is used and what is free; `404` when this conversation's window cannot be measured (no transcript yet, or an agent that has not counted) |
 | PATCH | `/sessions/:id` | `{title?, saved?, pinned?, archived?, read?: "seen"\|"unread", at?}` | `{"ok": true}` (404 if a title names an unknown session; marks are accepted for any id). `at` is when the person decided: each mark keeps the later decision, not the later arrival |
@@ -82,6 +82,27 @@ identity when the gate is on — see Security.
 | POST | `/push/hold` | `{token, identifier, title, body, sessionID?, threadID?, category?, userInfo?}` | `{"ok": true, "held": bool}` — a notice the phone raised itself while its person is at a desk, sent through APNs once they leave unless a desk had its chat on screen since; `held: false` from a bridge with no push key or a device it does not know |
 | GET | `/presence` | — | `{desks: [{desk, name, idle, locked, heard}], looked: {sessionID: date}}` — what is known now, idle counted to this moment |
 | GET | `/presence/wait?awayAfter=N` | — | held like `/sessions/:id/wait` (a blank line at once and every 10 s) until no desk is reported, unlocked and used within N seconds, then the same answer with `away: true`; `away: false` at the wait cap, to ask again |
+
+### Partial session reads
+
+A server whose `/status` says `tail: 1` answers part of a conversation two ways.
+
+- **What changed.** A read that sends the tag of the copy it holds in `If-None-Match` and
+  `A-IM: tailscode-messages` beside it (RFC 3229) may be answered `226 IM Used`, with
+  `IM: tailscode-messages`, the new `ETag`, and a `Session` in which every field but `messages` is
+  the whole answer. `messages` are only the ones after `delta.through`. `delta` is
+  `{through, rewritten, bytes}`: keep the held messages up to and including the one called
+  `through`, put each message of `rewritten` over the held one of the same id, then add `messages`.
+  The result is what a full read would have said. `bytes` is what the whole conversation weighs. The
+  server remembers the last six answers it gave about a conversation; a tag it no longer knows, or a
+  conversation rewritten from its first message, is answered `200` in full. A client that finds
+  `through` or a rewritten id missing from its copy drops the copy and reads again without a tag.
+- **The end.** `GET /sessions/:id?last=N` answers with the newest messages, at most N (200 at most)
+  and about 256 KB, but always back to the person's latest prompt. It carries no tag, no `goal`, and
+  stands only until the whole has been read: words a terminal added to a stored conversation may be
+  missing from it.
+
+An older server ignores both and answers in full.
 
 `Session`: `{id, title, directory?, claudeSessionID?, priorClaudeSessionIDs?, model, effort,
 createdAt, updatedAt, messages, lastCostUSD?, lastTokens?, pendingFork?, customTitle?,

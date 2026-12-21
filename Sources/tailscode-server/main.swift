@@ -205,12 +205,14 @@ let hub = Hub()
 await store.attach(index: index)
 let hubFeed = HubFeed(into: hub)
 await store.installHubTap { id, event in hubFeed.publish(.session(id: id, event: event)) }
+let answers = AnswerLedger()
 let observer = ObserverLoop(index: index, store: store, hub: hub)
 Task { await observer.run() }
 Task { await hub.runHeartbeats() }
 Task.detached {
     while true {
         try? await Task.sleep(for: .seconds(60))
+        answers.letGo()
         if await index.dropIdleFolds() { MemoryRelief.returnFreedPages() }
     }
 }
@@ -346,7 +348,7 @@ Task { await editLedger.warm() }
 registerRoutes(
     router, store: store, index: index, watcher: watcher, updater: updater, auth: auth,
     permissions: permissions, hub: hub, observer: observer, defaults: machineDefaults, hasAuth: !password.isEmpty || tailnetGate != nil,
-    projectsDir: projectsDir, tickets: fileTickets, edits: editLedger,
+    projectsDir: projectsDir, tickets: fileTickets, answers: answers, edits: editLedger,
     conversations: agentConversations, agents: agentService,
     waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800,
     peerCards: { session in await peerDesk.cards(session) },
