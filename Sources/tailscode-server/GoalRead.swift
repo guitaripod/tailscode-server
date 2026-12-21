@@ -18,7 +18,7 @@ struct GoalRead: Sendable, Equatable {
     private(set) var offset = 0
     private(set) var goal: GoalStatus?
 
-    private static let marker = Array("goal_status".utf8)
+    private static let marker = "goal_status"
     private static let chunk = 4 << 20
 
     /// Searches what the file at `path` has gained since the last look. A file shorter than what
@@ -56,14 +56,14 @@ struct GoalRead: Sendable, Equatable {
     /// many bytes those lines took.
     private mutating func searchLines(in buffer: [UInt8], upTo count: Int) -> Int {
         buffer.withUnsafeBytes { bytes in
-            let base = bytes.baseAddress!
             var complete = count
             while complete > 0, bytes[complete - 1] != 0x0A { complete -= 1 }
             var from = 0
             while from < complete,
-                let hit = memmem(base + from, complete - from, Self.marker, Self.marker.count)
+                let hit = WorkScan.offset(
+                    of: Self.marker, in: UnsafeRawBufferPointer(rebasing: bytes[from..<complete]))
             {
-                let at = base.distance(to: UnsafeRawPointer(hit))
+                let at = from + hit
                 var start = at
                 while start > 0, bytes[start - 1] != 0x0A { start -= 1 }
                 var end = at
