@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.81.0 — 2026-12-22
+
+- **Opening a long chat no longer waits for its whole history to be parsed.** Every read of a stored conversation looked for its goal by folding the agent's entire transcript, hundreds of megabytes for a long one. The goal is now found by scanning only what was appended, and a conversation is decoded off the actor every running turn writes through. Over the 24 longest chats on one Mac, the first read after a start went from 1,665 ms to 204 ms at the median and from 42.8 s to 7.0 s in all.
+- **A re-read sends what changed.** A client that names `A-IM: tailscode-messages` beside the tag it holds is answered `226` with the messages that moved, instead of the whole conversation again. Finding that nothing changed takes 0.8 ms instead of 39. Tailscode picks this up with CodingAgentKit 0.105.0; an older app is answered exactly as before.
+- **`GET /sessions/:id?last=N`** answers the end of a conversation, at most about 256 KB and always back to the latest prompt, so a chat a device has never opened shows its newest messages at once. `/status` says `tail: 1`.
+- **Streamed words arrive in the order they were written.** Each piece of an answer was handed to the event stream in a task of its own, and on a busy machine two could swap places.
+- **One line typed into an old terminal chat sends one line.** A transcript that had been let go from memory was reported as all new when it next grew, and the whole conversation went out to every connected app.
+- An agent process writing its bookkeeping after the last word is no longer taken for a newer conversation, and `/wait` no longer folds a transcript nobody is streaming.
+- Answers are gzipped at level 4 instead of 6: half the time for 5% more bytes, measured on 80 MB of transcripts.
+
 ## 1.80.0 — 2026-12-21
 
 - **A local model known by a codename says whose model it is.** `/agents/models` now carries `family` on a model a local server on the machine runs and describes, the first field of a llama-swap description such as `Qwen4-35B-A3B-Optimus-Crime · qwengine · NVFP4`, so Tailscode shows Qwen's face for a Qwen fine-tune called Optimus Crime instead of only the agent's. Local servers are read for every catalog, not only for an agent pointed at one, at most once a minute.
