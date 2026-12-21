@@ -13,9 +13,12 @@ import HummingbirdCompression
 /// client the moment they are written, which is exactly what a compressor's buffering is for
 /// holding back. So is anything already compressed (a picture over `/files/raw`) and anything with
 /// no length, which is a stream by another name.
+///
+/// Level 4 rather than zlib's own 6: on 80 MB of real transcripts it took half the time and came
+/// out 5% larger.
 struct AnswerCompression<Context: RequestContext>: RouterMiddleware {
     private let compressor = ResponseCompressionMiddleware<Context>(
-        minimumResponseSizeToCompress: AnswerCompression.minimumSize)
+        minimumResponseSizeToCompress: AnswerCompression.minimumSize, zlibCompressionLevel: .compressionLevel4)
 
     static var minimumSize: Int { 1024 }
 
