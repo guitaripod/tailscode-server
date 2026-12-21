@@ -67,6 +67,32 @@ import Testing
         #expect(await store.get("a")?.messages == stored[0].messages)
     }
 
+    @Test func aConversationOpenedAwayFromTheStoreComesDownWholeAndGoesBack() async throws {
+        let url = scratch()
+        let stored = [session("a", "one")]
+        StoreWriter(url: url).write(stored, generation: 1)
+        let store = open(url)
+        async let first = store.open("a")
+        async let second = store.open("a")
+        #expect(await first?.messages == stored[0].messages)
+        #expect(await second?.messages == stored[0].messages)
+        await store.shelveIdleConversations(idle: .zero)
+        #expect(await store.record("a")?.messages == [])
+        #expect(await store.open("missing") == nil)
+    }
+
+    @Test func messagesReadForAnEarlierShelvingAreNotTakenDown() {
+        let shelf = SessionShelf(read: { _ in [] })
+        let one = session("a", "one")
+        shelf.placeShelved(one)
+        let shelving = try! #require(shelf.shelving(of: "a"))
+        shelf["a"] = session("a", "newer")
+        #expect(!shelf.takeDown("a", with: one.messages, from: shelving))
+        shelf.shelve("a")
+        #expect(!shelf.takeDown("a", with: one.messages, from: shelving))
+        #expect(shelf.peek("a")?.messages == [])
+    }
+
     @Test func writingTheStoreLeavesAShelvedConversationsFileAlone() async throws {
         let url = scratch()
         let stored = [session("a", "one"), session("b", "two")]

@@ -16,6 +16,9 @@ final class SessionShelf {
     private var table: [String: Session] = [:]
     private(set) var shelved: Set<String> = []
     private var touched: [String: ContinuousClock.Instant] = [:]
+    /// How many times each conversation has been put on the shelf, so messages read while nobody
+    /// was looking are only taken down onto the shelving they were read from.
+    private var shelvings: [String: Int] = [:]
     private let read: (String) -> [Message]
 
     init(read: @escaping (String) -> [Message]) {
@@ -56,6 +59,21 @@ final class SessionShelf {
 
     func contains(_ id: String) -> Bool { table[id] != nil }
 
+    /// Which shelving of `id` this is, nil when its messages are already here.
+    func shelving(of id: String) -> Int? {
+        shelved.contains(id) ? shelvings[id, default: 0] : nil
+    }
+
+    /// Takes a conversation down with messages somebody already read from its file, provided it
+    /// has been on the shelf ever since they began reading. Says whether it did.
+    func takeDown(_ id: String, with messages: [Message], from shelving: Int) -> Bool {
+        guard self.shelving(of: id) == shelving, table[id] != nil else { return false }
+        table[id]?.messages = messages
+        shelved.remove(id)
+        touched[id] = .now
+        return true
+    }
+
     /// The session's record without its messages when they are shelved: for questions about the
     /// conversation, never about what was said in it.
     func peek(_ id: String) -> Session? { table[id] }
@@ -84,6 +102,7 @@ final class SessionShelf {
         guard table[id] != nil, !shelved.contains(id) else { return }
         table[id]?.messages = []
         shelved.insert(id)
+        shelvings[id, default: 0] += 1
         touched[id] = nil
     }
 }

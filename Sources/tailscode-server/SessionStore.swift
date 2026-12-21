@@ -448,6 +448,20 @@ actor SessionStore {
 
     func get(_ id: String) -> Session? { sessions[id] }
 
+    /// The session with its messages, read from disk away from this actor when they are on the
+    /// shelf. A long conversation takes a hundred milliseconds to decode, and decoded here it held
+    /// back every frame of every turn running on the machine.
+    func open(_ id: String) async -> Session? {
+        if let shelving = sessions.shelving(of: id) {
+            let url = storeURL
+            let messages = await Task.detached(priority: .userInitiated) {
+                Self.healed(StoreWriter.messages(of: id, besides: url))
+            }.value
+            if sessions.takeDown(id, with: messages, from: shelving) { writer.noteRead(id, messages) }
+        }
+        return sessions[id]
+    }
+
     /// The session's record, without its messages when they are on the shelf: for what the
     /// conversation is (its ids, folder, title), never what was said in it.
     func record(_ id: String) -> Session? { sessions.peek(id) }
