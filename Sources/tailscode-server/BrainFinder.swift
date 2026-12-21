@@ -10,6 +10,9 @@ struct LocalBrain: Codable, Sendable, Equatable {
     struct Model: Codable, Sendable, Equatable {
         var id: String
         var name: String
+        /// The model's name as its author wrote it, from the server's own description of it, so a
+        /// model known by a codename (Optimus Crime) can still be told for whose it is (Qwen's).
+        var family: String? = nil
     }
 
     var id: String
@@ -73,13 +76,37 @@ enum BrainFinder {
         let models: [LocalBrain.Model] = chosen.compactMap { row in
             guard let id = row["id"] as? String, !id.isEmpty else { return nil }
             let name = (row["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
-            return LocalBrain.Model(id: id, name: name)
+            return LocalBrain.Model(id: id, name: name, family: Self.family(row["description"] as? String))
         }
         guard !models.isEmpty else { return nil }
         let server = Self.serverName(rows: rows, base: base)
         return LocalBrain(
             id: server.lowercased().replacingOccurrences(of: " ", with: "-"), name: server,
             baseURL: base, models: models)
+    }
+
+    /// The first field of a llama-swap description (`Family · Engine · Quant · …`), or a
+    /// description that is one word (`Gemma-5-12B`). Prose (`fast model for the command line`)
+    /// names no family: its words would claim a house they only mention.
+    static func family(_ description: String?) -> String? {
+        guard let description else { return nil }
+        let fields = description.components(separatedBy: " · ")
+        let family = (fields.first ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !family.isEmpty, fields.count > 1 || !family.contains(where: \.isWhitespace) else { return nil }
+        return family
+    }
+
+    /// The family a local server gives a model an agent lists, matched by the model's bare id:
+    /// the part after the last `/` of `llama-swap/optimus-crime`, without opencode's `custom:`.
+    static func family(of modelID: String, in brains: [LocalBrain]) -> String? {
+        let unprefixed = modelID.hasPrefix("custom:") ? String(modelID.dropFirst("custom:".count)) : modelID
+        let bare = unprefixed.split(separator: "/").last.map(String.init) ?? unprefixed
+        for brain in brains {
+            if let family = brain.models.first(where: { $0.id == unprefixed || $0.id == bare })?.family {
+                return family
+            }
+        }
+        return nil
     }
 
     private static func agentMark(_ row: [String: Any]) -> Bool {

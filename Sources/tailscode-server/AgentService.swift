@@ -88,6 +88,8 @@ struct AgentModelRow: Codable, Sendable, Equatable {
     var contextWindow: Int?
     /// Why the model's provider would not answer lately, while that still stands.
     var refusal: ModelRefusal? = nil
+    /// The model's name as its author wrote it, where a local server says so.
+    var family: String? = nil
 }
 
 struct BrainRequest: Codable, Sendable {
@@ -217,9 +219,7 @@ actor AgentService {
     /// The models every ready agent offers, for `/models`.
     func modelRows() async -> [AgentModelRow] {
         reproveStale()
-        if ledger.brains.values.contains(where: { $0.kind == "local" }) {
-            _ = await localBrains(refresh: false)
-        }
+        let brains = await localBrains(refresh: false)
         return ledger.added.compactMap { id -> [AgentModelRow]? in
             guard let probe = ledger.probes[id], probe.state == "ready" else { return nil }
             let name = displayName(id)
@@ -232,7 +232,7 @@ actor AgentService {
                 return AgentModelRow(
                     id: model.id, name: prettyModelName(model, agent: id), provider: id,
                     providerName: name, agent: true, variants: levels.isEmpty ? nil : levels,
-                    contextWindow: nil)
+                    contextWindow: nil, family: BrainFinder.family(of: model.id, in: brains))
             }
         }.flatMap { $0 }
     }
