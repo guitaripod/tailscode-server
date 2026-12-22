@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.84.1 — 2026-12-22
+
+- **Work that ended during a turn still reads as ended after a restart.** Claude Code writes the report of a workflow, an agent or a command that finishes while its turn is still running as an attachment, not as a line of its own, and the transcript reader skipped it. The chat was right for as long as the server that watched the turn kept it in memory; read back from disk, every such workflow lost its ending, its duration and its answer.
+
 ## 1.84.0 — 2026-12-22
 
 - **A workflow is timed from its own launch.** A call that hands its work to the background now carries `launchedAt`, when it was made. Until now a client had only the time of the message holding the call, which is the time of the message's first word: in a long turn a workflow that ran four and a half minutes read as nine and a half. Tailscode picks this up with CodingAgentKit 0.108.0.
