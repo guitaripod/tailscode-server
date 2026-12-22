@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.83.0 — 2026-12-22
+
+- **A chat that ran at ultracode says so.** Tailscode sends ultracode as the hottest level with the word in the prompt, so the level a conversation recorded read `max` and an app that had not sent the turn itself showed it at that level. Every conversation in `GET /sessions` and `GET /sessions/:id` now carries `ultracode: true` while its latest turn the person asked for ran at ultracode, read from the level and the words it went out with; a plain turn after it takes it away, and work the agent left running coming back never changes it. A conversation from before this release is read from its last prompt. Tailscode picks this up with CodingAgentKit 0.107.0.
+
 ## 1.82.1 — 2026-12-22
 
 - **A level the turn already runs at changes nothing.** Sending the level a running turn already has used to end its step and carry it on at the same level; it is now taken as already in force, with no step ended and nothing written to the CLI.
