@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.82.0 — 2026-12-22
+
+- **A level changed while Claude works reaches the turn under way.** Claude Code fixes a turn's reasoning level when the turn starts, so a level picked in the middle of a long turn used to wait for the next message. `POST /sessions/:id/effort` with `{"effort": "xhigh"}` now hands it to the conversation's process at once: the turn finishes the step it is on, waits for every tool it is running rather than stopping one, and carries straight on at the new level, measured on a real turn as `low` before the step and `high` for every request after it. The step's end is not the end of the turn: one turn, one answer, no interruption written into the conversation, and the message that carries the turn on is the harness's own, kept out of what a person reads. A turn writing its answer takes the level at its next tool call; with nothing running it is the next turn's. Pressing Stop before the step ends withdraws the carry-on, so nothing starts after the stop. The conversation's recorded level stays what its last message set. `/status` says `effort: 1`; Tailscode picks this up with CodingAgentKit 0.106.0.
+
 ## 1.81.0 — 2026-12-22
 
 - **Opening a long chat no longer waits for its whole history to be parsed.** Every read of a stored conversation looked for its goal by folding the agent's entire transcript, hundreds of megabytes for a long one. The goal is now found by scanning only what was appended, and a conversation is decoded off the actor every running turn writes through. Over the 24 longest chats on one Mac, the first read after a start went from 1,665 ms to 204 ms at the median and from 42.8 s to 7.0 s in all.
