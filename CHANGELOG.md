@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.82.1 — 2026-12-22
+
+- **A level the turn already runs at changes nothing.** Sending the level a running turn already has used to end its step and carry it on at the same level; it is now taken as already in force, with no step ended and nothing written to the CLI.
+
 ## 1.82.0 — 2026-12-22
 
 - **A level changed while Claude works reaches the turn under way.** Claude Code fixes a turn's reasoning level when the turn starts, so a level picked in the middle of a long turn used to wait for the next message. `POST /sessions/:id/effort` with `{"effort": "xhigh"}` now hands it to the conversation's process at once: the turn finishes the step it is on, waits for every tool it is running rather than stopping one, and carries straight on at the new level, measured on a real turn as `low` before the step and `high` for every request after it. The step's end is not the end of the turn: one turn, one answer, no interruption written into the conversation, and the message that carries the turn on is the harness's own, kept out of what a person reads. A turn writing its answer takes the level at its next tool call; with nothing running it is the next turn's. Pressing Stop before the step ends withdraws the carry-on, so nothing starts after the stop. The conversation's recorded level stays what its last message set. `/status` says `effort: 1`; Tailscode picks this up with CodingAgentKit 0.106.0.
