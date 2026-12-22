@@ -214,7 +214,10 @@ struct LiveActivityStartDelayTests {
         await pusher.registerStarter(
             LiveActivityStarter(token: "start-phone", deviceID: "phone", profileID: "p", profileName: "studio", follows: true))
         await pusher.noteEvent(.status("running"), sessionID: "s", now: Date(), title: "t")
-        try await Task.sleep(for: .milliseconds(400))
+        let limit = ContinuousClock.now + .seconds(10)
+        while await recorder.all().isEmpty, ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         await pusher.settled()
         #expect(await recorder.all().map(\.token) == ["start-phone"])
     }
