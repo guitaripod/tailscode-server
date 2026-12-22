@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.85.0 — 2026-12-22
+
+- **A Live Activity nobody can see is hardly pushed.** iOS shows neither the Dynamic Island nor the Lock Screen over the app a card belongs to, yet work moving on went to the card every 30 seconds while Tailscode was open, and the phone drew every one of them: on an iPhone Air with ten agents working the drawing took a full core and heated the phone. An app that registers a card with `inFront: true` now hears of work moving on every five minutes, and every 30 seconds again once it says it left. A question, an approval, a start and an ending still go at once. Tailscode picks this up with CodingAgentKit 0.109.0; an older app is pushed exactly as before.
+- **A board with one long command on it is no longer drawn twice for every push.** The board asked the phone to redraw it when its quietest row fell quiet, also when that row had been quiet for minutes, so each push was followed by a second drawing a second later. It now asks only for a row that is still moving.
+
 ## 1.84.1 — 2026-12-22
 
 - **Work that ended during a turn still reads as ended after a restart.** Claude Code writes the report of a workflow, an agent or a command that finishes while its turn is still running as an attachment, not as a line of its own, and the transcript reader skipped it. The chat was right for as long as the server that watched the turn kept it in memory; read back from disk, every such workflow lost its ending, its duration and its answer.
