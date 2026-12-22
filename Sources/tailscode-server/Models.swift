@@ -325,12 +325,24 @@ struct Session: Codable, Sendable, Equatable {
     /// Stamped when a session is served, never stored: ``messages`` holds only what the client's
     /// own copy lacks (`226`, see ``AnswerLedger``).
     var delta: TranscriptDelta? = nil
+    /// Whether the latest turn a person asked for ran at ultracode, by the level or by the word in
+    /// its prompt; nil for a conversation whose turns began before bridges kept it.
+    var ultracode: Bool? = nil
 
     var summary: SessionSummary {
         SessionSummary(
             id: id, title: title, directory: directory, model: model, effort: effort,
             createdAt: createdAt, updatedAt: updatedAt, agent: agent, agentName: agentName,
-            scheduled: scheduleID == nil ? nil : true, expert: expertID, imported: imported, askedBy: askedBy)
+            scheduled: scheduleID == nil ? nil : true, expert: expertID, imported: imported, askedBy: askedBy,
+            ultracode: ranUltracode ? true : nil)
+    }
+
+    /// Whether the latest turn ran at ultracode: as the turn recorded it, or, for one begun before
+    /// bridges recorded it, as the person's last message asked.
+    var ranUltracode: Bool {
+        if let ultracode { return ultracode }
+        guard let asked = messages.last(where: { $0.role == .user && $0.notice == nil }) else { return false }
+        return SessionStore.invokesUltracode(SessionStore.plainText(asked))
     }
 }
 
@@ -443,6 +455,10 @@ struct SessionSummary: Codable, Sendable, Equatable {
     var pullRequests: [PullRequestSummary]? = nil
     /// The lead model that asked for this conversation as a peer run, when one did.
     var askedBy: AskedBy? = nil
+    /// The conversation's latest turn ran at ultracode, which ``effort`` cannot say: ultracode runs
+    /// at the tier beneath it with a flag, or at the level the message asked for with the word in
+    /// its prompt. Absent otherwise.
+    var ultracode: Bool? = nil
 }
 
 /// The agents working for one session, as a list row can describe them.

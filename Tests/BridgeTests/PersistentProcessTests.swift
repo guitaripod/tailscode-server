@@ -980,6 +980,26 @@ struct RelevelTests {
         #expect(await assistantTexts(store, session.id) == ["answer"])
     }
 
+    @Test("A list says a chat's latest turn ran at ultracode, by the word at the level beneath it, until a plain turn")
+    func theListSaysUltracode() async throws {
+        let fake = try StdinClaude()
+        defer { fake.cleanUp() }
+        let store = makeStore(fake)
+        var request = CreateRequest(directory: fake.root.path)
+        request.effort = "max"
+        let session = await store.create(request)
+        func listed() async -> SessionSummary? { await store.list().first { $0.id == session.id } }
+
+        _ = await store.send(session.id, request: SendRequest(text: "audit the repo\n\nultracode"))
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
+        #expect(await listed()?.ultracode == true)
+        #expect(await listed()?.effort == "max")
+
+        _ = await store.send(session.id, request: SendRequest(text: "one"))
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
+        #expect(await listed()?.ultracode == nil)
+    }
+
     @Test("Stopping a turn withdraws the carry-on it had not reached, so nothing runs after the stop")
     func stoppingWithdrawsTheCarryOn() async throws {
         let fake = try StdinClaude()

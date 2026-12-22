@@ -858,6 +858,7 @@ func registerRoutes(
                 }
                 if last == nil { session.goal = await index.goal(for: claudeID) }
             }
+            if session.ultracode == nil, session.ranUltracode { session.ultracode = true }
             if let last { return tailResponse(session, last: last) }
             return sessionResponse(session, request: request, answers: answers)
         }

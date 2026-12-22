@@ -26,6 +26,22 @@ struct UltracodeTests {
         #expect(!SessionStore.runsUltracode(effort: "max", prompt: "count the files"))
     }
 
+    @Test("A conversation from before bridges kept it reads its last prompt, never the harness's lines")
+    func backfilledFromTheLastPrompt() {
+        var session = Session(
+            id: "s", title: "t", model: "opus", effort: "max", createdAt: .distantPast, updatedAt: .distantPast,
+            messages: [
+                Message(id: "u", role: .user, parts: [.text("audit it\n\nultracode")], createdAt: .distantPast),
+                Message(
+                    id: "n", role: .user, parts: [.text("Background work finished")], createdAt: .distantPast,
+                    notice: Notice(work: .agent, outcome: .completed, title: "x")),
+            ])
+        #expect(session.ranUltracode)
+        #expect(session.summary.ultracode == true)
+        session.ultracode = false
+        #expect(session.summary.ultracode == nil)
+    }
+
     @Test("The transcript's xhigh confirms ultracode rather than erasing it")
     func transcriptCannotDemoteUltracode() {
         #expect(SessionStore.reconciledEffort(stored: "ultracode", observed: "xhigh") == "ultracode")

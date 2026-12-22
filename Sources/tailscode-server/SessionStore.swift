@@ -134,17 +134,21 @@ actor SessionStore {
         let displayPrompt: String
         let model: String?
         let effort: String?
+        /// The harness's own turn (work coming back, a wake), which never says what level the
+        /// person's conversation runs at.
+        var fromHarness = false
 
         var record: QueuedRecord {
             QueuedRecord(
                 prompt: prompt, displayPrompt: displayPrompt, model: model, effort: effort)
         }
 
-        init(prompt: String, displayPrompt: String, model: String?, effort: String?) {
+        init(prompt: String, displayPrompt: String, model: String?, effort: String?, fromHarness: Bool = false) {
             self.prompt = prompt
             self.displayPrompt = displayPrompt
             self.model = model
             self.effort = effort
+            self.fromHarness = fromHarness
         }
 
         init(_ record: QueuedRecord) {
@@ -1185,6 +1189,10 @@ actor SessionStore {
             session.model = model
         }
         if let effort = queued.effort { session.effort = effort }
+        if !queued.fromHarness {
+            let asked = session.effort.isEmpty ? defaults.effort() : session.effort
+            session.ultracode = Self.runsUltracode(effort: asked, prompt: queued.prompt)
+        }
         sessions[id] = session
 
         if let agent = session.agent ?? Self.agentID(inModel: session.model) {
@@ -1703,7 +1711,7 @@ actor SessionStore {
             QueuedPrompt(
                 prompt: AgentBackgroundWords.wakePrompt(for: jobs),
                 displayPrompt: AgentBackgroundWords.wakeDisplay(for: jobs),
-                model: nil, effort: nil))
+                model: nil, effort: nil, fromHarness: true))
     }
 
     /// A turn just closed: the jobs it left running become the work the conversation carries and
@@ -2472,7 +2480,7 @@ actor SessionStore {
         sessions.edit(id) { $0.updatedAt = Date() }
         broadcaster(for: id).send(.messageUpserted(message))
         persist()
-        startTurn(id, QueuedPrompt(prompt: prompt, displayPrompt: notice, model: nil, effort: nil))
+        startTurn(id, QueuedPrompt(prompt: prompt, displayPrompt: notice, model: nil, effort: nil, fromHarness: true))
         return true
     }
 
