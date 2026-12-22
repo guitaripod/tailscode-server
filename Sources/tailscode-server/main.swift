@@ -71,6 +71,10 @@ if InstallMoveCommand.isRequest(CommandLine.arguments) {
     exit(await InstallMoveCommand.run(home: FileManager.default.homeDirectoryForCurrentUser.path))
 }
 
+if LaunchAgentSettingsCommand.isRequest(CommandLine.arguments) {
+    exit(LaunchAgentSettingsCommand.run(arguments: CommandLine.arguments))
+}
+
 if PeersMCP.isRequest(CommandLine.arguments) { PeersMCP.run(arguments: CommandLine.arguments) }
 
 if let unknown = BridgeVersion.unknownCommand(CommandLine.arguments) {
@@ -88,6 +92,7 @@ await InstallMoveHandOver.atStartup(home: home)
 if ServiceSettings.bringUpToDate(home: home, stateDirectory: ServerIdentity.homeFolder(home: home)) {
     exit(0)
 }
+await LaunchAgentSettings.atStartup(home: home, stateDirectory: ServerIdentity.homeFolder(home: home))
 let workGroups = WorkGroups.arrange()
 let port = Int(env("BRIDGE_PORT", "4098")) ?? 4098
 let bindAddress = env("BRIDGE_BIND", "127.0.0.1")

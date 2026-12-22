@@ -532,6 +532,8 @@ if [ "$(uname -s)" = Linux ]; then
 else
   check "a new machine: the service carries the server's own name" \
     grep -Fq "<string>com.guitaripod.tailscode-server</string>" "$HOME_DIR/Library/LaunchAgents/com.guitaripod.tailscode-server.plist"
+  check "a new machine: launchd is told to give the agents every core" \
+    test "$(plutil -extract ProcessType raw "$HOME_DIR/Library/LaunchAgents/com.guitaripod.tailscode-server.plist")" = Interactive
   # A plist macOS has already registered is Login Items it announces once; registering the same
   # one again reads as a new background item and raises the notification a second time.
   rm -f "$SERVICE_LOG"

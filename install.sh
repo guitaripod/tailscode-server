@@ -574,6 +574,9 @@ EOF
   systemctl --user restart "$UNIT" >/dev/null 2>&1 || fail "could not start $UNIT"
 }
 
+# Without a ProcessType launchd keeps the job, and every build its agents run, to the scheduling of
+# background work: a few of the cores, however idle the rest are. The server adds the key itself to
+# a plist that was written without it.
 install_service_macos() {
   local plist="$HOME/Library/LaunchAgents/$LABEL.plist"
   if [ -f "$plist" ] && [ "$MODE" = "install" ] && [ -z "${BRIDGE_FORCE_SERVICE:-}" ]; then
@@ -596,6 +599,7 @@ install_service_macos() {
   <key>ProgramArguments</key><array><string>$RUNNER</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>$STATE_DIR/bridge.log</string>
   <key>StandardErrorPath</key><string>$STATE_DIR/bridge.log</string>
 </dict>

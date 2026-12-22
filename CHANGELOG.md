@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.86.0 — 2026-12-22
+
+- **Agents on a Mac get every core.** macOS holds a background service whose launch agent names no `ProcessType`, and everything it starts, to a few of the processor's cores, however idle the rest are, and nothing a running process asks for lifts it. On an 18-core M5 Pro an agent's builds ran on six: the same test build took 218 seconds under the server and 27 with the key. The installer now writes `ProcessType` `Interactive`, and a server installed before this adds that one key to its own launch agent the first time it starts and is loaded again under it, about two seconds in all and before any chat is read; macOS may announce the background item once more. The launch agent is put back as it was if macOS will not take it, one that names a `ProcessType` already is left alone, and `BRIDGE_SERVICE_SETTINGS=0` turns this off. Agents still run at `nice` 10, so what you do on the Mac yourself comes first.
+
 ## 1.85.0 — 2026-12-22
 
 - **A Live Activity nobody can see is hardly pushed.** iOS shows neither the Dynamic Island nor the Lock Screen over the app a card belongs to, yet work moving on went to the card every 30 seconds while Tailscode was open, and the phone drew every one of them: on an iPhone Air with ten agents working the drawing took a full core and heated the phone. An app that registers a card with `inFront: true` now hears of work moving on every five minutes, and every 30 seconds again once it says it left. A question, an approval, a start and an ending still go at once. Tailscode picks this up with CodingAgentKit 0.109.0; an older app is pushed exactly as before.

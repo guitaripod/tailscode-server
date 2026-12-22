@@ -48,6 +48,21 @@ A unit written by an installer before 1.53.0 does not say `Delegate=yes`. The se
 one more start to be under it, before any chat is read. `BRIDGE_SERVICE_SETTINGS=0` leaves the
 unit alone.
 
+## Every core of a Mac
+
+launchd holds a job whose plist names no `ProcessType`, and everything the job starts, to the
+scheduling of background work. On an 18-core M5 Pro every build of every agent was packed onto six
+cores while the rest stood idle: one test build took 218 seconds that way and 27 with the key.
+`nice`, `taskpolicy` and the quality of service a process asks for itself change nothing about it.
+
+The installer writes `ProcessType` `Interactive`. A plist from before 1.86.0 is given that one key,
+nothing else in it touched, the first time the server starts: a job of its own
+(`com.guitaripod.tailscode-server.settle`) unloads the service and loads it again, before any chat
+is read, and puts the plist back if launchd will not take it (`settle.log` in the state folder says
+what happened). A plist that names a `ProcessType` already keeps the one it has, and so does a
+service under a label of your own. `BRIDGE_SERVICE_SETTINGS=0` leaves the plist alone. The server
+still runs its agents at `nice` 10, so what you do on the Mac yourself comes first.
+
 ## One chat instead of all of them
 
 A machine out of memory does not stop. It moves pages to disk and back, everything slower each

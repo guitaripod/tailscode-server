@@ -112,7 +112,8 @@ curl -u claude:change-me http://127.0.0.1:4098/status
 As a service without the installer: [examples/tailscode-server.service](examples/tailscode-server.service)
 is a systemd user unit (`systemctl --user enable --now tailscode-server`, then
 `loginctl enable-linger "$USER"` so it runs without a login session); on macOS use a launch agent
-with the same environment.
+with the same environment and `ProcessType` `Interactive`, without which macOS keeps everything the
+agents run to a few of the cores.
 
 ## Configuration
 

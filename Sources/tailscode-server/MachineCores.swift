@@ -194,7 +194,9 @@ enum Affinity {
 
     /// How nice agents run: low enough that anything the person starts wins a contended core,
     /// high enough that an agent on an idle machine runs at full speed, since niceness only
-    /// matters when something else wants the same core.
+    /// matters when something else wants the same core. On a Mac that holds only under a launch
+    /// agent with a `ProcessType`: without one launchd keeps every agent to a few of the cores,
+    /// however nice it is (``LaunchAgentSettings``).
     static let agentNiceness: Int32 = 10
 
     /// Lowers this server, and so everything it will start, to `agentNiceness`. Never raises
