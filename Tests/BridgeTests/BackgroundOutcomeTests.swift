@@ -78,6 +78,16 @@ struct BackgroundOutcomeTests {
         #expect(call?.background == nil)
     }
 
+    @Test("A launch says when it was made, and a call that launched nothing does not")
+    func aLaunchIsTimedFromItsOwnCall() {
+        let call = workflowCall(in: fold(launch()))
+        #expect(call?.launchedAt == TranscriptParser.parseTimestamp("2026-08-15T09:00:02.000Z"))
+
+        let plain = fold(
+            launch().map { $0.replacingOccurrences(of: "Task ID:", with: "Nothing to name:") })
+        #expect(workflowCall(in: plain)?.launchedAt == nil)
+    }
+
     @Test("The report reaches the call it names, with the answer unwrapped from its JSON")
     func theReportReachesItsCall() {
         let messages = fold(

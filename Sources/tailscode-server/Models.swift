@@ -29,6 +29,10 @@ struct ToolCall: Codable, Sendable, Equatable {
     /// The pictures, videos and songs the call wrote, proved on disk (`MadeMedia`), so a client
     /// shows what a turn made even when the reply never names its path.
     var made: [FileRef]?
+    /// When the call was made, said of a call that handed its work to the background. The message
+    /// holding the call is dated by its first word, minutes earlier in a long turn, so without this
+    /// a client times the work from before it began.
+    var launchedAt: Date?
 }
 
 /// The end of work a tool call handed to the background, as the harness reported it.

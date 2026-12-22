@@ -575,13 +575,15 @@ struct Assembler {
     /// A tool that hands its work to the background answers with a banner naming the task it just
     /// started. Reading that one line is what lets a report arriving minutes later — naming no call
     /// at all — find the call it belongs to.
-    private mutating func rememberLaunchedTask(in output: String, of toolID: String) {
+    /// Says whether the output was such a banner.
+    private mutating func rememberLaunchedTask(in output: String, of toolID: String) -> Bool {
         let banner = output.prefix(Self.launchBannerLimit)
-        guard let range = banner.range(of: "Task ID:") else { return }
+        guard let range = banner.range(of: "Task ID:") else { return false }
         let id = banner[range.upperBound...].prefix { $0 != "\n" }
             .trimmingCharacters(in: .whitespaces)
-        guard !id.isEmpty else { return }
+        guard !id.isEmpty else { return false }
         taskLaunches[id] = toolID
+        return true
     }
 
     /// How far into a tool's output a launch banner is looked for. Every tool result of every turn
@@ -596,13 +598,14 @@ struct Assembler {
         for block in content where block["type"] as? String == "tool_result" {
             guard let toolID = block["tool_use_id"] as? String else { continue }
             let flattened = Self.flatten(block["content"])
-            rememberLaunchedTask(in: flattened, of: toolID)
+            let launched = rememberLaunchedTask(in: flattened, of: toolID)
             guard var call = tools[toolID] else { continue }
             // The same ceiling the transcript reader applies, so a `cat` of something enormous
             // does not lodge megabytes in the session store for the life of the process — and so
             // a turn read live and the same turn read back off disk say the same thing.
             call.output = String(flattened.prefix(TranscriptParser.toolOutputLimit))
             call.status = (block["is_error"] as? Bool == true) ? .error : .completed
+            call.launchedAt = launched ? toolStarted[toolID] : nil
             call.made = MadeMedia.files(
                 tool: call.name, input: call.input, output: flattened, cwd: workdir,
                 toolID: toolID, from: toolStarted[toolID] ?? Date(), to: Date())

@@ -495,13 +495,14 @@ struct TranscriptFold: Sendable {
         changed: inout Set<String>
     ) {
         guard let location = toolLocation[toolID] else { return }
-        rememberLaunchedTask(in: output, of: toolID)
+        let launched = rememberLaunchedTask(in: output, of: toolID) ? toolStarted[toolID] : nil
         let started = toolStarted[toolID] ?? stamp
         let folder = cwd
         let update: (inout Message) -> Void = { message in
             guard case .tool(var call) = message.parts[location.partIndex] else { return }
             call.output = String(output.prefix(TranscriptParser.toolOutputLimit))
             call.status = isError ? .error : .completed
+            call.launchedAt = launched
             call.made = MadeMedia.files(
                 tool: call.name, input: call.input, output: output, cwd: folder, toolID: toolID,
                 from: started, to: stamp)
@@ -519,13 +520,15 @@ struct TranscriptFold: Sendable {
     /// A tool that hands its work to the background answers with a banner naming the task it just
     /// started. Reading that one line here is what lets a report arriving minutes later — possibly
     /// in another process, naming no call at all — find the call it belongs to.
-    private mutating func rememberLaunchedTask(in output: String, of toolID: String) {
+    /// Says whether the output was such a banner.
+    private mutating func rememberLaunchedTask(in output: String, of toolID: String) -> Bool {
         let banner = output.prefix(Self.launchBannerLimit)
-        guard let range = banner.range(of: "Task ID:") else { return }
+        guard let range = banner.range(of: "Task ID:") else { return false }
         let id = banner[range.upperBound...].prefix { $0 != "\n" }
             .trimmingCharacters(in: .whitespaces)
-        guard !id.isEmpty else { return }
+        guard !id.isEmpty else { return false }
         taskLaunches[id] = toolID
+        return true
     }
 
     /// How far into a tool's output a launch banner is looked for. Every tool result in every
