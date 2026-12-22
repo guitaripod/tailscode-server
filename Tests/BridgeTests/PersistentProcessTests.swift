@@ -961,6 +961,25 @@ struct RelevelTests {
         #expect(await assistantTexts(store, session.id) == ["answer"])
     }
 
+    @Test("The level a turn already runs at ends no step")
+    func theSameLevelEndsNoStep() async throws {
+        let fake = try StdinClaude()
+        defer { fake.cleanUp() }
+        let store = makeStore(fake)
+        var request = CreateRequest(directory: fake.root.path)
+        request.effort = "low"
+        let session = await store.create(request)
+
+        _ = await store.send(session.id, request: SendRequest(text: "take steps"))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await store.relevel(session.id, effort: "low") == .applied(.nextStep))
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
+        try await Task.sleep(for: .milliseconds(300))
+
+        #expect(!FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("carry").path))
+        #expect(await assistantTexts(store, session.id) == ["answer"])
+    }
+
     @Test("Stopping a turn withdraws the carry-on it had not reached, so nothing runs after the stop")
     func stoppingWithdrawsTheCarryOn() async throws {
         let fake = try StdinClaude()

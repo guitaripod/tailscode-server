@@ -723,8 +723,9 @@ actor ClaudeProcess {
     /// level for the next one. Several changes before the step ends share one carry-on, which
     /// takes the last.
     func relevel(_ level: String, duringTurn: Bool) async -> Relevel {
-        guard isRunning,
-            await control("apply_flag_settings", fields: ["settings": ["effortLevel": level]])
+        guard isRunning else { return .refused }
+        guard level != effort else { return duringTurn ? .nextStep : .nextTurn }
+        guard await control("apply_flag_settings", fields: ["settings": ["effortLevel": level]])
         else { return .refused }
         effort = level
         guard duringTurn else { return .nextTurn }
