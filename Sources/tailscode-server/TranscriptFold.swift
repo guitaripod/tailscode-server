@@ -141,6 +141,11 @@ struct TranscriptFold: Sendable {
             return
         }
         if line["type"] as? String == "attachment" {
+            if let report = queuedReport(in: line) {
+                let stamp = (line["timestamp"] as? String).flatMap(TranscriptParser.parseTimestamp) ?? Date()
+                ingestTaskNotification(report, at: stamp, changed: &changed)
+                return
+            }
             guard let attachment = line["attachment"] as? [String: Any],
                 let status = GoalStatus(
                     attachment: attachment,
@@ -587,6 +592,20 @@ struct TranscriptFold: Sendable {
         else { return nil }
         let name = said.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? nil : name
+    }
+
+    /// The report in a line the harness queued for a turn that was still running. Work that ends
+    /// between turns is reported in a line of its own; work that ends during one is handed to the
+    /// agent as an attachment, and nothing else in the transcript says that it ended.
+    private func queuedReport(in line: [String: Any]) -> String? {
+        guard includeSidechain || line["isSidechain"] as? Bool != true,
+            let attachment = line["attachment"] as? [String: Any],
+            attachment["type"] as? String == "queued_command"
+        else { return nil }
+        let said =
+            attachment["prompt"] as? String
+            ?? (attachment["prompt"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        return said.flatMap { TranscriptParser.isTaskNotification($0) ? $0 : nil }
     }
 
     /// The harness's report that background work ended, seated back on the call that started it.

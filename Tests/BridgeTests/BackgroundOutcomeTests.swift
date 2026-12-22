@@ -112,6 +112,32 @@ struct BackgroundOutcomeTests {
         #expect(outcome?.reportedAt == TranscriptParser.parseTimestamp("2026-08-15T09:04:12.000Z"))
     }
 
+    @Test("A report handed to a turn still running reaches its call, and ends no turn")
+    func aReportDuringATurnReachesItsCall() {
+        func queued(_ prompt: Any, kind: String = "queued_command") -> String {
+            line([
+                "type": "attachment", "uuid": "at1", "timestamp": "2026-08-15T09:04:12.000Z",
+                "attachment": ["type": kind, "commandMode": "task-notification", "prompt": prompt],
+            ])
+        }
+        let report = """
+            <task-notification>
+            <task-id>w2cxy65y7</task-id>
+            <tool-use-id>toolu_01</tool-use-id>
+            <status>completed</status>
+            <summary>Dynamic workflow "flyr" completed</summary>
+            </task-notification>
+            """
+        for prompt in [report as Any, [["type": "text", "text": report]] as Any] {
+            let messages = fold(launch() + [queued(prompt)])
+            let outcome = workflowCall(in: messages)?.background
+            #expect(outcome?.status == .completed)
+            #expect(outcome?.reportedAt == TranscriptParser.parseTimestamp("2026-08-15T09:04:12.000Z"))
+            #expect(messages.count == 2)
+        }
+        #expect(workflowCall(in: fold(launch() + [queued("and check the return leg")]))?.background == nil)
+    }
+
     @Test("And the reader still gets the one sentence, not the markup")
     func theSentenceSurvivesToo() {
         let messages = fold(
