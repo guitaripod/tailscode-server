@@ -194,4 +194,82 @@ struct LiveActivityCadenceTests {
             try await Task.sleep(for: .milliseconds(50))
         }
     }
+
+    private func inFront(_ registration: LiveActivityRegistration, _ front: Bool = true) -> LiveActivityRegistration {
+        var registration = registration
+        registration.inFront = front ? true : nil
+        return registration
+    }
+
+    @Test("A board whose app is in front hears of work moving on every five minutes, and every half minute once it leaves")
+    func boardInFront() async {
+        let recorder = CadenceRecorder()
+        let pusher = LiveActivityPusher(transport: recorder, startDelay: 3600, boardGather: 0)
+        let chats = ["a", "b"]
+        for chat in chats {
+            await pusher.register(inFront(card("board", board: true)), sessionID: chat, turnOpen: true)
+        }
+        func run(_ seconds: Range<Int>) async {
+            for second in seconds {
+                let now = start.addingTimeInterval(Double(second))
+                for (index, chat) in chats.enumerated() {
+                    await pusher.noteEvent(BusyTurn.events(at: second + index), sessionID: chat, now: now)
+                }
+                await pusher.flushProgress(now: now)
+                await pusher.flushBoards(now: now)
+            }
+            await pusher.settled()
+        }
+        await run(0..<600)
+        let seen = await recorder.to("board").count
+        #expect(seen <= 600 / Int(LiveActivityPusher.frontGap) + 1)
+        await pusher.register(inFront(card("board", board: true), false), sessionID: "a", turnOpen: true)
+        await run(600..<900)
+        let after = await recorder.to("board").count - seen
+        #expect(after >= 300 / Int(LiveActivityPusher.progressGap) - 1)
+        #expect(after <= 300 / Int(LiveActivityPusher.progressGap) + 1)
+    }
+
+    @Test("A card whose app is in front still hears a question at once, and another device's card is pushed as ever")
+    func cardInFront() async {
+        let recorder = CadenceRecorder()
+        let pusher = LiveActivityPusher(transport: recorder, startDelay: 3600)
+        await pusher.register(inFront(card("held", device: "phone")), sessionID: "s", turnOpen: true)
+        await pusher.register(card("tablet", device: "tablet"), sessionID: "s", turnOpen: true)
+        for second in 0..<300 {
+            let now = start.addingTimeInterval(Double(second))
+            await pusher.noteEvent(BusyTurn.events(at: second), sessionID: "s", now: now)
+            await pusher.flushProgress(now: now)
+        }
+        await pusher.settled()
+        #expect(await recorder.to("held").count == 1)
+        #expect(await recorder.to("tablet").count >= 9)
+        await pusher.noteEvent(
+            .toolUpserted(messageID: "m", ToolCall(id: "q", name: "AskUserQuestion", input: "", status: .running)),
+            sessionID: "s", now: start.addingTimeInterval(301))
+        await pusher.settled()
+        #expect(await recorder.to("held").map(\.priority).last == "10")
+    }
+
+    @Test("A board is redrawn by itself when a moving row falls quiet, never for a row already quiet")
+    func boardStale() {
+        func row(_ id: String, moved: TimeInterval?, ended: Bool = false) -> LiveActivityCard {
+            var brief = CardBrief()
+            brief.stamps = moved.map { [start.addingTimeInterval($0)] } ?? []
+            return LiveActivityCard(
+                sessionID: id, registrations: [], title: id, startedAt: start,
+                detail: ended ? CardDetail.finished.rawValue : CardDetail.thinking.rawValue, tool: nil, toolCount: 0,
+                background: 0, failed: false, stopped: false, turnOpen: !ended, endedAt: ended ? start : nil,
+                lastPushAt: start, lastEventAt: start, brief: brief)
+        }
+        let quiet = LiveActivityPusher.quietAfter, ceiling = LiveActivityPusher.staleAfter
+        func stale(_ rows: [LiveActivityCard], grace: TimeInterval = 0) -> TimeInterval? {
+            LiveActivityPusher.boardStaleDate(rows, now: start, grace: grace)?.timeIntervalSince(start)
+        }
+        #expect(stale([row("a", moved: -5), row("b", moved: -600)]) == quiet - 5)
+        #expect(stale([row("a", moved: -600), row("b", moved: -90)]) == ceiling)
+        #expect(stale([row("a", moved: nil)]) == ceiling)
+        #expect(stale([row("a", moved: -5)], grace: 270) == quiet - 5 + 270)
+        #expect(stale([row("a", moved: -5, ended: true)]) == nil)
+    }
 }

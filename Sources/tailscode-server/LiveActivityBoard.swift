@@ -112,11 +112,20 @@ extension LiveActivityPusher {
     }
 
     /// When the board's news may leave: once the burst is gathered, and work moving on no sooner
-    /// than `progressGap` after the board's last push.
+    /// than the board's gap after its last push.
     private func boardDue(_ token: String, news: BoardNews, now: Date) -> Date {
         let gathered = now.addingTimeInterval(boardGather)
         guard news.waits, let last = boardPushedAt[token] else { return gathered }
-        return max(gathered, last.addingTimeInterval(progressGap))
+        return max(gathered, last.addingTimeInterval(gap(ofBoard: token)))
+    }
+
+    /// The least time between two pushes of work moving on to this board: `frontGap` while the app
+    /// it is on is in front, `progressGap` otherwise.
+    private func gap(ofBoard token: String) -> TimeInterval {
+        let inFront = cards.values.contains { card in
+            card.registrations.contains { $0.board == true && $0.token == token && $0.inFront == true }
+        }
+        return inFront ? max(Self.frontGap, progressGap) : progressGap
     }
 
     /// Sends every board whose news is due by `now`: what the clock does by itself, and what a
@@ -150,7 +159,8 @@ extension LiveActivityPusher {
         boardQueue[token] = nil
         news.now = max(news.now, held)
         let rows = rows(onBoard: token)
-        guard let body = Self.boardBody(rows, news: news, ultracode: ultracode) else { return }
+        let grace = gap(ofBoard: token) - progressGap
+        guard let body = Self.boardBody(rows, news: news, ultracode: ultracode, grace: grace) else { return }
         boardPushedAt[token] = body.event == "end" ? nil : news.now
         let (status, reason) = await transport.pushLiveActivity(
             body: body.data, token: token, environment: news.environment, priority: news.priority)
@@ -160,7 +170,7 @@ extension LiveActivityPusher {
     /// The board as it stands: its rows ranked and cut to what the board draws and what APNs takes,
     /// or its end once no row is left.
     static func boardBody(
-        _ rows: [LiveActivityCard], news: BoardNews, ultracode: [String: Bool]
+        _ rows: [LiveActivityCard], news: BoardNews, ultracode: [String: Bool], grace: TimeInterval = 0
     ) -> (data: Data, event: String)? {
         let now = news.now
         guard !rows.isEmpty else {
@@ -177,7 +187,7 @@ extension LiveActivityPusher {
             for parts in BriefParts.allCases {
                 let object = boardObject(
                     shown, hidden: ranked.dropFirst(shown.count).map(\.sessionID), news: news,
-                    ultracode: ultracode, event: "update", parts: parts)
+                    ultracode: ultracode, event: "update", parts: parts, grace: grace)
                 guard let data = try? JSONSerialization.data(withJSONObject: object) else { continue }
                 last = data
                 if data.count <= payloadLimit { return (data, "update") }
@@ -190,7 +200,7 @@ extension LiveActivityPusher {
 
     static func boardObject(
         _ rows: [LiveActivityCard], hidden: [String], news: BoardNews, ultracode: [String: Bool],
-        event: String, parts: BriefParts
+        event: String, parts: BriefParts, grace: TimeInterval = 0
     ) -> [String: Any] {
         let now = news.now
         var state: [String: Any] = [
@@ -203,8 +213,7 @@ extension LiveActivityPusher {
             "content-state": state,
             "relevance-score": rows.map(\.reading.relevance).max() ?? 10,
         ]
-        let live = rows.filter { !$0.isSettled }
-        if let stale = live.map({ staleDate($0, now: now) }).min() {
+        if let stale = boardStaleDate(rows, now: now, grace: grace) {
             aps["stale-date"] = Int(stale.timeIntervalSince1970)
         }
         if let alert = news.alert, let card = rows.first(where: { $0.sessionID == alert.sessionID }),
@@ -219,6 +228,22 @@ extension LiveActivityPusher {
             ] as [String: Any]
         }
         return ["aps": aps]
+    }
+
+    /// When the phone redraws the board by itself: the next moment a row still moving would read as
+    /// quiet. A row already quiet is drawn as quiet by this very push, so it asks for nothing more;
+    /// dating the board by it had every push of a board with one long command on it drawn twice, a
+    /// second apart. `grace` is how much longer than usual the next push may take.
+    static func boardStaleDate(_ rows: [LiveActivityCard], now: Date, grace: TimeInterval = 0) -> Date? {
+        let live = rows.filter { !$0.isSettled }
+        guard !live.isEmpty else { return nil }
+        let ceiling = now.addingTimeInterval(staleAfter)
+        let next = live.compactMap { card -> Date? in
+            guard card.reading != .question, card.reading != .approval, let moved = card.brief?.moved else { return nil }
+            let quiet = moved.addingTimeInterval(quietAfter)
+            return quiet > now ? quiet.addingTimeInterval(grace) : nil
+        }.min()
+        return min(max(next ?? ceiling, now.addingTimeInterval(1)), ceiling)
     }
 
     /// One row: the card's own state, as a card of its own would be pushed, with its brief cut to
@@ -245,7 +270,7 @@ extension LiveActivityPusher {
                 LiveActivityRegistration(
                     token: board.token, environment: board.environment, startedAt: card.startedAt,
                     title: card.title, endAlert: board.endAlert, deviceID: starter.deviceID,
-                    board: true))
+                    board: true, inFront: board.inFront))
             cards[sessionID] = card
             persist()
             queueBoard(board.token, environment: board.environment, priority: "10", alert: nil, now: now)
@@ -327,10 +352,12 @@ extension LiveActivityPusher {
             for index in card.registrations.indices
             where card.registrations[index].board == true
                 && card.registrations[index].deviceID == deviceID
-                && card.registrations[index].token != registration.token
+                && (card.registrations[index].token != registration.token
+                    || card.registrations[index].inFront != registration.inFront)
             {
                 card.registrations[index].token = registration.token
                 card.registrations[index].environment = registration.environment
+                card.registrations[index].inFront = registration.inFront
                 changed = true
             }
             if waited, !card.isSettled, card.turnOpen, !card.follows(device: deviceID),
@@ -340,7 +367,8 @@ extension LiveActivityPusher {
                     LiveActivityRegistration(
                         token: registration.token, environment: registration.environment,
                         startedAt: card.startedAt, title: card.title,
-                        endAlert: registration.endAlert, deviceID: deviceID, board: true))
+                        endAlert: registration.endAlert, deviceID: deviceID, board: true,
+                        inFront: registration.inFront))
                 changed = true
                 joined = true
                 log("row for \(id) joined the board started on …\(deviceID.suffix(6))")

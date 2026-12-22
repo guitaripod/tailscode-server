@@ -20,6 +20,10 @@ struct LiveActivityRegistration: Codable, Sendable, Equatable {
     /// conversation is a row on it, and a push carries every row the device follows. Set by the
     /// route the app registers a row through, never read from the body.
     var board: Bool?
+    /// The app holding the card is in front, where nobody sees the card: work moving on then waits
+    /// `frontGap` rather than `progressGap`, and the app writes the card itself as it leaves the
+    /// screen. Absent when it is not, and from apps before it.
+    var inFront: Bool?
 
     /// Whether this registration is the same card on the same installation as `other`: the same
     /// device when both say which. An app from before the device's name followed a conversation
@@ -388,6 +392,10 @@ actor LiveActivityPusher {
     /// sent at APNs' power-considerate priority. A card that needs the person, starts, settles
     /// or ends goes at once.
     static let progressGap: TimeInterval = 30
+    /// The least time between two such pushes to a device whose app is in front: iOS shows neither
+    /// the island nor the Lock Screen over the app a card belongs to, so a push there is a drawing
+    /// nobody sees. Never forever, because an app that died in front says so to nobody.
+    static let frontGap: TimeInterval = 300
     /// How long a live card may hear nothing before the phone redraws it as quiet: the Agents
     /// wall's own threshold, so a stall reads the same on the Lock Screen as on the wall.
     static let quietAfter: TimeInterval = 45
@@ -421,6 +429,8 @@ actor LiveActivityPusher {
     /// When each board was last pushed, by its token, which its next push of work moving on waits
     /// `progressGap` from.
     var boardPushedAt: [String: Date] = [:]
+    /// When work moving on was last pushed to each card whose app is in front, by its token.
+    private var frontPushedAt: [String: Date] = [:]
     /// Whether the latest turn this bridge started for each conversation runs at ultracode, by the
     /// chat's effort or by the word. Kept beside the cards rather than on one, because the turn
     /// starts before the phone has handed over the token of the card that will follow it.
@@ -1113,6 +1123,7 @@ actor LiveActivityPusher {
         var bodies: [String: Data] = [:]
         var sends: [(LiveActivityRegistration, Data)] = []
         for registration in card.registrations where registration.board != true {
+            guard !progress || leavesUnseen(registration, now: now) else { continue }
             let alert =
                 alerts && !quietAtDesk(registration.deviceID, now: now) ? registration.endAlert : nil
             let key = alert ?? ""
@@ -1140,6 +1151,18 @@ actor LiveActivityPusher {
             if self.deliveries[sessionID]?.id == id { self.deliveries[sessionID] = nil }
         }
         deliveries[sessionID] = (id, task)
+    }
+
+    /// Whether work moving on may be pushed to this card now: always while its app is away, and
+    /// once every `frontGap` while it is in front.
+    private func leavesUnseen(_ registration: LiveActivityRegistration, now: Date) -> Bool {
+        guard registration.inFront == true else {
+            frontPushedAt[registration.token] = nil
+            return true
+        }
+        if let last = frontPushedAt[registration.token], now.timeIntervalSince(last) < Self.frontGap { return false }
+        frontPushedAt[registration.token] = now
+        return true
     }
 
     /// Waits until every push already asked for has been answered — for a test, which must read
