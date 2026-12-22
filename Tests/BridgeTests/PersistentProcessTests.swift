@@ -38,6 +38,39 @@ private struct StdinClaude {
                     $P '%s\\n' '{"type":"system","subtype":"background_tasks_changed","tasks":[]}'
                   fi
                   ;;
+                *apply_flag_settings*)
+                  rid=$(echo "$line" | sed -n 's/.*"request_id":"\\([^"]*\\)".*/\\1/p')
+                  echo "$line" | sed -n 's/.*"effortLevel":"\\([^"]*\\)".*/\\1/p' > "\(root.appendingPathComponent("level").path)"
+                  $P '%s\\n' "{\\"type\\":\\"control_response\\",\\"response\\":{\\"subtype\\":\\"success\\",\\"request_id\\":\\"$rid\\"}}"
+                  ;;
+                *cancel_async_message*)
+                  rid=$(echo "$line" | sed -n 's/.*"request_id":"\\([^"]*\\)".*/\\1/p')
+                  rm -f "\(root.appendingPathComponent("carry").path)"
+                  touch "\(root.appendingPathComponent("withdrawn").path)"
+                  $P '%s\\n' "{\\"type\\":\\"control_response\\",\\"response\\":{\\"subtype\\":\\"success\\",\\"request_id\\":\\"$rid\\"}}"
+                  ;;
+                *\\"priority\\":\\"now\\"*)
+                  touch "\(root.appendingPathComponent("carry").path)"
+                  ;;
+                *steps*)
+                  rm -f "\(stop)"
+                  $P '%s\\n' '{"type":"system","subtype":"init","session_id":"persist-session"}'
+                  $P '%s\\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"tool_use","id":"tu-s1","name":"Bash","input":{"command":"sleep 1"}}]}}'
+                  ( sleep 1.2
+                    [ -f "\(stop)" ] && exit 0
+                    $P '%s\\n' '{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu-s1","content":"slept"}]}}'
+                    if [ -f "\(root.appendingPathComponent("carry").path)" ]; then
+                      rm -f "\(root.appendingPathComponent("carry").path)"
+                      $P '%s\\n' '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":""}'
+                      $P '%s\\n' '{"type":"system","subtype":"init","session_id":"persist-session"}'
+                      $P '%s\\n' '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}'
+                      $P '%s\\n' "{\\"type\\":\\"stream_event\\",\\"event\\":{\\"type\\":\\"content_block_delta\\",\\"index\\":0,\\"delta\\":{\\"type\\":\\"text_delta\\",\\"text\\":\\"at $(cat "\(root.appendingPathComponent("level").path)")\\"}}}"
+                    else
+                      $P '%s\\n' '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}'
+                      $P '%s\\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"answer"}}}'
+                    fi
+                    $P '%s\\n' '{"type":"result","subtype":"success","is_error":false}' ) &
+                  ;;
                 *control_request*)
                   rid=$(echo "$line" | sed -n 's/.*"request_id":"\\([^"]*\\)".*/\\1/p')
                   touch "\(stop)"
@@ -874,5 +907,95 @@ struct PersistentProcessEdgeTests {
         await store.delete(session.id)
         #expect(await !store.hasQueuedOrRunningTurn(session.id))
         #expect(await store.turnsInFlight(activeClaudeIDs: []) == 0)
+    }
+}
+
+@Suite("A level sent while a conversation runs")
+struct RelevelTests {
+    private func watchStatuses(_ store: SessionStore, _ id: String) async -> (Statuses, Task<Void, Never>) {
+        let caster = await store.broadcaster(for: id)
+        let (_, events) = caster.subscribe()
+        let statuses = Statuses()
+        let watcher = Task {
+            for await event in events {
+                if case .status(let value) = event { await statuses.append(value) }
+            }
+        }
+        return (statuses, watcher)
+    }
+
+    @Test("A turn waiting on a tool takes the level in at its next step and stays one turn")
+    func aRunningTurnTakesTheLevelAtItsNextStep() async throws {
+        let fake = try StdinClaude()
+        defer { fake.cleanUp() }
+        let store = makeStore(fake)
+        let session = await store.create(CreateRequest(directory: fake.root.path))
+        let (statuses, watcher) = await watchStatuses(store, session.id)
+        defer { watcher.cancel() }
+
+        _ = await store.send(session.id, request: SendRequest(text: "take steps"))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await store.relevel(session.id, effort: "high") == .applied(.nextStep))
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
+        try await Task.sleep(for: .milliseconds(300))
+
+        #expect(await assistantTexts(store, session.id) == ["at high"])
+        #expect(await statuses.values == ["running", "idle"])
+        #expect(fake.starts == 1)
+    }
+
+    @Test("A level sent between turns is the next turn's and starts nothing")
+    func aLevelBetweenTurnsWaitsForTheNext() async throws {
+        let fake = try StdinClaude()
+        defer { fake.cleanUp() }
+        let store = makeStore(fake)
+        let session = await store.create(CreateRequest(directory: fake.root.path))
+
+        _ = await store.send(session.id, request: SendRequest(text: "one"))
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
+        #expect(await store.relevel(session.id, effort: "low") == .applied(.nextTurn))
+        try await Task.sleep(for: .milliseconds(300))
+
+        #expect(await !store.hasQueuedOrRunningTurn(session.id))
+        #expect(!FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("carry").path))
+        #expect(await assistantTexts(store, session.id) == ["answer"])
+    }
+
+    @Test("Stopping a turn withdraws the carry-on it had not reached, so nothing runs after the stop")
+    func stoppingWithdrawsTheCarryOn() async throws {
+        let fake = try StdinClaude()
+        defer { fake.cleanUp() }
+        let store = makeStore(fake)
+        let session = await store.create(CreateRequest(directory: fake.root.path))
+        let (statuses, watcher) = await watchStatuses(store, session.id)
+        defer { watcher.cancel() }
+
+        _ = await store.send(session.id, request: SendRequest(text: "take steps"))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await store.relevel(session.id, effort: "max") == .applied(.nextStep))
+        #expect(await store.abortTurn(session.id).stopped)
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
+        try await Task.sleep(for: .milliseconds(1500))
+
+        #expect(FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("withdrawn").path))
+        #expect(await statuses.values == ["running", "idle"])
+        #expect(await !store.hasQueuedOrRunningTurn(session.id))
+    }
+
+    @Test("Ultracode waits for the message that asks for it, and an unknown conversation is said to be one")
+    func ultracodeAndUnknownConversations() async throws {
+        let fake = try StdinClaude()
+        defer { fake.cleanUp() }
+        let store = makeStore(fake)
+        let session = await store.create(CreateRequest(directory: fake.root.path))
+
+        _ = await store.send(session.id, request: SendRequest(text: "take steps"))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await store.relevel(session.id, effort: "ultracode") == .applied(.nextTurn))
+        #expect(await store.relevel("nobody", effort: "high") == .unknownSession)
+        #expect(await store.relevel(session.id, effort: " ") == .invalid("An effort level is needed."))
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
+
+        #expect(await assistantTexts(store, session.id) == ["answer"])
     }
 }

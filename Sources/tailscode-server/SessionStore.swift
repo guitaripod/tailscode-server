@@ -1397,7 +1397,26 @@ actor SessionStore {
             linkClaudeSession(id, claudeSessionID: sid)
         }
         openTurns[id] = turn
-        if object["type"] as? String == "result" { closeTurn(id, fallback: nil) }
+        if object["type"] as? String == "result", object[ClaudeProcess.carriedKey] as? Bool != true {
+            closeTurn(id, fallback: nil)
+        }
+    }
+
+    /// A level asked for while a conversation runs: its turn takes it in at the next step, or
+    /// its next turn does when none is under way. The conversation's recorded level is left as
+    /// the last message set it, because a message is what changes it; ultracode is a way of
+    /// running a process rather than a level, so it waits for the message that asks for it.
+    func relevel(_ id: String, effort: String) async -> RelevelOutcome {
+        guard let session = sessions.peek(id) else { return .unknownSession }
+        let level = effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !level.isEmpty else { return .invalid("An effort level is needed.") }
+        guard session.agent == nil, level != Self.ultracodeEffort, let process = processes[id] else {
+            return .applied(.nextTurn)
+        }
+        switch await process.relevel(level, duringTurn: openTurns[id] != nil) {
+        case .refused: return .refused("Claude Code on this machine did not take the level.")
+        case let applied: return .applied(applied)
+        }
     }
 
     /// Which lines are a turn beginning when none is open. The CLI's own bookkeeping — a task

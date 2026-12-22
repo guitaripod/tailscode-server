@@ -292,6 +292,9 @@ struct BridgeStatus: Encodable {
     /// of a conversation, and a read that names `A-IM: tailscode-messages` beside the tag of the
     /// copy it holds is answered with what changed since (`226`).
     var tail = 1
+    /// Protocol version of a level sent without a message (`POST /sessions/:id/effort`), which a
+    /// running turn takes in at its next step.
+    var effort = 1
     /// Whether Claude Code is on this machine. Where it is not, `model` names what the first
     /// ready agent runs, and a client offers none of Claude's models and asks for no sign-in.
     /// A bridge that does not say is one that takes Claude Code to be there.
@@ -1304,6 +1307,26 @@ func registerRoutes(
     router.delete("sessions/:id/revert") { _, context in
         let id = context.parameters.get("id") ?? ""
         return revertResponse(await store.restoreRevert(id))
+    }
+
+    /// Changes the level a conversation thinks at without a message (`{"effort": …}`), answered
+    /// with when it is taken in: `step` for a turn under way, at its next step, and `turn` for
+    /// the next turn.
+    router.post("sessions/:id/effort") { request, context in
+        let id = context.parameters.get("id") ?? ""
+        guard let body = try? await decodeBody(RelevelRequest.self, request) else {
+            return jsonResponse(["error": "bad request"], status: .badRequest)
+        }
+        switch await store.relevel(id, effort: body.effort) {
+        case .applied(let relevel):
+            return jsonResponse(RelevelAnswer(applies: relevel == .nextStep ? "step" : "turn"))
+        case .unknownSession:
+            return jsonResponse(["error": "not found"], status: .notFound)
+        case .invalid(let reason):
+            return jsonResponse(["error": reason], status: .badRequest)
+        case .refused(let reason):
+            return jsonResponse(["error": reason], status: .unprocessableContent)
+        }
     }
 
     router.post("sessions/:id/abort") { request, context in

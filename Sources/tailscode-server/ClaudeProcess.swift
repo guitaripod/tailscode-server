@@ -547,6 +547,12 @@ actor ClaudeProcess {
     private var pendingControls: [String: CheckedContinuation<Data?, Never>] = [:]
     private var swallowing: CheckedContinuation<Bool, Never>?
     private var requestCounter = 0
+    /// The conversation's tool calls in the turn under way that have not been answered yet.
+    private var openSteps: Set<String> = []
+    /// A level waiting for the turn's next tool call to be taken in at.
+    private var levelAtNextStep = false
+    /// The carry-on written to take a new level in, until the step it ends has ended.
+    private var carryOn: String?
 
     /// How long a control request or a slash command is given to answer before the process is
     /// judged unresponsive to it. Both answer in milliseconds when they answer at all.
@@ -689,7 +695,89 @@ actor ClaudeProcess {
     /// has running in the background. False when the process did not answer, which is the cue to
     /// end it the hard way.
     func interrupt() async -> Bool {
-        await control("interrupt", fields: [:])
+        levelAtNextStep = false
+        if let carried = carryOn {
+            carryOn = nil
+            _ = await control("cancel_async_message", fields: ["message_uuid": carried])
+        }
+        return await control("interrupt", fields: [:])
+    }
+
+    /// How a level asked for during a conversation reaches it.
+    enum Relevel: Sendable, Equatable {
+        /// From the turn's next step: once the tools it is waiting on have answered, before the
+        /// model is asked again.
+        case nextStep
+        /// From the next turn, because no turn is under way.
+        case nextTurn
+        /// The CLI did not take it.
+        case refused
+    }
+
+    /// Sets the level the CLI thinks at. The CLI fixes a turn's level when the turn starts, so a
+    /// turn under way takes a new one in by ending at its next step and carrying straight on with
+    /// a message marked as the harness's own (`priority: now`, `isSynthetic`): the CLI waits for
+    /// the tools it is running rather than stopping them, writes no interruption, and keeps the
+    /// message out of the conversation a person reads. A turn writing its answer has no step to
+    /// end at, so the carry-on waits for its next tool call, and a turn that ends first leaves the
+    /// level for the next one. Several changes before the step ends share one carry-on, which
+    /// takes the last.
+    func relevel(_ level: String, duringTurn: Bool) async -> Relevel {
+        guard isRunning,
+            await control("apply_flag_settings", fields: ["settings": ["effortLevel": level]])
+        else { return .refused }
+        effort = level
+        guard duringTurn else { return .nextTurn }
+        if openSteps.isEmpty { levelAtNextStep = true } else { carryOnNow() }
+        return .nextStep
+    }
+
+    private func carryOnNow() {
+        levelAtNextStep = false
+        guard carryOn == nil else { return }
+        let id = UUID().uuidString.lowercased()
+        do {
+            try write([
+                "type": "user", "message": ["role": "user", "content": Self.carryOnWords],
+                "priority": "now", "isSynthetic": true, "uuid": id,
+            ])
+            carryOn = id
+        } catch {}
+    }
+
+    static let carryOnWords = "The reasoning effort was changed. Carry on where you left off."
+
+    /// The key a turn's step boundary is handed to the store under: the `result` that ends the
+    /// step a carry-on took a new level in at, which is not the end of the person's turn.
+    static let carriedKey = "tailscodeCarriedOn"
+
+    /// Keeps count of the steps of the turn under way, and marks the `result` a carry-on ends a
+    /// step with. Only the conversation's own lines count: a subagent's are tagged with the call
+    /// that launched it, and that call is the step.
+    private func noteSteps(_ object: [String: Any], type: String?) -> [String: Any]? {
+        guard !(object["parent_tool_use_id"] is String) else { return nil }
+        switch type {
+        case "assistant":
+            for block in contentBlocks(of: object) where block["type"] as? String == "tool_use" {
+                if let id = block["id"] as? String { openSteps.insert(id) }
+            }
+            if levelAtNextStep, !openSteps.isEmpty { carryOnNow() }
+        case "user":
+            for block in contentBlocks(of: object) where block["type"] as? String == "tool_result" {
+                if let id = block["tool_use_id"] as? String { openSteps.remove(id) }
+            }
+        case "result":
+            openSteps = []
+            levelAtNextStep = false
+            guard carryOn != nil else { return nil }
+            carryOn = nil
+            var marked = object
+            marked[Self.carriedKey] = true
+            return marked
+        default:
+            break
+        }
+        return nil
     }
 
     func setModel(_ wanted: String) async -> Bool {
@@ -901,6 +989,13 @@ actor ClaudeProcess {
                 swallowing?.resume(returning: true)
                 swallowing = nil
             }
+            return
+        }
+        if let marked = noteSteps(object, type: type),
+            let data = try? JSONSerialization.data(withJSONObject: marked),
+            let carried = String(data: data, encoding: .utf8)
+        {
+            await sink(self, carried)
             return
         }
         await sink(self, line)

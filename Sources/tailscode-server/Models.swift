@@ -555,6 +555,26 @@ struct SendRequest: Codable, Sendable {
     var replyStyle: String?
 }
 
+/// `POST /sessions/:id/effort`: the level a conversation thinks at from now on, sent without a
+/// message.
+struct RelevelRequest: Codable, Sendable {
+    var effort: String
+}
+
+/// What became of a level sent without a message.
+enum RelevelOutcome: Sendable, Equatable {
+    case applied(ClaudeProcess.Relevel)
+    case unknownSession
+    case invalid(String)
+    case refused(String)
+}
+
+/// The answer to `POST /sessions/:id/effort`: when the level is taken in, `step` for the turn
+/// under way at its next step and `turn` for the next turn.
+struct RelevelAnswer: Encodable, Sendable {
+    let applies: String
+}
+
 /// `POST /sessions/:id/revert`: the person's message a conversation is wound back to.
 struct RevertRequest: Codable, Sendable {
     var messageID: String
