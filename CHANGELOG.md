@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.84.0 — 2026-12-22
+
+- **A workflow is timed from its own launch.** A call that hands its work to the background now carries `launchedAt`, when it was made. Until now a client had only the time of the message holding the call, which is the time of the message's first word: in a long turn a workflow that ran four and a half minutes read as nine and a half. Tailscode picks this up with CodingAgentKit 0.108.0.
+
 ## 1.83.0 — 2026-12-22
 
 - **A chat that ran at ultracode says so.** Tailscode sends ultracode as the hottest level with the word in the prompt, so the level a conversation recorded read `max` and an app that had not sent the turn itself showed it at that level. Every conversation in `GET /sessions` and `GET /sessions/:id` now carries `ultracode: true` while its latest turn the person asked for ran at ultracode, read from the level and the words it went out with; a plain turn after it takes it away, and work the agent left running coming back never changes it. A conversation from before this release is read from its last prompt. Tailscode picks this up with CodingAgentKit 0.107.0.
