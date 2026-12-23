@@ -67,7 +67,7 @@ identity when the gate is on — see Security.
 | GET | `/git/commit` | `?hash=`, `?dir=`/`?session=` | `GitCommitDetail` via show + numstat |
 | GET | `/work` | `?since=`, `?limit=`, `?session=`, `?hash=` | `WorkAnswer` — every commit this machine's conversations made, newest first, each with its conversation, the paths it changed, whether a remote has it and the tag it shipped in; joined from the transcripts' commit commands and the repositories' logs, with nothing written into a repository |
 | GET | `/commands` | `?directory=` | `[AgentCommand]` — slash commands a headless turn will resolve |
-| GET | `/usage` | — | Claude plan rate-limit gauges (session / week / Opus) read from the CLI's own accounting |
+| GET | `/usage` | — | Claude plan rate-limit gauges (session / week / Opus) read from the CLI's own accounting; on a machine that holds no sign-in to read them with, `errorCode` is `no_sign_in` and there are no gauges, and `/usage/grok` answers the same way. A Mac whose sign-in is in the Keychain is such a machine: the server reads `~/.claude/.credentials.json` and never the Keychain |
 | GET | `/usage/grok` | — | Grok quota gauges, when a Grok key is configured |
 | GET | `/usage/opencode` | — | opencode Go subscription usage, read live from opencode's account status with the Go key; the last good reading is marked cached and an unreadable account says why |
 | GET | `/files` | `?path=` | `[FileNode]` — directory listing for the project picker |

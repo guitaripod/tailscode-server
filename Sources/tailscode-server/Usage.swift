@@ -96,6 +96,40 @@ private struct ClaudeProfile: Sendable {
     var rateLimitTier: String?
 }
 
+/// This machine holds no sign-in to read a plan's limits with. Nothing was asked then, so nothing
+/// failed and nothing is backed off.
+struct NoSignIn: Error {}
+
+/// The file an agent keeps its sign-in in. One that is not there is no sign-in, and one that is there
+/// and will not be read is a failure, said in words and backed off like any other.
+enum SignInFile {
+    struct Unreadable: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    static func read(_ file: URL) throws -> [String: Any] {
+        guard FileManager.default.fileExists(atPath: file.path) else { throw NoSignIn() }
+        guard let data = try? Data(contentsOf: file) else {
+            throw Unreadable(description: "\(file.lastPathComponent) cannot be read")
+        }
+        guard !data.isEmpty else { throw NoSignIn() }
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw Unreadable(description: "\(file.lastPathComponent) does not read as a sign-in")
+        }
+        return root
+    }
+}
+
+extension UsageSnapshot {
+    /// The code is read by every client, and one that knows it leaves the plan out of its glance: most
+    /// people have one plan, and the others are not news. The words are for the clients that do not.
+    static func noSignIn(provider: String) -> UsageSnapshot {
+        UsageSnapshot(
+            providerName: provider, subtitle: provider, source: "no sign-in", live: false, gauges: [],
+            details: [], error: "No \(provider) limits to read", errorCode: "no_sign_in")
+    }
+}
+
 /// Live Claude Max/Pro quota from the same OAuth endpoint Claude Code's
 /// `/usage` command uses, read from this machine's `~/.claude/.credentials.json`.
 enum ClaudeUsage {
@@ -154,11 +188,12 @@ enum ClaudeUsage {
             await cache.store(snapshot)
             return await sharpened(snapshot, readAt: Date())
         } catch {
-            await cache.noteFailure()
+            let isSignedIn = !(error is NoSignIn)
+            if isSignedIn { await cache.noteFailure() }
             if let stale = await cache.held(within: staleWindow) {
                 return await sharpened(cached(stale.snapshot), readAt: stale.at)
             }
-            return unavailable("\(error)")
+            return isSignedIn ? unavailable("\(error)") : .noSignIn(provider: "Claude")
         }
     }
 
@@ -433,14 +468,9 @@ enum ClaudeUsage {
     }
 
     private static func loadClaude() throws -> ClaudeCredentials {
-        let data = try Data(contentsOf: credentialsPath())
-        guard
-            let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let oauth = root["claudeAiOauth"] as? [String: Any],
+        guard let oauth = try SignInFile.read(credentialsPath())["claudeAiOauth"] as? [String: Any],
             let accessToken = oauth["accessToken"] as? String
-        else {
-            throw UsageError.message("no claudeAiOauth block — run `claude` to sign in")
-        }
+        else { throw NoSignIn() }
         return ClaudeCredentials(
             accessToken: accessToken,
             refreshToken: oauth["refreshToken"] as? String ?? "",

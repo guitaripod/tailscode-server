@@ -39,12 +39,13 @@ enum GrokUsage {
             await cache.store(snapshot)
             return snapshot
         } catch {
-            await cache.noteFailure()
+            let isSignedIn = !(error is NoSignIn)
+            if isSignedIn { await cache.noteFailure() }
             if var stale = await cache.fresh(within: 24 * 3600) {
                 stale.source += " · cached"
                 return stale
             }
-            return unavailable("\(error)")
+            return isSignedIn ? unavailable("\(error)") : .noSignIn(provider: "Grok")
         }
     }
 
@@ -216,10 +217,7 @@ enum GrokUsage {
     }
 
     private static func loadGrok() throws -> GrokCredentials {
-        let data = try Data(contentsOf: authPath())
-        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw GrokUsageError.message("grok auth.json is not an object — run `grok login`")
-        }
+        let root = try SignInFile.read(authPath())
         let preferred = root.first { key, value in
             key.contains("auth.x.ai")
                 && ((value as? [String: Any])?["key"] as? String).map { !$0.isEmpty } == true
@@ -229,9 +227,7 @@ enum GrokUsage {
         guard let (entryKey, rawEntry) = preferred,
             let entry = rawEntry as? [String: Any],
             let accessToken = entry["key"] as? String
-        else {
-            throw GrokUsageError.message("no grok session — run `grok login`")
-        }
+        else { throw NoSignIn() }
         return GrokCredentials(
             accessToken: accessToken,
             refreshToken: entry["refresh_token"] as? String ?? "",
