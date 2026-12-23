@@ -1,0 +1,37 @@
+name: First answer
+
+# Somebody new's way in, on computers that have nothing of the server's: the install line as it is
+# published, then an answer to a chat that was there before. After every release, because the published
+# line is the one people paste.
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  first-answer:
+    name: ${{ matrix.runner }}, ${{ matrix.by }}
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-latest, by: its own installer, claude: $HOME/.local/bin/claude }
+          - { runner: macos-latest, by: Homebrew, claude: /opt/homebrew/bin/claude }
+          - { runner: macos-latest, by: npm under nvm, claude: $HOME/.nvm/versions/node/v24.1.0/bin/claude }
+          - { runner: ubuntu-latest, by: a Linux package, claude: /usr/bin/claude }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: A session for the service
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
+      - run: scripts/test-first-answer.sh ${{ matrix.claude }}

@@ -88,6 +88,11 @@ that holds no `swift` and no `git`. `scripts/fake-release-server.py` is the rele
 tests use (ETag, request log); the tests install from it into temporary homes and run whole
 updates against it.
 
+What somebody new meets is run for real after every release, by `.github/workflows/first-answer.yml`
+on computers that are thrown away: `scripts/test-first-answer.sh` pastes the published line on a
+computer that has a chat of Claude Code's and nothing of the server's, and answers that chat while
+the installer still waits for Tailscale. It runs once for each place Claude Code gets installed to.
+
 The move of an install from its former name is also run for real, from the 1.51.0 release to a
 `dist/` packed here, on a service manager that is not a stand-in: `scripts/test-rename.sh` on
 systemd in a rootless podman container, and `scripts/test-rename-mac.sh user@host` on launchd on

@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""A stand-in for Claude Code that is signed in and says back what it was asked. It keeps a conversation
+the way the CLI does: a transcript under ~/.claude/projects, and stream-json on its pipes, where an answer
+comes in pieces as it is written and once more whole."""
+import glob
+import json
+import os
+import sys
+import uuid
+from datetime import datetime, timezone
+
+arguments = sys.argv[1:]
+if arguments[:1] == ["--version"]:
+    print("2.1.357 (Claude Code)")
+    sys.exit()
+if arguments[:2] == ["auth", "status"]:
+    print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "pro"}))
+    sys.exit()
+if "--input-format" not in arguments:
+    print("A first answer")
+    sys.exit()
+
+session = arguments[arguments.index("--resume") + 1] if "--resume" in arguments else str(uuid.uuid4())
+projects = os.path.expanduser("~/.claude/projects")
+known = glob.glob(os.path.join(projects, "*", session + ".jsonl"))
+transcript = known[0] if known else os.path.join(projects, os.getcwd().replace("/", "-"), session + ".jsonl")
+os.makedirs(os.path.dirname(transcript), exist_ok=True)
+
+
+def say(line):
+    sys.stdout.write(json.dumps(line) + "\n")
+    sys.stdout.flush()
+
+
+def write(words):
+    stream({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+    for at in range(0, len(words), 8):
+        stream({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": words[at:at + 8]}})
+    stream({"type": "content_block_stop", "index": 0})
+
+
+def stream(event):
+    say({"type": "stream_event", "session_id": session, "parent_tool_use_id": None, "event": event})
+
+
+def keep(kind, message):
+    at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    line = {"type": kind, "uuid": str(uuid.uuid4()), "sessionId": session, "cwd": os.getcwd(),
+            "timestamp": at, "message": message}
+    with open(transcript, "a") as out:
+        out.write(json.dumps(line) + "\n")
+
+
+say({"type": "system", "subtype": "init", "session_id": session})
+for raw in sys.stdin:
+    line = json.loads(raw)
+    if line.get("type") == "control_request":
+        say({"type": "control_response", "response": {
+            "subtype": "success", "request_id": line.get("request_id"), "response": {}}})
+        continue
+    if line.get("type") != "user":
+        continue
+    content = line["message"]["content"]
+    asked = content if isinstance(content, str) else " ".join(
+        part.get("text", "") for part in content if isinstance(part, dict))
+    words = "You said: " + asked
+    answer = {"id": "msg_" + uuid.uuid4().hex, "type": "message", "role": "assistant", "model": "claude-opus-5-6",
+              "content": [{"type": "text", "text": words}], "stop_reason": "end_turn",
+              "usage": {"input_tokens": 10, "output_tokens": 10}}
+    keep("user", {"role": "user", "content": asked})
+    write(words)
+    keep("assistant", answer)
+    say({"type": "assistant", "session_id": session, "message": answer})
+    say({"type": "result", "subtype": "success", "is_error": False, "result": words,
+         "session_id": session, "total_cost_usd": 0, "duration_ms": 1, "num_turns": 1})
