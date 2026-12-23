@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.87.3 — 2026-12-23
+
+- **An answer stands under the words it answers.** A message sent while its chat was still being read could be missing from what the server answered while the reply to it was there. The app put the message last, so the reply stood above it, and the page under the message stayed blank until the chat was read again. Sending the moment a chat opens does exactly that, as a first answer from Tailscode does. A chat's messages and the turn being written are now read in one step.
+- **What a peer said and spent is still there later.** The messages of a chat nobody has used for ten minutes are put away on disk, and a lead that asked for a peer's finished run after that was told that nothing had been said in it and got no cost. They are read back now.
+
 ## 1.87.2 — 2026-12-23
 
 - **A Claude Code folder that was moved is found.** Whoever sets `CLAUDE_CONFIG_DIR` in their shell has their chats, settings, skills and sign-in in the folder it names, and a service reads no shell: the server looked in `~/.claude`, listed no chat of theirs, and started a Claude Code that nobody was signed in to, right after the installer had said that it was. The installer now writes the folder into `config.env`, and the server and every `claude` it starts go by it. A server that is there already is not moved off the chats it shows: run the install line again and it says which folder it goes by and what to add for the other.
