@@ -141,6 +141,12 @@ struct ShellWord: Sendable, Equatable {
 }
 
 enum ShellWords {
+    /// A word as a shell has to be given it to read it back whole.
+    static func quoted(_ word: String) -> String {
+        guard word.contains(where: { " \"'$`\\;&|<>()*?".contains($0) }) else { return word }
+        return "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     /// The words of `command`, with quotes and escapes taken off the way the shell takes them off.
     static func split(_ command: String) -> [ShellWord] {
         var words: [ShellWord] = []

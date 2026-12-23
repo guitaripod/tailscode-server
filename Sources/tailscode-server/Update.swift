@@ -157,10 +157,12 @@ enum Shell {
 
     @discardableResult
     static func run(
-        _ executable: String, _ arguments: [String], cwd: String? = nil, timeout: TimeInterval = 30
+        _ executable: String, _ arguments: [String], cwd: String? = nil, timeout: TimeInterval = 30,
+        environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String {
         String(
-            data: data(executable, arguments, cwd: cwd, timeout: timeout), encoding: .utf8) ?? ""
+            data: data(executable, arguments, cwd: cwd, timeout: timeout, environment: environment),
+            encoding: .utf8) ?? ""
     }
 
     /// What the command complained about. A `git fetch` that cannot reach its remote writes the
@@ -204,7 +206,8 @@ enum Shell {
     /// The bytes as the command wrote them. A path is bytes, and git's `-z` formats separate
     /// records with a NUL — both survive a `Data` and neither survives a lossy decode.
     static func data(
-        _ executable: String, _ arguments: [String], cwd: String? = nil, timeout: TimeInterval = 30
+        _ executable: String, _ arguments: [String], cwd: String? = nil, timeout: TimeInterval = 30,
+        environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Data {
         guard let url = which(executable) else { return Data() }
         let process = Process()
@@ -212,7 +215,7 @@ enum Shell {
         process.arguments = arguments
         if let cwd { process.currentDirectoryURL = URL(fileURLWithPath: cwd) }
         process.standardError = FileHandle.nullDevice
-        var environment = ProcessInfo.processInfo.environment
+        var environment = environment
         environment["GIT_TERMINAL_PROMPT"] = "0"
         process.environment = environment
         let launched = try? Spawning.serialized {

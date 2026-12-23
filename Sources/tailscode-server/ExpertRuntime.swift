@@ -650,9 +650,11 @@ enum ExpertAsk {
     }
 
     static func ask(claudePath: String, _ request: Request) async -> (answer: [String: Any]?, failure: String?) {
+        var environment = ClaudeProgram.environment(running: claudePath)
+        environment["CLAUDE_CODE_ENTRYPOINT"] = "\(ServerIdentity.program)-expert"
         let result = await CommandRunner.run(
             claudePath, arguments(request), directory: request.directory, timeout: request.timeout,
-            environment: ["CLAUDE_CODE_ENTRYPOINT": "\(ServerIdentity.program)-expert"])
+            environment: environment)
         if result.timedOut { return (nil, "Claude took too long to answer.") }
         return read(result.output)
     }

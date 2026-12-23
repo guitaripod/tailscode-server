@@ -64,6 +64,8 @@ CONFIG="$STATE_DIR/config.env"
 RUNNER="$STATE_DIR/run.sh"
 LOG="$STATE_DIR/update.log"
 STATE_FILE="$STATE_DIR/update.state.json"
+# The PATH the service starts with, which is not the one of the person's terminal.
+SERVICE_PATH="\$HOME/.local/bin:\$HOME/.local/share/swiftly/bin:/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin"
 
 # Where the service manager keeps the service of that name.
 service_file() {
@@ -529,7 +531,7 @@ write_runner() {
   cat >"$RUNNER" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
-export PATH="\$HOME/.local/bin:\$HOME/.local/share/swiftly/bin:/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin"
+export PATH="$SERVICE_PATH"
 [ -f "$CONFIG" ] && . "$CONFIG"
 export BRIDGE_SRC="$SRC"
 export BRIDGE_STATE_DIR="$STATE_DIR"
@@ -656,6 +658,7 @@ kickstart_service() {
 
 TAILSCALE=""
 TAILNET_UP=""
+CLAUDE_AT=""
 TAILSCALE_WAS_MISSING=""
 find_tailscale() {
   local candidate
@@ -762,12 +765,32 @@ other_agents() {
   printf '%s' "$found"
 }
 
+# Whether a program starts with what the server starts it with: the service's PATH, the folder it is in,
+# which comes first where a node is beside it, and nothing of the terminal's, whose settings some ways of
+# installing Claude Code count on.
+starts_for_the_service() {
+  local known="${SERVICE_PATH//\$HOME/$HOME}" own="${1%/*}"
+  if [ -x "$own/node" ]; then known="$own:$known"; else known="$known:$own"; fi
+  bounded 20 env -i HOME="$HOME" PATH="$known" "$1" --version >/dev/null 2>&1 </dev/null
+}
+
+# Tells the server where the person's terminal runs Claude Code from: Homebrew, npm and a distribution's
+# packages each have a place of their own, and the service's PATH is not the terminal's. A run that does not
+# find it, as one over ssh may not, leaves the note of an earlier one, which counts only while it runs.
+note_claude() {
+  case "$CLAUDE_AT" in
+    "$HOME/.local/bin/claude") rm -f "$STATE_DIR/claude-path" ;;
+    /*) printf '%s\n' "$CLAUDE_AT" >"$STATE_DIR/claude-path" ;;
+  esac
+}
+
 # The bridge is only a doorway: the conversation happens in an agent, which has to be on this
 # computer and signed in. Whether Claude Code is signed in comes from the CLI's own answer; a CLI
 # too old to give one is not reported as signed out.
 preflight_agent() {
   local claude="" output="" candidate others
-  for candidate in "${BRIDGE_CLAUDE:-}" "$(command -v claude 2>/dev/null || true)" "$HOME/.local/bin/claude"; do
+  for candidate in "${BRIDGE_CLAUDE:-}" "$HOME/.local/bin/claude" "$(command -v claude 2>/dev/null || true)" \
+    "$HOME/.claude/local/claude"; do
     [ -n "$candidate" ] && [ -x "$candidate" ] && { claude="$candidate"; break; }
   done
   if [ -z "$claude" ]; then
@@ -780,6 +803,12 @@ preflight_agent() {
     fi
     return 0
   fi
+  if ! starts_for_the_service "$claude"; then
+    say "  Claude Code: installed, but it starts only from your own terminal"
+    add_left "Put Claude Code where a service can start it: run  claude install  once."
+    return 0
+  fi
+  CLAUDE_AT="$claude"
   output="$(bounded 20 "$claude" auth status --json 2>/dev/null </dev/null || true)"
   if printf '%s' "$output" | grep -Eq '"loggedIn"[[:space:]]*:[[:space:]]*true'; then
     say "  Claude Code: installed and signed in"
@@ -994,6 +1023,7 @@ else
   build
 fi
 write_config
+note_claude
 write_runner
 if [ -z "$NO_SERVICE" ]; then
   if [ "$(uname -s)" = "Darwin" ]; then

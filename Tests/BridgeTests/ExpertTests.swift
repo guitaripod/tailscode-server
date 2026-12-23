@@ -449,7 +449,7 @@ struct ExpertStoreTests {
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let experts = ExpertStore(
-            root: root.appendingPathComponent("experts"), store: makeStore(root), claudePath: "/usr/bin/false",
+            root: root.appendingPathComponent("experts"), store: makeStore(root), claude: ClaudeProgram(at: "/usr/bin/false"),
             now: { november })
         let made = try await experts.create(
             ExpertDraft(
@@ -473,7 +473,7 @@ struct ExpertStoreTests {
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let experts = ExpertStore(
-            root: root.appendingPathComponent("experts"), store: makeStore(root), claudePath: "/usr/bin/false")
+            root: root.appendingPathComponent("experts"), store: makeStore(root), claude: ClaudeProgram(at: "/usr/bin/false"))
         let made = try await experts.create(ExpertDraft(name: "Releases"))
         await #expect(throws: ExpertError.self) {
             try await experts.update(made.id, ExpertPatch(directory: "/no/such/folder"))
@@ -500,7 +500,7 @@ struct ExpertStoreTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let sessions = makeStore(root)
         let experts = ExpertStore(
-            root: root.appendingPathComponent("experts"), store: sessions, claudePath: "/usr/bin/false",
+            root: root.appendingPathComponent("experts"), store: sessions, claude: ClaudeProgram(at: "/usr/bin/false"),
             now: { november },
             ask: { request in
                 #expect(request.resume?.hasPrefix("claude-") == true)
@@ -556,7 +556,7 @@ struct ExpertStoreTests {
             )
         }
         let experts = ExpertStore(
-            root: root.appendingPathComponent("experts"), store: sessions, claudePath: "/usr/bin/false",
+            root: root.appendingPathComponent("experts"), store: sessions, claude: ClaudeProgram(at: "/usr/bin/false"),
             now: { november }, ask: answer)
         let made = try await experts.create(ExpertDraft(name: "iPadOS"))
         let session = await task(sessions, expert: made.id, turns: 2)
@@ -582,7 +582,7 @@ struct ExpertStoreTests {
         let sessions = makeStore(root)
         let failing = FlipCounter()
         let experts = ExpertStore(
-            root: root.appendingPathComponent("experts"), store: sessions, claudePath: "/usr/bin/false",
+            root: root.appendingPathComponent("experts"), store: sessions, claude: ClaudeProgram(at: "/usr/bin/false"),
             now: { november },
             ask: { _ in
                 if failing.value > 0 { return (nil, "Overloaded") }
@@ -627,7 +627,7 @@ struct ExpertStoreTests {
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let experts = ExpertStore(
-            root: root.appendingPathComponent("experts"), store: makeStore(root), claudePath: "/usr/bin/false")
+            root: root.appendingPathComponent("experts"), store: makeStore(root), claude: ClaudeProgram(at: "/usr/bin/false"))
         let made = try await experts.create(ExpertDraft(name: "iPadOS", charter: "Kept charter."))
         let first = await experts.briefFor(session: "s1", expertID: made.id)
         #expect(await experts.delete(made.id))
@@ -640,7 +640,7 @@ struct ExpertStoreTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let sessions = makeStore(root)
         let experts = ExpertStore(
-            root: root.appendingPathComponent("experts"), store: sessions, claudePath: "/usr/bin/false",
+            root: root.appendingPathComponent("experts"), store: sessions, claude: ClaudeProgram(at: "/usr/bin/false"),
             now: { november }, ask: { _ in (nil, "Overloaded") })
         let made = try await experts.create(ExpertDraft(name: "iPadOS"))
         let session = await task(sessions, expert: made.id, turns: 1)
@@ -656,7 +656,7 @@ struct ExpertStoreTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let sessions = makeStore(root)
         let experts = ExpertStore(
-            root: root.appendingPathComponent("experts"), store: sessions, claudePath: "/usr/bin/false")
+            root: root.appendingPathComponent("experts"), store: sessions, claude: ClaudeProgram(at: "/usr/bin/false"))
         let made = try await experts.create(ExpertDraft(name: "iPadOS"))
         let session = await sessions.createExpertTask(
             expertID: made.id, title: nil, directory: nil, model: nil, effort: nil)
@@ -669,7 +669,7 @@ struct ExpertStoreTests {
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let experts = ExpertStore(
-            root: root.appendingPathComponent("experts"), store: makeStore(root), claudePath: "/usr/bin/false")
+            root: root.appendingPathComponent("experts"), store: makeStore(root), claude: ClaudeProgram(at: "/usr/bin/false"))
         let flips = FlipCounter()
         await experts.observeGuardFlips { _, _, _ in flips.increment() }
         let made = try await experts.create(
@@ -690,7 +690,7 @@ struct ExpertStoreTests {
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let experts = ExpertStore(
-            root: root.appendingPathComponent("experts"), store: makeStore(root), claudePath: "/usr/bin/false")
+            root: root.appendingPathComponent("experts"), store: makeStore(root), claude: ClaudeProgram(at: "/usr/bin/false"))
         let made = try await experts.create(ExpertDraft(name: "iPadOS", charter: "First charter."))
         let first = await experts.briefFor(session: "s1", expertID: made.id)
         _ = try await experts.update(made.id, ExpertPatch(charter: "Second charter."))

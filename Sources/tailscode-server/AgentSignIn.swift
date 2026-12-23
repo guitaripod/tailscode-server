@@ -39,7 +39,7 @@ final class AgentSignIn: @unchecked Sendable {
     func start(executable: String, arguments: [String], environment: [String: String], directory: String)
         throws
     {
-        let line = ([executable] + arguments).map(Self.quoted).joined(separator: " ")
+        let line = ([executable] + arguments).map(ShellWords.quoted).joined(separator: " ")
         #if os(macOS)
             process.executableURL = URL(fileURLWithPath: "/usr/bin/script")
             process.arguments = ["-q", "/dev/null", executable] + arguments
@@ -199,10 +199,5 @@ final class AgentSignIn: @unchecked Sendable {
         transcript += text
         if transcript.count > 64_000 { transcript = String(transcript.suffix(32_000)) }
         lock.unlock()
-    }
-
-    private static func quoted(_ word: String) -> String {
-        guard word.contains(where: { " \"'$`\\;&|<>()*?".contains($0) }) else { return word }
-        return "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }

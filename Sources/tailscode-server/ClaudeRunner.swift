@@ -4,11 +4,26 @@ import Foundation
 /// process itself is ``ClaudeProcess`` — one per conversation, alive across turns — and the
 /// folding of its events into a message is ``Assembler``, one per turn.
 struct ClaudeRunner: Sendable {
-    let claudePath: String
+    let claude: ClaudeProgram
     let workdir: String
     let permissionMode: String
     /// Whether every conversation's CLI is told where its replies are read (`ClientNote`).
-    var appendsClientNote = true
+    let appendsClientNote: Bool
+
+    var claudePath: String { claude.path }
+
+    init(claude: ClaudeProgram, workdir: String, permissionMode: String, appendsClientNote: Bool = true) {
+        self.claude = claude
+        self.workdir = workdir
+        self.permissionMode = permissionMode
+        self.appendsClientNote = appendsClientNote
+    }
+
+    init(claudePath: String, workdir: String, permissionMode: String, appendsClientNote: Bool = true) {
+        self.init(
+            claude: ClaudeProgram(at: claudePath), workdir: workdir, permissionMode: permissionMode,
+            appendsClientNote: appendsClientNote)
+    }
 
     struct Outcome: Sendable {
         /// What the turn produced, in order: the assistant's chunks and, between them, every

@@ -98,7 +98,9 @@ let port = Int(env("BRIDGE_PORT", "4098")) ?? 4098
 let bindAddress = env("BRIDGE_BIND", "127.0.0.1")
 let password = env("BRIDGE_PASSWORD", "")
 let workdir = env("BRIDGE_WORKDIR", "\(home)/agentapi-workdir")
-let claudePath = env("BRIDGE_CLAUDE", "\(home)/.local/bin/claude")
+let claude = ClaudeProgram(
+    named: env("BRIDGE_CLAUDE", ""), home: home,
+    note: URL(fileURLWithPath: ServerIdentity.stateDirectory(home: home)).appendingPathComponent("claude-path"))
 let machineDefaults = MachineDefaults(
     modelOverride: ProcessInfo.processInfo.environment["BRIDGE_MODEL"].flatMap {
         $0.isEmpty ? nil : $0
@@ -156,7 +158,7 @@ let apnsClient: APNSClient? = {
 let desks = DeskRegistry()
 let store = SessionStore(
     runner: ClaudeRunner(
-        claudePath: claudePath, workdir: workdir, permissionMode: permissionMode,
+        claude: claude, workdir: workdir, permissionMode: permissionMode,
         appendsClientNote: env("BRIDGE_CLIENT_NOTE", "1") != "0"),
     defaults: machineDefaults, storeURL: storeURL,
     projectsDir: projectsDir,
@@ -231,7 +233,7 @@ let updater = UpdateService(stateDirectory: storeURL.deletingLastPathComponent()
 var terminalPolicy = TerminalHall.Policy()
 terminalPolicy.secrets = ["BRIDGE_PASSWORD", "BRIDGE_APNS_KEY", "BRIDGE_APNS_KEY_ID", "BRIDGE_APNS_TEAM_ID"]
 let terminalHall = TerminalHall(policy: terminalPolicy)
-let auth = AuthService(claudePath: claudePath, workdir: workdir)
+let auth = AuthService(claude: claude, workdir: workdir)
 let permissions = MachinePermissionService(home: home)
 // What a restart would destroy, and what has to reach disk before one. Composed here because no
 // single part of the bridge knows all of it, and answered as one value so the ticker that decides
@@ -288,7 +290,7 @@ await formerRetirement.resume()
 registerFormerServerRoutes(
     router, retirement: formerRetirement, pairing: FormerPairing(password: password, desk: formerServers))
 let expertStore = ExpertStore(
-    root: stateDirectory.appendingPathComponent("experts"), store: store, claudePath: claudePath)
+    root: stateDirectory.appendingPathComponent("experts"), store: store, claude: claude)
 await expertStore.observe { Task { await hub.publish(.machine(topic: "experts")) } }
 await expertStore.observeGuardFlips { expert, item, _ in
     await store.devicePusher.pushGuardFlip(expertID: expert.id, expertName: expert.name, guardName: item.name)
@@ -402,7 +404,7 @@ let app = Application(
 
 StopRequest.answer(with: farewell)
 
-print("\(ServerIdentity.program) listening on \(bindAddress):\(port) — workdir \(workdir), claude \(claudePath)")
+print("\(ServerIdentity.program) listening on \(bindAddress):\(port) — workdir \(workdir), claude \(claude.isInstalled ? claude.path : "not found")")
 do {
     try await app.runService()
     await farewell()

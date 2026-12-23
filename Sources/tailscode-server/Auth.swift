@@ -63,13 +63,13 @@ struct AuthStatus: Codable, Sendable {
 /// it on a pseudo-terminal, hands the URL to the client, and types the code the client returns —
 /// which is what makes a headless server signable-in from a device that has no shell on it.
 actor AuthService {
-    private let claudePath: String
+    private let claude: ClaudeProgram
     private let workdir: String
     private var session: LoginSession?
     private var cached: (status: AuthStatus, at: Date)?
 
-    init(claudePath: String, workdir: String) {
-        self.claudePath = claudePath
+    init(claude: ClaudeProgram, workdir: String) {
+        self.claude = claude
         self.workdir = workdir
     }
 
@@ -92,7 +92,7 @@ actor AuthService {
     func beginLogin() async throws -> AuthStatus {
         if let session, session.isRunning, session.url != nil { return await status() }
         session?.cancel()
-        let session = LoginSession(claudePath: claudePath, workdir: workdir)
+        let session = LoginSession(claudePath: claude.path, workdir: workdir)
         self.session = session
         try session.start()
         for _ in 0..<60 {
@@ -147,11 +147,12 @@ actor AuthService {
             return cached.status
         }
         if let probe { return await probe.value }
-        let path = claudePath
+        let path = claude.path
         let directory = workdir
         let probe = Task.detached(priority: .userInitiated) { () -> AuthStatus in
             let output = Shell.run(
-                path, ["auth", "status", "--json"], cwd: directory, timeout: 20)
+                path, ["auth", "status", "--json"], cwd: directory, timeout: 20,
+                environment: ClaudeProgram.environment(running: path))
             return AuthStatus(cliJSON: Data(output.utf8))
                 ?? AuthStatus(loggedIn: false, method: "unknown")
         }
@@ -221,10 +222,10 @@ private final class LoginSession: @unchecked Sendable {
         #else
             guard let script = Shell.which("script") else { throw AuthError.noURL("script is not installed on this machine, so the CLI cannot be given a terminal to sign in on.") }
             process.executableURL = script
-            process.arguments = ["-qec", "\(claudePath) auth login", "/dev/null"]
+            process.arguments = ["-qec", "\(ShellWords.quoted(claudePath)) auth login", "/dev/null"]
         #endif
         process.currentDirectoryURL = URL(fileURLWithPath: workdir)
-        var environment = ProcessInfo.processInfo.environment
+        var environment = ClaudeProgram.environment(running: claudePath)
         environment["TERM"] = "dumb"
         environment["BROWSER"] = "true"
         process.environment = environment

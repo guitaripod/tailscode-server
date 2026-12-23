@@ -252,7 +252,7 @@ enum Titler {
                 process.executableURL = URL(fileURLWithPath: entered.executable)
                 process.arguments = entered.arguments
                 process.currentDirectoryURL = URL(fileURLWithPath: cwd)
-                var environment = ProcessInfo.processInfo.environment
+                var environment = ClaudeProgram.environment(running: binary)
                 environment["CLAUDE_CODE_ENTRYPOINT"] = "\(ServerIdentity.program)-titler"
                 process.environment = environment
                 process.standardError = FileHandle.nullDevice

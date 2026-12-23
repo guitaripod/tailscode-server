@@ -187,7 +187,7 @@ actor SessionStore {
 
     /// Whether Claude Code is on this machine. Asked each time: somebody may install it while
     /// the bridge runs.
-    var hasClaude: Bool { FileManager.default.isExecutableFile(atPath: runner.claudePath) }
+    var hasClaude: Bool { runner.claude.isInstalled }
 
     /// The model a conversation that names none runs: what this machine's own Claude would, and
     /// on a machine without Claude Code the first ready agent's, so a chat started there works
@@ -1261,7 +1261,7 @@ actor SessionStore {
             process = try await self.process(for: id, launch: launch, model: model, effort: effort)
         } catch {
             publish(id, .error("Failed to launch Claude: \(error.localizedDescription)"))
-            closeTurn(id, fallback: "⚠️ Could not start Claude.")
+            closeTurn(id, fallback: hasClaude ? "⚠️ Could not start Claude." : ClaudeProgram.missing)
             return
         }
         let pid = await process.pid

@@ -20,7 +20,6 @@ struct ExpertTaskInfo: Sendable, Equatable {
 actor ExpertStore {
     private let root: URL
     private let store: SessionStore
-    private let claudePath: String
     private let now: @Sendable () -> Date
     private var experts: [String: Expert] = [:]
     private var benchCache: [String: [BenchItem]] = [:]
@@ -51,14 +50,13 @@ actor ExpertStore {
     }
 
     init(
-        root: URL, store: SessionStore, claudePath: String, now: @escaping @Sendable () -> Date = { Date() },
+        root: URL, store: SessionStore, claude: ClaudeProgram, now: @escaping @Sendable () -> Date = { Date() },
         ask: (@Sendable (ExpertAsk.Request) async -> (answer: [String: Any]?, failure: String?))? = nil
     ) {
         self.root = root
         self.store = store
-        self.claudePath = claudePath
         self.now = now
-        self.ask = ask ?? { request in await ExpertAsk.ask(claudePath: claudePath, request) }
+        self.ask = ask ?? { request in await ExpertAsk.ask(claudePath: claude.path, request) }
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
         for id in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] {

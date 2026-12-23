@@ -52,7 +52,7 @@ esac
 TOOLS="$TMP/tools"
 mkdir -p "$TOOLS"
 for tool in uname date mkdir mktemp curl tar awk sed head tr cut base64 df sha256sum shasum grep \
-  cat chmod mv cp rm touch find dirname sleep hostname id tail ls strip stat gzip; do
+  cat chmod mv cp rm touch find dirname sleep hostname id tail ls strip stat gzip env; do
   path="$(command -v "$tool" 2>/dev/null || true)"
   [ -z "$path" ] || ln -s "$path" "$TOOLS/$tool"
 done
@@ -501,6 +501,51 @@ BASE="" PORT="" ENV_EXTRA="" install --no-service >/dev/null
 BASE="$SERVER/badsum" PORT="" ENV_EXTRA="" install --update --managed
 check "a checksum failure on a release install: the old program, installer and record are as they were" \
   test "$RC" -ne 0 -a "$("$STATE/bin/tailscode-server" --version)" = "tailscode-server 9.9.9" -a "$(json_field "$STATE/install.json" mode)" = release
+
+fresh_home
+shim claude 'echo "{\"loggedIn\": true}"'
+BASE="" PORT="" ENV_EXTRA="" install --no-service
+expect_has "$OUT" "Claude Code: installed and signed in" "claude elsewhere: the one the terminal runs is found"
+check "claude elsewhere: the server is told where that is" grep -Fxq "$SHIMS/claude" "$STATE/claude-path"
+mv "$SHIMS/claude" "$TMP/claude-of-another-shell"
+BASE="" PORT="" ENV_EXTRA="" install --no-service
+check "claude elsewhere: a shell that does not have it leaves the note alone" \
+  bash -c "test '$RC' -eq 0 && grep -Fxq '$SHIMS/claude' '$STATE/claude-path'"
+mv "$TMP/claude-of-another-shell" "$SHIMS/claude"
+mkdir -p "$HOME_DIR/.local/bin"
+cp "$SHIMS/claude" "$HOME_DIR/.local/bin/claude"
+BASE="" PORT="" ENV_EXTRA="" install --no-service
+check "claude where it installs itself: no other place is noted any more" test "$RC" -eq 0 -a ! -e "$STATE/claude-path"
+
+fresh_home
+shim its-own-node 'echo "{\"loggedIn\": true}"'
+shim claude 'exec its-own-node "$@"'
+BASE="" PORT="" ENV_EXTRA="" install --no-service
+expect_has "$OUT" "Claude Code: installed and signed in" "claude with its node beside it, as npm leaves it: it starts for the service"
+mkdir -p "$HOME_DIR/apart"
+mv "$SHIMS/claude" "$HOME_DIR/apart/claude"
+rm "$STATE/claude-path"
+BASE="" PORT="" ENV_EXTRA="BRIDGE_CLAUDE=$HOME_DIR/apart/claude" install --no-service
+expect_has "$OUT" "Claude Code: installed, but it starts only from your own terminal" "claude of the terminal alone: it is named as that"
+expect_has "$OUT" "run  claude install  once" "claude of the terminal alone: and the way out is given"
+check "claude of the terminal alone: the server is not sent there" test "$RC" -eq 0 -a ! -e "$STATE/claude-path"
+
+fresh_home
+shim node 'echo "{\"loggedIn\": true}"'
+shim claude 'exec node "$@"'
+mkdir -p "$HOME_DIR/.local/bin"
+printf '#!/bin/sh\nexit 1\n' >"$HOME_DIR/.local/bin/node"
+chmod 755 "$HOME_DIR/.local/bin/node"
+BASE="" PORT="" ENV_EXTRA="" install --no-service
+expect_has "$OUT" "Claude Code: installed and signed in" "claude with its node beside it and an older one the service knows: its own starts it"
+rm "$SHIMS/node" "$SHIMS/claude"
+
+fresh_home
+mkdir -p "$HOME_DIR/.claude/local"
+printf '#!/bin/sh\necho "{\\"loggedIn\\": true}"\n' >"$HOME_DIR/.claude/local/claude"
+chmod 755 "$HOME_DIR/.claude/local/claude"
+BASE="" PORT="" ENV_EXTRA="" install --no-service
+expect_has "$OUT" "Claude Code: installed and signed in" "claude behind the terminal's alias: the place of its old local install is known"
 
 fresh_home
 mkdir -p "$STATE/src/.git"

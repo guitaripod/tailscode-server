@@ -652,7 +652,7 @@ actor ClaudeProcess {
         process.executableURL = URL(fileURLWithPath: entered.executable)
         process.arguments = entered.arguments
         process.currentDirectoryURL = URL(fileURLWithPath: launch.directory)
-        var environment = ProcessInfo.processInfo.environment
+        var environment = ClaudeProgram.environment(running: claudePath)
         environment["CLAUDE_CODE_ENTRYPOINT"] = ServerIdentity.program
         process.environment = environment
         process.standardInput = stdinPipe

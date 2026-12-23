@@ -128,7 +128,7 @@ Everything is environment variables. Empty values fall back to the default.
 | `BRIDGE_PERMISSION` | `bypassPermissions` | Claude `--permission-mode`. `bypassPermissions` also passes `--dangerously-skip-permissions` |
 | `BRIDGE_CLIENT_NOTE` | `1` | `0` stops appending the short note that tells Claude its replies are read in Tailscode (`--append-system-prompt`, text in `ClientNote.swift`). A conversation keeps the system prompt of its first request until it is compacted, so the switch reaches new chats |
 | `BRIDGE_WORKDIR` | `~/agentapi-workdir` | Working directory for sessions that didn't choose one (created if missing, also passed as `--add-dir`); a session created with `directory` runs in its own |
-| `BRIDGE_CLAUDE` | `~/.local/bin/claude` | Path to the `claude` binary |
+| `BRIDGE_CLAUDE` | looked for | Path to the `claude` binary. Unset, the server takes the first it finds: `~/.local/bin`, where Claude Code installs itself, the place your terminal ran it from when the installer ran, then where Homebrew, npm (nvm, fnm, mise, asdf and Volta too), pnpm, Bun and Linux packages put it |
 | `BRIDGE_MODEL` | machine's | Default model for new sessions. Unset, it follows `~/.claude/settings.json` (`model`), falling back to `sonnet` |
 | `BRIDGE_EFFORT` | machine's | Default reasoning effort. Unset, it follows `~/.claude/settings.json` (`effortLevel`), falling back to `medium` |
 | `BRIDGE_AUTO_RESUME` | `0` | Resume interrupted turns automatically, machine-wide |
