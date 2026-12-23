@@ -528,6 +528,7 @@ name_claude_folder() {
     say "this server goes by the Claude Code in ${named:-$HOME/.claude}, and this terminal by the one in $folder. To change that, add  $line  to $CONFIG and run this again."
     return 0
   fi
+  [ -z "$(tail -c 1 "$CONFIG")" ] || echo >>"$CONFIG"
   printf '# Where Claude Code keeps its chats, its settings and its sign-in.\n%s\n' "$line" >>"$CONFIG"
 }
 

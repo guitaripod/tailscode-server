@@ -577,6 +577,10 @@ check "a server that shows chats already: its config is as it was" \
 rm -r "$HOME_DIR/.claude"
 BASE="" PORT="" ENV_EXTRA="CLAUDE_CONFIG_DIR=$HOME_DIR/moved" install --no-service
 check "a server that shows none: the same line run again tells it" test "$RC" -eq 0 -a "$(config_folder)" = "$HOME_DIR/moved"
+printf 'export BRIDGE_PASSWORD="kept"\nexport BRIDGE_PORT=%s' "$SERVER_PORT" >"$STATE/config.env"
+BASE="" PORT="" ENV_EXTRA="CLAUDE_CONFIG_DIR=$HOME_DIR/moved" install --no-service
+check "a config whose last line was never ended: what is added stands on lines of its own" \
+  test "$RC" -eq 0 -a "$(config_folder)" = "$HOME_DIR/moved" -a "$(grep -c "^export BRIDGE_PORT=$SERVER_PORT\$" "$STATE/config.env")" = 1
 
 fresh_home
 mkdir -p "$STATE/src/.git"
