@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.87.2 — 2026-12-23
+
+- **A Claude Code folder that was moved is found.** Whoever sets `CLAUDE_CONFIG_DIR` in their shell has their chats, settings, skills and sign-in in the folder it names, and a service reads no shell: the server looked in `~/.claude`, listed no chat of theirs, and started a Claude Code that nobody was signed in to, right after the installer had said that it was. The installer now writes the folder into `config.env`, and the server and every `claude` it starts go by it. A server that is there already is not moved off the chats it shows: run the install line again and it says which folder it goes by and what to add for the other.
+
 ## 1.87.1 — 2026-12-23
 
 - **Claude Code is found wherever it was installed.** The server looked for it in `~/.local/bin` alone, where its own installer puts it. Installed with Homebrew, npm, pnpm, Bun or a Linux package it is somewhere else, and there the installer said that Claude Code was installed and signed in while the server said that it was not there: no chat could be answered, and setting Tailscode up stopped at "install Claude Code". The server now looks in the place each of them uses, those of nvm, fnm, mise, asdf and Volta too, every time it needs it, starts it with the Node that was installed beside it, and the installer leaves it a note of where your terminal runs it from. `BRIDGE_CLAUDE` still names the program outright.
