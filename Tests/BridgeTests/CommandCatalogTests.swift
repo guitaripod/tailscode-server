@@ -21,7 +21,7 @@ import Testing
     }
 
     private func catalog(home: URL, directory: String? = nil) -> [AgentCommand] {
-        CommandCatalog.all(home: home.path, directory: directory)
+        CommandCatalog.all(claudeFolder: home.appendingPathComponent(".claude").path, directory: directory)
     }
 
     @Test func userSkillListsUnderItsDirectoryName() throws {

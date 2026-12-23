@@ -54,14 +54,13 @@ enum BackgroundScan {
     }
 
     static func pending(
-        claudeSessionID: String?, directory: String?, now: Date = Date()
+        claudeSessionID: String?, directory: String?, projects: String, now: Date = Date()
     ) -> PendingBackground {
         guard let claudeSessionID, !claudeSessionID.isEmpty, let directory, !directory.isEmpty
         else { return .none }
-        let root = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let root = URL(fileURLWithPath: projects, isDirectory: true)
             .appendingPathComponent(
-                ".claude/projects/\(projectSlug(for: directory))/\(claudeSessionID)/subagents/workflows",
-                isDirectory: true)
+                "\(projectSlug(for: directory))/\(claudeSessionID)/subagents/workflows", isDirectory: true)
         guard let runs = try? FileManager.default.contentsOfDirectory(
             at: root, includingPropertiesForKeys: [.contentModificationDateKey])
         else { return .none }

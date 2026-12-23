@@ -141,7 +141,8 @@ Everything is environment variables. Empty values fall back to the default.
 | `BRIDGE_RELIEF` | `1` | `0` stops the server ending the one chat that holds the most memory when the machine stalls on it |
 | `BRIDGE_WATCHDOG` | `90` | Seconds the server may go without answering before it ends itself to be started again; `0` leaves it unwatched |
 | `BRIDGE_STORE` | `~/.tailscode-server/sessions.json` | Session persistence. From 1.19 this file is an index of every conversation without its messages; each conversation's messages live in `conversations/<id>.json` beside it |
-| `BRIDGE_PROJECTS` | `~/.claude/projects` | Claude Code CLI transcript root scanned for discoverable sessions |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's own variable: the folder it keeps its chats, settings, skills and, without a Keychain, its sign-in in. A service reads no shell, so the installer copies it from the terminal it runs in, and every `claude` the server starts goes by it |
+| `BRIDGE_PROJECTS` | `projects` in that folder | Claude Code CLI transcript root scanned for discoverable sessions |
 | `BRIDGE_RELEASE_BASE` | the project's `releases/latest/download` | Installer only: where `latest.txt`, the archives and `CHANGELOG-<version>.md` are served from. A prebuilt install records the one it used in `install.json` and the bridge reads it from there |
 | `BRIDGE_SRC` | `~/.tailscode-server/src` | The checkout self-update operates on (set by the installer's generated runner) |
 | `BRIDGE_STATE_DIR` | `~/.tailscode-server` | Where the running binary's build stamp (`build.json`) is read from; update state always lives in `BRIDGE_STORE`'s directory |

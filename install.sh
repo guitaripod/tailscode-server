@@ -494,6 +494,7 @@ write_config() {
       [ "$existing" = "$BRIDGE_PASSWORD" ] ||
         say "keeping the password already in $CONFIG — use the one printed below, not the one you passed"
     fi
+    name_claude_folder kept
     return 0
   fi
   local password
@@ -510,6 +511,24 @@ export BRIDGE_MODEL=sonnet
 # export BRIDGE_APNS_TEAM_ID=XXXXXXXXXX
 EOF
   chmod 600 "$CONFIG"
+  name_claude_folder
+}
+
+# Claude Code keeps its chats, its settings and its sign-in in ~/.claude, or in the folder CLAUDE_CONFIG_DIR
+# names. A shell sets that, and a service reads no shell, so the config says it to the server and to every
+# claude the server starts. A server that already goes by another folder is left with it, and the way over
+# is given: the chats it shows would be gone from it.
+name_claude_folder() {
+  local folder="${CLAUDE_CONFIG_DIR:-}" named line
+  case "$folder" in /?*) folder="${folder%/}" ;; *) return 0 ;; esac
+  named="$(unset CLAUDE_CONFIG_DIR; config_value CLAUDE_CONFIG_DIR || true)"
+  [ "$folder" != "${named:-$HOME/.claude}" ] || return 0
+  line="export CLAUDE_CONFIG_DIR=$(printf '%q' "$folder")"
+  if [ -n "$named" ] || { [ "${1:-}" = kept ] && [ -d "$HOME/.claude/projects" ]; }; then
+    say "this server goes by the Claude Code in ${named:-$HOME/.claude}, and this terminal by the one in $folder. To change that, add  $line  to $CONFIG and run this again."
+    return 0
+  fi
+  printf '# Where Claude Code keeps its chats, its settings and its sign-in.\n%s\n' "$line" >>"$CONFIG"
 }
 
 # The value a name has in the config, which is what the running bridge will use whatever the

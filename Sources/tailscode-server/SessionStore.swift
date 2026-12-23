@@ -4050,7 +4050,7 @@ actor SessionStore {
         }
         let pending = BackgroundScan.pending(
             claudeSessionID: session.claudeSessionID,
-            directory: session.directory ?? runner.workdir)
+            directory: session.directory ?? runner.workdir, projects: projectsDir)
         let fresh = pending.workflows.filter { handledOrphans[id]?[$0.id] != $0.progress }
         guard !fresh.isEmpty else {
             autoContinues[id] = 0

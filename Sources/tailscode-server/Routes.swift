@@ -650,8 +650,7 @@ func registerRoutes(
 
     router.get("commands") { request, _ in
         let directory = request.uri.queryParameters.get("directory").map { String($0) }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return jsonResponse(CommandCatalog.all(home: home, directory: directory))
+        return jsonResponse(CommandCatalog.all(claudeFolder: ClaudeFolder.path(), directory: directory))
     }
 
     /// Whether a stored session's own turn is open, and whether anything at all is moving in it.

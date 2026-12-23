@@ -766,8 +766,7 @@ actor ExpertStore {
 
     /// The skills Claude Code loads on this machine, from the person's own folder.
     nonisolated func skills() -> [SkillInfo] {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let folder = home.appendingPathComponent(".claude/skills")
+        let folder = URL(fileURLWithPath: ClaudeFolder.path()).appendingPathComponent("skills")
         var found: [SkillInfo] = []
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !name.hasPrefix(".") {
             let file = folder.appendingPathComponent(name).appendingPathComponent("SKILL.md")

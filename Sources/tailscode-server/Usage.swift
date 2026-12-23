@@ -497,7 +497,7 @@ enum ClaudeUsage {
     }
 
     private static func credentialsPath() -> URL {
-        FileManager.default.homeDirectoryForCurrentUser.appending(path: ".claude/.credentials.json")
+        URL(fileURLWithPath: ClaudeFolder.path()).appending(path: ".credentials.json")
     }
 
     private static func refresh(_ refreshToken: String) async throws -> ClaudeCredentials {

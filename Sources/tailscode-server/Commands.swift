@@ -44,14 +44,14 @@ extension AgentCommand {
 /// `SKILL.md` (user, project, or plugin) or runs a saved workflow exactly the same way under `-p`,
 /// so a catalog without them would hide most of what the machine can actually do.
 enum CommandCatalog {
-    static func all(home: String, directory: String?) -> [AgentCommand] {
+    static func all(claudeFolder: String, directory: String?) -> [AgentCommand] {
         var catalog =
-            builtins + userCommands(home: home) + projectCommands(directory: directory)
-            + pluginCommands(home: home)
+            builtins + userCommands(claudeFolder: claudeFolder) + projectCommands(directory: directory)
+            + pluginCommands(claudeFolder: claudeFolder)
         var names = Set(catalog.map(\.name))
         let skills =
-            userSkills(home: home) + projectSkills(directory: directory)
-            + pluginSkills(home: home) + workflows(home: home)
+            userSkills(claudeFolder: claudeFolder) + projectSkills(directory: directory)
+            + pluginSkills(claudeFolder: claudeFolder) + workflows(claudeFolder: claudeFolder)
         for skill in skills where names.insert(skill.name).inserted {
             catalog.append(skill)
         }
@@ -89,8 +89,8 @@ enum CommandCatalog {
             argumentHint: "[pr number]", source: "builtin", scope: nil),
     ]
 
-    private static func userCommands(home: String) -> [AgentCommand] {
-        commands(in: "\(home)/.claude/commands", source: "user", scope: nil)
+    private static func userCommands(claudeFolder: String) -> [AgentCommand] {
+        commands(in: "\(claudeFolder)/commands", source: "user", scope: nil)
     }
 
     private static func projectCommands(directory: String?) -> [AgentCommand] {
@@ -101,8 +101,8 @@ enum CommandCatalog {
     }
 
     /// Enabled plugins each contribute `commands/*.md` under the namespace `plugin:command`.
-    private static func pluginCommands(home: String) -> [AgentCommand] {
-        plugins(home: home).flatMap { plugin in
+    private static func pluginCommands(claudeFolder: String) -> [AgentCommand] {
+        plugins(claudeFolder: claudeFolder).flatMap { plugin in
             commands(in: "\(plugin.path)/commands", source: "plugin", scope: plugin.name)
                 .map { command in
                     var namespaced = command
@@ -112,8 +112,8 @@ enum CommandCatalog {
         }
     }
 
-    private static func userSkills(home: String) -> [AgentCommand] {
-        skills(in: "\(home)/.claude/skills", scope: nil)
+    private static func userSkills(claudeFolder: String) -> [AgentCommand] {
+        skills(in: "\(claudeFolder)/skills", scope: nil)
     }
 
     private static func projectSkills(directory: String?) -> [AgentCommand] {
@@ -124,8 +124,8 @@ enum CommandCatalog {
     }
 
     /// Plugin skills live beside plugin commands and share their namespace: `plugin:skill`.
-    private static func pluginSkills(home: String) -> [AgentCommand] {
-        plugins(home: home).flatMap { plugin in
+    private static func pluginSkills(claudeFolder: String) -> [AgentCommand] {
+        plugins(claudeFolder: claudeFolder).flatMap { plugin in
             skills(in: "\(plugin.path)/skills", scope: plugin.name)
                 .map { skill in
                     var namespaced = skill
@@ -135,8 +135,8 @@ enum CommandCatalog {
         }
     }
 
-    private static func plugins(home: String) -> [(name: String, path: String)] {
-        let manifest = URL(fileURLWithPath: "\(home)/.claude/plugins/installed_plugins.json")
+    private static func plugins(claudeFolder: String) -> [(name: String, path: String)] {
+        let manifest = URL(fileURLWithPath: "\(claudeFolder)/plugins/installed_plugins.json")
         guard let data = try? Data(contentsOf: manifest),
             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let plugins = object["plugins"] as? [String: Any]
@@ -167,8 +167,8 @@ enum CommandCatalog {
     /// Saved workflows (`~/.claude/workflows/*.js`) resolve as slash commands too. Each script
     /// opens with a pure-literal `export const meta = {...}`, so its name and description read
     /// out with a string scan rather than a JavaScript engine.
-    private static func workflows(home: String) -> [AgentCommand] {
-        directoryEntries("\(home)/.claude/workflows")
+    private static func workflows(claudeFolder: String) -> [AgentCommand] {
+        directoryEntries("\(claudeFolder)/workflows")
             .compactMap { entry -> AgentCommand? in
                 guard entry.pathExtension == "js" else { return nil }
                 let meta = workflowMeta(at: entry)

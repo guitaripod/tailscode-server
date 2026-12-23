@@ -113,7 +113,7 @@ let storeURL = URL(fileURLWithPath: env("BRIDGE_STORE", "\(ServerIdentity.homeFo
 let cores = CoreService(file: storeURL.deletingLastPathComponent().appendingPathComponent("cores.json"))
 await cores.start()
 let permissionMode = env("BRIDGE_PERMISSION", "bypassPermissions")
-let projectsDir = env("BRIDGE_PROJECTS", "\(home)/.claude/projects")
+let projectsDir = env("BRIDGE_PROJECTS", "\(ClaudeFolder.path(home: home))/projects")
 
 Watchdog.shared.start(
     Watchdog.Settings(

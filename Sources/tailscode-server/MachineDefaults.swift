@@ -1,7 +1,7 @@
 import Foundation
 
 /// The model and effort the machine's own Claude would run with — read from
-/// `~/.claude/settings.json`, where the CLI saves every `/model` and effort
+/// `settings.json` in its folder, where the CLI saves every `/model` and effort
 /// pick, so a chat that names nothing runs what the terminal would run instead
 /// of a bridge-invented constant. `BRIDGE_MODEL`/`BRIDGE_EFFORT` still win when
 /// set; the hardcoded pair is only the last resort for a machine whose settings
@@ -19,8 +19,7 @@ final class MachineDefaults: @unchecked Sendable {
     init(modelOverride: String?, effortOverride: String?, home: String) {
         self.modelOverride = modelOverride
         self.effortOverride = effortOverride
-        self.settingsURL = URL(fileURLWithPath: home)
-            .appendingPathComponent(".claude", isDirectory: true)
+        self.settingsURL = URL(fileURLWithPath: ClaudeFolder.path(home: home))
             .appendingPathComponent("settings.json")
     }
 

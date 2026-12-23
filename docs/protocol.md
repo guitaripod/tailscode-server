@@ -289,7 +289,8 @@ too, because shipped clients post that path.
 ## Transcript discovery
 
 The bridge also surfaces every local Claude Code CLI session as a first-class bridge session —
-the CLI's transcripts under `~/.claude/projects` (override with `BRIDGE_PROJECTS`) are the
+the CLI's transcripts under `~/.claude/projects` (the folder `CLAUDE_CONFIG_DIR` names has them
+instead where it is set, and `BRIDGE_PROJECTS` overrides both) are the
 single source of truth. `GET /sessions` merges them into the list (newest first),
 `GET /sessions/:id` parses the transcript into the message model above, and the first write
 (`message`, `fork`, `clear`) adopts the transcript into the store and resumes the underlying

@@ -548,6 +548,37 @@ BASE="" PORT="" ENV_EXTRA="" install --no-service
 expect_has "$OUT" "Claude Code: installed and signed in" "claude behind the terminal's alias: the place of its old local install is known"
 
 fresh_home
+MOVED="$HOME_DIR/it's-\$HOME/claude"
+config_folder() { env -u CLAUDE_CONFIG_DIR bash -c '. "$1" && printf %s "${CLAUDE_CONFIG_DIR:-}"' _ "$STATE/config.env"; }
+BASE="" PORT="" ENV_EXTRA="CLAUDE_CONFIG_DIR=$MOVED/" install --no-service
+check "claude's folder moved: the server is told where its chats and its sign-in are" \
+  test "$RC" -eq 0 -a "$(config_folder)" = "$MOVED"
+before_config="$(cksum <"$STATE/config.env")"
+BASE="" PORT="" ENV_EXTRA="CLAUDE_CONFIG_DIR=$MOVED" install --no-service
+check "claude's folder moved: a second run writes nothing twice" test "$RC" -eq 0 -a "$(cksum <"$STATE/config.env")" = "$before_config"
+BASE="" PORT="" ENV_EXTRA="CLAUDE_CONFIG_DIR=$HOME_DIR/another" install --no-service
+expect_has "$OUT" "this server goes by the Claude Code in $MOVED, and this terminal by the one in $HOME_DIR/another" \
+  "claude's folder moved: a terminal with another one is told which the server has"
+check "claude's folder moved: and the server keeps its own" test "$RC" -eq 0 -a "$(cksum <"$STATE/config.env")" = "$before_config"
+
+fresh_home
+BASE="" PORT="" ENV_EXTRA="CLAUDE_CONFIG_DIR=$HOME_DIR/.claude/" install --no-service
+check "claude's folder where it always is: there is nothing to tell" \
+  bash -c "test '$RC' -eq 0 && ! grep -q CLAUDE_CONFIG_DIR '$STATE/config.env'"
+BASE="" PORT="" ENV_EXTRA="CLAUDE_CONFIG_DIR=some/folder" install --no-service
+check "claude's folder named from wherever the shell stands: no service could find it, so it is not told" \
+  bash -c "test '$RC' -eq 0 && ! grep -q CLAUDE_CONFIG_DIR '$STATE/config.env'"
+mkdir -p "$HOME_DIR/.claude/projects"
+BASE="" PORT="" ENV_EXTRA="CLAUDE_CONFIG_DIR=$HOME_DIR/moved" install --no-service
+expect_has "$OUT" "add  export CLAUDE_CONFIG_DIR=$HOME_DIR/moved  to $STATE/config.env and run this again" \
+  "a server that shows chats already: it is not moved off them, and the way over is given"
+check "a server that shows chats already: its config is as it was" \
+  bash -c "test '$RC' -eq 0 && ! grep -q CLAUDE_CONFIG_DIR '$STATE/config.env'"
+rm -r "$HOME_DIR/.claude"
+BASE="" PORT="" ENV_EXTRA="CLAUDE_CONFIG_DIR=$HOME_DIR/moved" install --no-service
+check "a server that shows none: the same line run again tells it" test "$RC" -eq 0 -a "$(config_folder)" = "$HOME_DIR/moved"
+
+fresh_home
 mkdir -p "$STATE/src/.git"
 shim git 'case "$1 $2" in "-C "*) shift 2;; esac; case "$1" in status) exit 0;; fetch) exit 1;; esac; exit 0'
 shim swift 'exit 0'
