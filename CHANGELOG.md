@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.87.1 — 2026-12-23
+
+- **Claude Code is found wherever it was installed.** The server looked for it in `~/.local/bin` alone, where its own installer puts it. Installed with Homebrew, npm, pnpm, Bun or a Linux package it is somewhere else, and there the installer said that Claude Code was installed and signed in while the server said that it was not there: no chat could be answered, and setting Tailscode up stopped at "install Claude Code". The server now looks in the place each of them uses, those of nvm, fnm, mise, asdf and Volta too, every time it needs it, starts it with the Node that was installed beside it, and the installer leaves it a note of where your terminal runs it from. `BRIDGE_CLAUDE` still names the program outright.
+- **A copy that only your terminal can start is said to be one.** The installer tries Claude Code the way the service will start it, and where that fails it says to run `claude install` once, instead of calling it ready.
+- **A chat from a terminal takes an answer at once.** For half a minute after its last word the server took such a chat for one still being written, and an answer to what it had just asked was turned down with "This session is running on the server right now". A turn that is over, or has stopped at a question, holds nothing back any more. One still at work does, and so do agents it sent out.
+- **A chat says when there is no Claude Code to answer in it.** It said "Could not start Claude" whatever the reason was.
+
 ## 1.87.0 — 2026-12-23
 
 - **A terminal chat wears the name Claude Code gave it.** A chat started in a terminal was listed under its first prompt, cut short. It now has the name the person gave it with `/rename`, else the one Claude Code wrote for it, else that first prompt, and it keeps that name when it is answered from Tailscode, until the chat turns to something else.
