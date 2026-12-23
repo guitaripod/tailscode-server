@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""A stand-in for Claude Code that is signed in and says back what it was asked. It keeps a conversation
-the way the CLI does: a transcript under ~/.claude/projects, and stream-json on its pipes, where an answer
-comes in pieces as it is written and once more whole."""
+"""A stand-in for Claude Code that says back what it was asked. It keeps a conversation the way the CLI
+does: a transcript under projects in ~/.claude or in the folder CLAUDE_CONFIG_DIR names, and stream-json on
+its pipes, where an answer comes in pieces as it is written and once more whole. It is signed in where a file
+named signed-in is in that folder, because the CLI's sign-in moves with it."""
 import glob
 import json
 import os
@@ -9,19 +10,20 @@ import sys
 import uuid
 from datetime import datetime, timezone
 
+own = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 arguments = sys.argv[1:]
 if arguments[:1] == ["--version"]:
     print("2.1.357 (Claude Code)")
     sys.exit()
 if arguments[:2] == ["auth", "status"]:
-    print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "pro"}))
+    print(json.dumps({"loggedIn": os.path.exists(os.path.join(own, "signed-in")), "authMethod": "claude.ai"}))
     sys.exit()
 if "--input-format" not in arguments:
     print("A first answer")
     sys.exit()
 
 session = arguments[arguments.index("--resume") + 1] if "--resume" in arguments else str(uuid.uuid4())
-projects = os.path.expanduser("~/.claude/projects")
+projects = os.path.join(own, "projects")
 known = glob.glob(os.path.join(projects, "*", session + ".jsonl"))
 transcript = known[0] if known else os.path.join(projects, os.getcwd().replace("/", "-"), session + ".jsonl")
 os.makedirs(os.path.dirname(transcript), exist_ok=True)

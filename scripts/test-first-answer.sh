@@ -6,17 +6,20 @@
 # and leaves everything behind, so it is for a computer that is thrown away: a CI runner or a virtual machine.
 # One that has a server or a Claude Code of its own is refused.
 #
-#   scripts/test-first-answer.sh /opt/homebrew/bin/claude
+#   scripts/test-first-answer.sh /opt/homebrew/bin/claude [~/.config/claude]
 #
 # The argument is where the stand-in for Claude Code goes, which is what the ways of installing it differ in.
-# In a folder of a Node version it is what npm leaves there, a script that starts with the node beside it.
+# In a folder of a Node version it is what npm leaves there, a script that starts with the node beside it. A
+# second one is the folder it keeps its chats and its sign-in in, for people who moved that out of ~/.claude.
 # INSTALLER names an install.sh that is not on master yet, and BRIDGE_RELEASE_BASE a release that is not
 # published yet.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CLAUDE="${1:?usage: scripts/test-first-answer.sh <where the stand-in for claude goes>}"
+CLAUDE="${1:?usage: scripts/test-first-answer.sh <where the stand-in for claude goes> [the folder it keeps its chats in]}"
+OWN="${2:-$HOME/.claude}"
+[ -z "${2:-}" ] || export CLAUDE_CONFIG_DIR="$OWN"
 INSTALLER="${INSTALLER:-https://raw.githubusercontent.com/guitaripod/tailscode-server/master/install.sh}"
 URL="http://127.0.0.1:4098"
 PASSWORD="$(head -c 18 /dev/urandom | base64 | tr -d '/+=' | cut -c1-20)"
@@ -35,7 +38,7 @@ die() {
   else journalctl --user -u tailscode-server --no-pager -o cat -n 20 2>/dev/null
   fi | sed "s/$PASSWORD/…/g; s/^/  the server | /" >&2 || true
   [ -z "$ANSWERED" ] || api "$URL/sessions/$CHAT" | cut -c1-4000 | sed "s/$PASSWORD/…/g; s/^/  the chat   | /" >&2 || true
-  [ -z "$ANSWERED" ] || tail -5 "$HOME/.claude/projects/-first-answer/$CHAT.jsonl" | cut -c1-600 | sed 's/^/  its file   | /' >&2 || true
+  [ -z "$ANSWERED" ] || tail -5 "$OWN/projects/-first-answer/$CHAT.jsonl" | cut -c1-600 | sed 's/^/  its file   | /' >&2 || true
   exit 1
 }
 
@@ -59,7 +62,7 @@ field() { api "$URL/$1" | python3 -c 'import json,sys; print(json.load(sys.stdin
 lists_the_chat() { api "$URL/sessions" | grep -Fq "$CHAT"; }
 has_answered() { api "$URL/sessions/$CHAT" | grep -Fq "You said: $WORDS"; }
 
-for taken in "$HOME/.tailscode-server" "$HOME/.claude-bridge" "$HOME/.claude/projects" "$CLAUDE" \
+for taken in "$HOME/.tailscode-server" "$HOME/.claude-bridge" "$HOME/.claude/projects" "$OWN/projects" "$CLAUDE" \
   "$(command -v claude || true)"; do
   [ ! -e "$taken" ] || die "$taken is there: this is for a computer that has none"
 done
@@ -78,8 +81,9 @@ esac
 $AS cp "$WORK/claude" "$CLAUDE"
 $AS chmod 755 "$CLAUDE"
 
-mkdir -p "$WORK/weather-cli" "$HOME/.claude/projects/-first-answer"
-python3 - "$CHAT" "$WORK/weather-cli" >"$HOME/.claude/projects/-first-answer/$CHAT.jsonl" <<'CHAT_EOF'
+mkdir -p "$WORK/weather-cli" "$OWN/projects/-first-answer"
+touch "$OWN/signed-in"
+python3 - "$CHAT" "$WORK/weather-cli" >"$OWN/projects/-first-answer/$CHAT.jsonl" <<'CHAT_EOF'
 import json, sys
 from datetime import datetime, timezone
 chat, folder = sys.argv[1:]
@@ -104,6 +108,7 @@ fi
 until_so 180 "the server answers with the password that was in the line" healthy
 say "version $(field status version), Claude Code found: $(field status claudeInstalled), signed in: $(field status authenticated)"
 [ "$(field status claudeInstalled)" = True ] || die "the server does not find the Claude Code at $CLAUDE"
+[ "$(field status authenticated)" = True ] || die "the server does not see that Claude Code is signed in"
 until_so 20 "the terminal's chat is listed" lists_the_chat
 TAKEN="$(api -o "$WORK/taken" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
   -d "{\"text\": \"$WORDS\"}" "$URL/sessions/$CHAT/message")"
@@ -111,4 +116,4 @@ TAKEN="$(api -o "$WORK/taken" -w '%{http_code}' -X POST -H 'Content-Type: applic
 ANSWERED="yes"
 until_so 30 "the answer went out and Claude Code answered it" has_answered
 ! grep -Fq "Waiting for Tailscale" "$WORK/line.log" || say "all of it while the installer waited for Tailscale"
-printf 'ok    the first answer, with Claude Code at %s\n' "$CLAUDE"
+printf 'ok    the first answer, with Claude Code at %s and its chats in %s\n' "$CLAUDE" "$OWN"

@@ -25,6 +25,7 @@ jobs:
           - { runner: macos-latest, by: Homebrew, claude: /opt/homebrew/bin/claude }
           - { runner: macos-latest, by: npm under nvm, claude: $HOME/.nvm/versions/node/v24.1.0/bin/claude }
           - { runner: ubuntu-latest, by: a Linux package, claude: /usr/bin/claude }
+          - { runner: ubuntu-latest, by: its own installer with its folder moved, claude: $HOME/.local/bin/claude, folder: $HOME/.config/claude }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
@@ -34,4 +35,4 @@ jobs:
         run: |
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
-      - run: scripts/test-first-answer.sh ${{ matrix.claude }}
+      - run: scripts/test-first-answer.sh ${{ matrix.claude }} ${{ matrix.folder }}
