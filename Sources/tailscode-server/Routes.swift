@@ -801,71 +801,77 @@ func registerRoutes(
         return jsonResponse(["error": "not found"], status: .notFound)
     }
 
-    router.get("sessions/:id") { request, context in
-        let id = context.parameters.get("id") ?? ""
-        let last = request.uri.queryParameters.get("last").flatMap { Int($0) }.map { max(1, $0) }
-        if let stored = await store.open(id) {
-            var session = stored
-            if last == nil {
-                if showsAgentSessions(request) { session = await caughtUp(stored) }
-                await store.backfillChaptersIfNeeded(id)
-            }
-            let live = await liveness(of: session)
-            session.active = live.active
-            session.turnOpen = live.turnOpen
-            let held = await store.queueSnapshot(id)
-            session.queue = held.queue
-            session.queuePaused = held.paused
-            if !live.turnOpen, let work = await store.backgroundWork(for: id) {
-                session.backgroundTasks = work.tasks
-                session.backgroundTask = work.task
-                session.backgroundSince = work.since
-                session.backgroundStalled = work.stalled
-            }
-            if live.turnOpen { session.retry = await store.retryWait(for: id) }
-            let asks = await store.heldPermissions(id)
-            if !asks.isEmpty { session.permissions = asks }
-            session.peers = session.peers?.map { entry in
-                var shown = entry
-                shown.grant = nil
-                return shown
-            }
-            if await store.canRevert(session) { session.canRevert = true }
-            let turnSoFar = await store.liveTurnMessages(id)
-            if !turnSoFar.isEmpty {
-                let held = Set(session.messages.map(\.id))
-                session.messages.append(contentsOf: turnSoFar.filter { !held.contains($0.id) })
-            } else if let claudeID = session.claudeSessionID,
-                await !store.hasRunnerTurnInFlight(claudeSessionID: claudeID),
-                let said = await index.lastSaid(claudeID, after: session.updatedAt.addingTimeInterval(2)),
-                let fresh = last == nil
-                    ? await index.session(claudeID)?.messages : await index.end(of: claudeID)
-            {
-                session.messages = SessionStore.named(
-                    fresh, asPublishedIn: last == nil ? session.messages : Array(session.messages.suffix(fresh.count)))
-                session.updatedAt = said
-            }
-            // A session with no linked transcript — every fresh chat before its first turn — has
-            // nothing the index could say about it: the store id is minted here and the CLI mints
-            // its own. Asking anyway queued this GET behind the sweep's fold work, which is where
-            // "several seconds to open a brand-new empty chat" actually went.
-            if let claudeID = session.claudeSessionID {
-                if let observed = await index.transcriptSettings(for: claudeID) {
-                    if let model = observed.model { session.model = model }
-                    session.effort = SessionStore.reconciledEffort(
-                        stored: session.effort, observed: observed.effort)
-                }
-                if last == nil { session.goal = await index.goal(for: claudeID) }
-            }
-            if session.ultracode == nil, session.ranUltracode { session.ultracode = true }
-            if let last { return tailResponse(session, last: last) }
-            return sessionResponse(session, request: request, answers: answers)
+    /// What the CLI's own file holds of a conversation past what the store does, for words nobody sent
+    /// through this bridge. Nil while this bridge runs a turn in it, which writes the same file.
+    @Sendable func fileSaysMore(
+        than session: Session, whole: Bool
+    ) async -> (messages: [Message], said: Date)? {
+        guard let claudeID = session.claudeSessionID,
+            await !store.hasRunnerTurnInFlight(claudeSessionID: claudeID),
+            let said = await index.lastSaid(
+                claudeID, after: session.updatedAt.addingTimeInterval(SessionStore.fileSlack)),
+            let messages = whole ? await index.session(claudeID)?.messages : await index.end(of: claudeID),
+            !messages.isEmpty
+        else { return nil }
+        return (messages, said)
+    }
+
+    /// A conversation this bridge holds, as `GET /sessions/:id` answers it.
+    @Sendable func keptSession(_ id: String, request: Request, whole: Bool) async -> Session? {
+        guard let stored = await store.open(id) else { return nil }
+        var session = stored
+        if whole {
+            if showsAgentSessions(request) { session = await caughtUp(stored) }
+            await store.backfillChaptersIfNeeded(id)
         }
-        if let last, var end = await index.recentSession(id) {
+        let live = await liveness(of: session)
+        session.active = live.active
+        session.turnOpen = live.turnOpen
+        let held = await store.queueSnapshot(id)
+        session.queue = held.queue
+        session.queuePaused = held.paused
+        if !live.turnOpen, let work = await store.backgroundWork(for: id) {
+            session.backgroundTasks = work.tasks
+            session.backgroundTask = work.task
+            session.backgroundSince = work.since
+            session.backgroundStalled = work.stalled
+        }
+        if live.turnOpen { session.retry = await store.retryWait(for: id) }
+        let asks = await store.heldPermissions(id)
+        if !asks.isEmpty { session.permissions = asks }
+        session.peers = session.peers?.map { entry in
+            var shown = entry
+            shown.grant = nil
+            return shown
+        }
+        if await store.canRevert(session) { session.canRevert = true }
+        // A session with no linked transcript — every fresh chat before its first turn — has
+        // nothing the index could say about it: the store id is minted here and the CLI mints
+        // its own. Asking anyway queued this GET behind the sweep's fold work, which is where
+        // "several seconds to open a brand-new empty chat" actually went.
+        if let claudeID = session.claudeSessionID {
+            if let observed = await index.transcriptSettings(for: claudeID) {
+                if let model = observed.model { session.model = model }
+                session.effort = SessionStore.reconciledEffort(
+                    stored: session.effort, observed: observed.effort)
+            }
+            if whole { session.goal = await index.goal(for: claudeID) }
+        }
+        let file = await fileSaysMore(than: session, whole: whole)
+        if let now = await store.moment(of: id) { session = now.reading(of: session, file: file, whole: whole) }
+        if session.ultracode == nil, session.ranUltracode { session.ultracode = true }
+        return session
+    }
+
+    /// A conversation this bridge does not hold, read where it was found. A message sent while it is
+    /// read takes it into the store, under names of the store's own, so whoever asks for it looks
+    /// there once more before answering with this.
+    @Sendable func foundSession(_ id: String, request: Request, whole: Bool) async -> Session? {
+        if !whole, var end = await index.recentSession(id) {
             let open = await index.hasOpenTurn(id)
             end.active = open
             end.turnOpen = open
-            return tailResponse(end, last: last)
+            return end
         }
         if var discovered = await index.session(id) {
             discovered.goal = await index.goal(for: id)
@@ -877,18 +883,26 @@ func registerRoutes(
                 discovered.active = open
                 discovered.turnOpen = open
             }
-            if let last { return tailResponse(discovered, last: last) }
-            return sessionResponse(discovered, request: request, answers: answers)
+            return discovered
         }
-        if showsAgentSessions(request), var found = await conversations?.conversation(id) {
-            await conversations?.noteInterest()
-            found.active = false
-            found.turnOpen = false
-            if await store.canRevert(found) { found.canRevert = true }
-            if let last { return tailResponse(found, last: last) }
-            return sessionResponse(found, request: request, answers: answers)
+        guard showsAgentSessions(request), var found = await conversations?.conversation(id) else { return nil }
+        await conversations?.noteInterest()
+        found.active = false
+        found.turnOpen = false
+        if await store.canRevert(found) { found.canRevert = true }
+        return found
+    }
+
+    router.get("sessions/:id") { request, context in
+        let id = context.parameters.get("id") ?? ""
+        let last = request.uri.queryParameters.get("last").flatMap { Int($0) }.map { max(1, $0) }
+        var read = await keptSession(id, request: request, whole: last == nil)
+        if read == nil, let found = await foundSession(id, request: request, whole: last == nil) {
+            read = await keptSession(id, request: request, whole: last == nil) ?? found
         }
-        return jsonResponse(["error": "not found"], status: .notFound)
+        guard let read else { return jsonResponse(["error": "not found"], status: .notFound) }
+        if let last { return tailResponse(read, last: last) }
+        return sessionResponse(read, request: request, answers: answers)
     }
 
     router.get("files") { request, _ in

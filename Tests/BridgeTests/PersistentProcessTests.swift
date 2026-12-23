@@ -296,24 +296,77 @@ struct PersistentProcessTests {
 
         _ = await store.send(session.id, request: SendRequest(text: "compacts"))
         await waitUntil {
-            let turn = await store.liveTurnMessages(session.id)
-            return turn.last?.parts.contains { part in
+            await store.moment(of: session.id)?.messages.last?.parts.contains { part in
                 if case .text("after") = part { return true }
                 return false
             } == true
         }
 
-        let turn = await store.liveTurnMessages(session.id)
-        #expect(turn.map(\.role) == [.assistant, .system, .assistant])
-        #expect(turn.filter { message in
+        let read = try #require(await store.moment(of: session.id)).messages
+        #expect(read.map(\.role) == [.user, .assistant, .system, .assistant])
+        #expect(read.filter { message in
             message.parts.contains { part in
                 if case .compaction = part { return true }
                 return false
             }
         }.count == 1)
-        #expect(await store.liveTurnMessage(session.id)?.id == turn.last?.id)
+        #expect(await store.liveTurnMessage(session.id)?.id == read.last?.id)
         await waitUntil(.seconds(10)) { await !store.hasQueuedOrRunningTurn(session.id) }
-        #expect(await store.liveTurnMessages(session.id).isEmpty)
+        #expect(await store.liveTurnMessage(session.id) == nil)
+    }
+
+    /// What `GET /sessions/:id` answers takes many steps to put together, and on a busy machine a
+    /// prompt is accepted and answered within them.
+    @Test("A prompt accepted while its conversation is being read stands above its answer")
+    func promptAcceptedMidRead() async throws {
+        let fake = try StdinClaude()
+        defer { fake.cleanUp() }
+        let store = makeStore(fake)
+        let session = await store.create(CreateRequest(directory: fake.root.path))
+        let begun = try #require(await store.open(session.id))
+
+        _ = await store.send(session.id, request: SendRequest(text: "compacts"))
+        await waitUntil { await store.liveTurnMessage(session.id) != nil }
+        let midTurn = try #require(await store.moment(of: session.id)).reading(of: begun, file: nil, whole: true)
+        #expect(midTurn.messages.prefix(2).map(\.role) == [.user, .assistant])
+        #expect(midTurn.updatedAt > begun.updatedAt)
+
+        await waitUntil(.seconds(10)) { await !store.hasQueuedOrRunningTurn(session.id) }
+        let ended = try #require(await store.moment(of: session.id)).reading(of: begun, file: nil, whole: true)
+        #expect(ended.messages.map(\.role) == [.user, .assistant, .system, .assistant])
+        #expect(ended.messages.prefix(2).map(\.id) == midTurn.messages.prefix(2).map(\.id))
+    }
+
+    @Test("A prompt accepted while the terminal's own file is being read keeps the name it was published by")
+    func promptAcceptedWhileTheFileIsRead() async throws {
+        let fake = try StdinClaude()
+        defer { fake.cleanUp() }
+        let store = makeStore(fake)
+        let session = await store.create(CreateRequest(directory: fake.root.path))
+        let begun = try #require(await store.open(session.id))
+        let typed = [
+            Message(id: "file-u", role: .user, parts: [.text("typed in a terminal")], createdAt: Date()),
+            Message(id: "file-a", role: .assistant, parts: [.text("answered there")], createdAt: Date()),
+        ]
+
+        let later = Date().addingTimeInterval(60)
+        let elsewhere = try #require(await store.moment(of: session.id))
+            .reading(of: begun, file: (typed, later), whole: true)
+        #expect(elsewhere.messages.map(\.id) == ["file-u", "file-a"])
+        #expect(elsewhere.updatedAt == later)
+
+        _ = await store.send(session.id, request: SendRequest(text: "one"))
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
+        let now = try #require(await store.moment(of: session.id))
+        let kept = now.messages.map(\.id)
+        #expect(kept.count == 2)
+        let written = [
+            Message(id: "file-u", role: .user, parts: [.text("one")], createdAt: Date()),
+            Message(id: "file-a", role: .assistant, parts: [.text("answer")], createdAt: Date()),
+        ]
+        #expect(now.reading(of: begun, file: (written, Date()), whole: true).messages.map(\.id) == kept)
+        #expect(now.reading(of: begun, file: (written, later), whole: true).messages.map(\.id) == kept)
+        #expect(now.reading(of: begun, file: (written, later), whole: false).messages.map(\.id) == kept)
     }
 
     @Test("Background work ending between turns is a turn of its own, not silence")

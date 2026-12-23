@@ -290,8 +290,8 @@ actor PeerHost {
     /// still streaming rides at the end, as it does on the conversation itself, so a step shows
     /// the moment the peer takes it rather than when its turn is saved.
     func messages(_ id: String) async -> [Message]? {
-        guard let run = runs[id], let session = await store.record(run.sessionID) else { return nil }
-        return session.messages + (await store.liveTurnMessages(run.sessionID))
+        guard let run = runs[id], await store.open(run.sessionID) != nil else { return nil }
+        return await store.moment(of: run.sessionID)?.messages
     }
 
     func patch(_ id: String) -> String? {

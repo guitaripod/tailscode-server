@@ -3442,7 +3442,51 @@ actor SessionStore {
         liveTurns[id]?.last { $0.role == .assistant }
     }
 
-    func liveTurnMessages(_ id: String) -> [Message] { liveTurns[id] ?? [] }
+    /// A conversation at one moment: what is settled in it, the turn being written, and when it last
+    /// changed.
+    ///
+    /// Taken in one step. A prompt is written down before its turn begins, so whoever takes the settled
+    /// messages and then the turn can miss the prompt and have its answer. A client that hears of the
+    /// prompt afterwards puts it last, and the answer stands above the words it answers for good.
+    struct Moment: Sendable {
+        let settled: [Message]
+        let turn: [Message]
+        let updatedAt: Date
+
+        /// The messages, those of the turn being written after the settled ones.
+        var messages: [Message] {
+            guard !turn.isEmpty else { return settled }
+            let held = Set(settled.map(\.id))
+            return settled + turn.filter { !held.contains($0.id) }
+        }
+
+        /// The conversation as a client is to read it: with the messages of this moment, or those of the
+        /// CLI's own file where that has gone on without this bridge, as it does when a turn is typed into
+        /// a terminal.
+        /// - Parameters:
+        ///   - session: everything about the conversation but its messages, which may be older than this.
+        ///   - file: what the file says and when it last said it, read before the moment was taken. A
+        ///     prompt accepted since is newer than the file, and stands under the name it was published by.
+        func reading(of session: Session, file: (messages: [Message], said: Date)?, whole: Bool) -> Session {
+            var reading = session
+            reading.messages = messages
+            reading.updatedAt = updatedAt
+            guard let file, turn.isEmpty, file.said > updatedAt.addingTimeInterval(SessionStore.fileSlack)
+            else { return reading }
+            reading.messages = SessionStore.named(
+                file.messages, asPublishedIn: whole ? settled : Array(settled.suffix(file.messages.count)))
+            reading.updatedAt = file.said
+            return reading
+        }
+    }
+
+    /// How far the CLI's own file may sit past the store's date before it counts as having said more.
+    static let fileSlack: TimeInterval = 2
+
+    func moment(of id: String) -> Moment? {
+        guard let session = sessions[id] else { return nil }
+        return Moment(settled: session.messages, turn: liveTurns[id] ?? [], updatedAt: session.updatedAt)
+    }
 
     private func mirrorLiveTurn(_ id: String, _ event: BridgeEvent) {
         switch event {
