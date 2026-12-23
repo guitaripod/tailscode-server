@@ -1476,9 +1476,8 @@ func registerRoutes(
         body.model = await store.agentModel(body.model, in: id)
         let claudeID = (await store.record(id))?.claudeSessionID ?? id
         if await !store.recentRunnerActivity(claudeSessionID: claudeID, within: 45),
-            await index.isWriting(
-                claudeID, within: 30,
-                countingSidecars: !(await store.carriesWork(claudeSessionID: claudeID, within: 45)))
+            await index.isAtWorkElsewhere(
+                claudeID, countingAgents: !(await store.carriesWork(claudeSessionID: claudeID, within: 45)))
         {
             return jsonResponse(
                 [

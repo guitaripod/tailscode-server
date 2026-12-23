@@ -27,6 +27,18 @@ extension TranscriptIndex {
     func subagents(for id: String) -> [SubagentSummary] {
         sidecarAgents(for: id).map(SubagentSummary.init)
     }
+
+    /// Whether a process that is not this server's is at work in a conversation, so that a message now would
+    /// run a second one beside it: its turn has written something within half a minute and is not over, or
+    /// agents it sent out have. A turn that is over, or has stopped at a question, waits for this very
+    /// message, however fresh its last word is.
+    /// - Parameter countingAgents: false where the agents are known to be this server's own.
+    func isAtWorkElsewhere(_ id: String, countingAgents: Bool) -> Bool {
+        let hasJustWritten = isWriting(id, within: 30, countingSidecars: false)
+        if hasJustWritten, hasOpenTurn(id), !rows().contains(where: { $0.id == id && $0.asks != nil }) { return true }
+        guard countingAgents else { return false }
+        return hasJustWritten ? hasWorkingAgents(id) : isWriting(id, within: 30)
+    }
 }
 
 extension SessionSummary {
