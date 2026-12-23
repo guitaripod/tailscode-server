@@ -428,7 +428,8 @@ struct WatchdogJudgeTests {
         #else
             let listener = socket(AF_INET, SOCK_STREAM, 0)
         #endif
-        defer { close(listener) }
+        var isListening = true
+        defer { if isListening { close(listener) } }
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_addr.s_addr = UInt32(0x7f00_0001).bigEndian
@@ -452,6 +453,7 @@ struct WatchdogJudgeTests {
         server.start()
         #expect(HealthProbe.answers(address: "0.0.0.0", port: port, password: "secret"))
         close(listener)
+        isListening = false
         #expect(!HealthProbe.answers(address: "127.0.0.1", port: port, password: ""))
     }
 }
