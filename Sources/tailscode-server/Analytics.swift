@@ -524,7 +524,7 @@ enum AnalyticsWalker {
             if model == "<synthetic>" { return }
             let usage = message["usage"] as? [String: Any] ?? [:]
             let at = date.read(entry["timestamp"]) ?? lastAt ?? Date()
-            let counts = tokens(in: usage)
+            let counts = TokenCounts(usage: usage)
             let line = AnalyticsFileStats.Line(
                 messageID: message["id"] as? String,
                 uuid: entry["uuid"] as? String,
@@ -593,22 +593,4 @@ enum AnalyticsWalker {
         guard !value.isEmpty, !value.hasPrefix("<") else { return nil }
         return String(value.prefix(160))
     }
-
-    private static func tokens(in usage: [String: Any]) -> TokenCounts {
-        var counts = TokenCounts()
-        counts.input = usage["input_tokens"] as? Int ?? 0
-        counts.output = usage["output_tokens"] as? Int ?? 0
-        counts.cacheRead = usage["cache_read_input_tokens"] as? Int ?? 0
-        let written = usage["cache_creation_input_tokens"] as? Int ?? 0
-        if let split = usage["cache_creation"] as? [String: Any] {
-            counts.cacheWrite5m = split["ephemeral_5m_input_tokens"] as? Int ?? 0
-            counts.cacheWrite1h = split["ephemeral_1h_input_tokens"] as? Int ?? 0
-            let accounted = counts.cacheWrite5m + counts.cacheWrite1h
-            if accounted < written { counts.cacheWrite5m += written - accounted }
-        } else {
-            counts.cacheWrite5m = written
-        }
-        return counts
-    }
-
 }

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import tailscode_server
@@ -10,6 +11,39 @@ struct RetitleTests {
         #expect(!SessionStore.retitleDue(turn: 3, titledAt: 1))
         #expect(SessionStore.retitleDue(turn: 4, titledAt: 1))
         #expect(SessionStore.retitleDue(turn: 3, titledAt: nil))
+    }
+
+    @Test("A chat begun in a terminal keeps the name it has there, whoever gave it")
+    func keepsATerminalName() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("terminal-name-\(UUID().uuidString)", isDirectory: true)
+        let project = root.appendingPathComponent("-tmp-app", isDirectory: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func adopted(_ name: [String: String]?) async throws -> Session {
+            let id = UUID().uuidString
+            var lines: [[String: Any]] = [
+                [
+                    "type": "user", "uuid": "u1", "timestamp": "2026-12-23T10:00:00.000Z", "cwd": "/tmp/app",
+                    "message": ["role": "user", "content": "the login page is slow"],
+                ]
+            ]
+            if let name { lines.append(name) }
+            let text = try lines.map {
+                String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) + "\n"
+            }.joined()
+            try Data(text.utf8).write(to: project.appendingPathComponent("\(id).jsonl"))
+            let index = TranscriptIndex(root: root, defaults: MachineDefaults(modelOverride: "sonnet", effortOverride: nil, home: root.path))
+            return try #require(await index.session(id))
+        }
+        let named = try await adopted(["type": "custom-title", "customTitle": "Login"])
+        #expect(named.title == "Login" && named.customTitle == true && named.titledAtTurn == 1)
+        let written = try await adopted(["type": "ai-title", "aiTitle": "Slow login page"])
+        #expect(written.title == "Slow login page" && written.autoTitled == true && written.customTitle == nil)
+        #expect(!SessionStore.retitleDue(turn: 2, titledAt: written.titledAtTurn))
+        #expect(SessionStore.retitleDue(turn: 4, titledAt: written.titledAtTurn))
+        let unnamed = try await adopted(nil)
+        #expect(unnamed.autoTitled == nil && unnamed.customTitle == nil && unnamed.titledAtTurn == nil)
     }
 
     @Test("KEEP, silence and a restatement leave the title alone")

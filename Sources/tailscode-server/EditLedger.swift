@@ -227,13 +227,13 @@ enum EditScan {
                 let line = UnsafeRawBufferPointer(start: start + cursor, count: length)
                 cursor += length + 1
                 reached = cursor
-                if !waiting.isEmpty, WorkScan.contains(line, "tool_result") {
+                if !waiting.isEmpty, ByteSearch.contains(line, "tool_result") {
                     for id in answered(in: line) where waiting.contains(id) {
                         waiting.remove(id)
                         if let at = WorkScan.timestamp(in: line) { pass.ended[id] = at }
                     }
                 }
-                guard WorkScan.contains(line, "\"tool_use\""), names(line) else { continue }
+                guard ByteSearch.contains(line, "\"tool_use\""), names(line) else { continue }
                 for (id, call) in calls(in: line, session: session, since: since) {
                     pass.started[id] = call
                     waiting.insert(id)
@@ -245,8 +245,8 @@ enum EditScan {
 
     /// Whether the line can hold a call worth reading, judged by its bytes before any decoding.
     private static func names(_ line: UnsafeRawBufferPointer) -> Bool {
-        if WorkScan.contains(line, "\"name\":\"Bash\"") { return true }
-        return EditLedger.fileTools.contains { WorkScan.contains(line, "\"name\":\"\($0)\"") }
+        if ByteSearch.contains(line, "\"name\":\"Bash\"") { return true }
+        return EditLedger.fileTools.contains { ByteSearch.contains(line, "\"name\":\"\($0)\"") }
     }
 
     /// The ids a tool answer line answers, read from its bytes. An id quoted inside a tool's own
@@ -257,7 +257,7 @@ enum EditScan {
         var found: [String] = []
         var from = 0
         while from < line.count,
-            let at = WorkScan.offset(
+            let at = ByteSearch.offset(
                 of: key,
                 in: UnsafeRawBufferPointer(start: base + from, count: line.count - from))
         {

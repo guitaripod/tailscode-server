@@ -1,168 +1,5 @@
 import Foundation
 
-enum Role: String, Codable, Sendable {
-    case user
-    case assistant
-    /// Neither side of the conversation — a boundary the CLI recorded in it, such as a compaction.
-    case system
-}
-
-enum ToolStatus: String, Codable, Sendable {
-    case running
-    case completed
-    case error
-    /// A call ended rather than finished — an interrupted turn's tool whose result never arrived.
-    case stopped
-}
-
-struct ToolCall: Codable, Sendable, Equatable {
-    var id: String
-    var name: String
-    var input: String
-    var output: String?
-    var status: ToolStatus
-    /// How the work this call handed to the background ended. A tool that starts a workflow or a
-    /// background command answers within milliseconds and the work runs for minutes, so the call's
-    /// own `output` is a receipt for a launch and says nothing about an ending. The harness reports
-    /// the ending in its own line later, naming the call; this is that report seated back on it.
-    var background: BackgroundOutcome?
-    /// The pictures, videos and songs the call wrote, proved on disk (`MadeMedia`), so a client
-    /// shows what a turn made even when the reply never names its path.
-    var made: [FileRef]?
-    /// When the call was made, said of a call that handed its work to the background. The message
-    /// holding the call is dated by its first word, minutes earlier in a long turn, so without this
-    /// a client times the work from before it began.
-    var launchedAt: Date?
-}
-
-/// The end of work a tool call handed to the background, as the harness reported it.
-///
-/// The report is a `<task-notification>` line in the transcript, which is condensed to one human
-/// sentence before a client ever sees it — the ids and the returned value inside it are the only
-/// proof a run ended, and prose is not a place to keep proof. So it travels as this instead.
-struct BackgroundOutcome: Codable, Sendable, Equatable {
-    enum Status: String, Codable, Sendable {
-        case completed
-        case failed
-        /// Killed rather than finished — a timeout, a teardown, someone pressing stop. Over, with
-        /// no answer, which is a different fact from a failure.
-        case stopped
-    }
-
-    var taskID: String?
-    var status: Status
-    var summary: String?
-    var result: String?
-    var reportedAt: Date?
-}
-
-/// A file in a conversation: one that travelled with a prompt, or one the agent
-/// read and is therefore showing. `url` is relative to the bridge root so a
-/// client can fetch the bytes without knowing where on the host they landed.
-struct FileRef: Codable, Sendable, Equatable {
-    var path: String
-    var mime: String
-    var filename: String?
-    var url: String?
-}
-
-/// The seam left where the CLI replaced the conversation so far with a summary of it. The numbers
-/// come straight off the transcript's `compact_boundary` record; ``summary`` is the
-/// `isCompactSummary` message that follows it, which is a 16k-word artifact no client should ever
-/// render as a chat bubble.
-struct Compaction: Codable, Sendable, Equatable {
-    var trigger: String?
-    var tokensBefore: Int?
-    var tokensAfter: Int?
-    var durationMs: Double?
-    var preservedMessages: Int?
-    var summary: String?
-}
-
-enum Part: Codable, Sendable, Equatable {
-    case text(String)
-    case reasoning(String)
-    case tool(ToolCall)
-    case file(FileRef)
-    case compaction(Compaction)
-
-    private enum CodingKeys: String, CodingKey { case kind, text, tool, file, compaction }
-
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        switch self {
-        case .text(let value):
-            try c.encode("text", forKey: .kind)
-            try c.encode(value, forKey: .text)
-        case .reasoning(let value):
-            try c.encode("reasoning", forKey: .kind)
-            try c.encode(value, forKey: .text)
-        case .tool(let call):
-            try c.encode("tool", forKey: .kind)
-            try c.encode(call, forKey: .tool)
-        case .file(let file):
-            try c.encode("file", forKey: .kind)
-            try c.encode(file, forKey: .file)
-        case .compaction(let value):
-            try c.encode("compaction", forKey: .kind)
-            try c.encode(value, forKey: .compaction)
-        }
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        switch try c.decode(String.self, forKey: .kind) {
-        case "tool": self = .tool(try c.decode(ToolCall.self, forKey: .tool))
-        case "reasoning": self = .reasoning(try c.decode(String.self, forKey: .text))
-        case "file": self = .file(try c.decode(FileRef.self, forKey: .file))
-        case "compaction":
-            self = .compaction(try c.decode(Compaction.self, forKey: .compaction))
-        default: self = .text(try c.decode(String.self, forKey: .text))
-        }
-    }
-}
-
-struct Message: Codable, Sendable, Equatable {
-    var id: String
-    var role: Role
-    var parts: [Part]
-    var createdAt: Date
-    /// How long the turn took: from the moment the person pressed return to the last thing the
-    /// turn wrote, which is the wait they actually had rather than the model's own share of it.
-    /// It grows while the turn does and stops because the turn stopped. Deliberately not a second
-    /// timestamp — a message that carries an end stamp reads as finished to everything that has
-    /// to tell a live turn from a settled one, and this bridge stamps no completion.
-    var seconds: Double?
-    /// What answered, as the CLI recorded it on the turn's own API calls — never the session's
-    /// configured model, which is what it would run *next* rather than what it just ran.
-    var model: String?
-    /// Everything the turn's calls consumed, added up with each API message charged exactly once:
-    /// the CLI repeats a call's usage on every line it writes for that call, so counting lines
-    /// inflates a turn by nearly two.
-    var usage: TokenCounts?
-    /// What the turn's *last* API call was handed and wrote back, which is the conversation's
-    /// footprint in the model's context window right now. `usage` adds every call together — the
-    /// right number for a bill, and roughly the call count times too large for a window — so a
-    /// client asking how full the window is reads this one and never the sum.
-    var context: TokenCounts?
-    /// Priced from the same rate table the spend report uses, so a turn's own account and the
-    /// conversation's total can never disagree. An estimate, and every surface says so.
-    var costUSD: Double?
-    /// The effort level the turn ran at, as the agent recorded it on the turn itself, so a client
-    /// can tell what each level costs. Absent where the agent recorded none.
-    var effort: String?
-    /// What this message is when nobody typed it: the harness reporting that work the agent left
-    /// running has ended. The sentence still rides in the message's text for a client that knows
-    /// no better; one that does draws a note between the turns instead of a prompt.
-    var notice: Notice?
-    /// Why the answer ended in a failure, in the agent's own words, when it recorded one on the
-    /// answer itself: a conversation read from an agent's transcript keeps the failed turn.
-    var error: String?
-    /// The question card this message answers, by its call's id, when the person's words went
-    /// to an agent as the answer to what it had asked and not as a prompt of their own.
-    var answers: String?
-}
-
 /// Leave an agent is waiting on to run one tool, put to the person as a card while the turn
 /// stays open: what it wants to do, and which answers it takes.
 struct PermissionAsk: Codable, Sendable, Equatable {
@@ -177,40 +14,6 @@ struct PermissionAsk: Codable, Sendable, Equatable {
     /// Which of ``decisions`` the agent itself offered.
     var offers: [String]
     var askedAt: Date
-}
-
-/// The harness's own line in a conversation, said in a shape a client can draw without reading
-/// English: which kind of work came back, how it ended, and what it was called.
-///
-/// Claude Code writes the end of a background command or agent as a line in the transcript and
-/// starts a turn of its own on it. Sent as a prompt it wears the reader's voice in every client;
-/// this says whose line it is.
-struct Notice: Codable, Sendable, Equatable {
-    enum Work: String, Codable, Sendable {
-        case command
-        case agent
-    }
-
-    var work: Work
-    var outcome: BackgroundOutcome.Status
-    var title: String
-}
-
-/// One `<task-notification>` line read whole: which work it reports on, which call started that
-/// work, and how it ended. Internal to the fold — a client is handed the ``BackgroundOutcome`` this
-/// resolves to, seated on the call, rather than a notification it would have to match up itself.
-struct TaskNotification: Sendable, Equatable {
-    var taskIDs: [String]
-    var toolUseID: String?
-    var status: BackgroundOutcome.Status
-    var summary: String?
-    var result: String?
-
-    func outcome(taskID: String?, at reportedAt: Date) -> BackgroundOutcome {
-        BackgroundOutcome(
-            taskID: taskID ?? taskIDs.first, status: status, summary: summary, result: result,
-            reportedAt: reportedAt)
-    }
 }
 
 struct Session: Codable, Sendable, Equatable {
@@ -463,12 +266,15 @@ struct SessionSummary: Codable, Sendable, Equatable {
     /// at the tier beneath it with a flag, or at the level the message asked for with the word in
     /// its prompt. Absent otherwise.
     var ultracode: Bool? = nil
+    /// The question a terminal chat has stopped at, so a list can say it waits on the person before
+    /// anybody opens it. Absent when there is none.
+    var asks: AskedQuestion? = nil
 }
 
-/// The agents working for one session, as a list row can describe them.
-struct AgentActivity: Sendable {
-    var count: Int
-    var task: String?
+/// A question an agent put to the person, by the call that asks it.
+struct AskedQuestion: Codable, Sendable, Equatable {
+    var id: String
+    var text: String
 }
 
 struct SubagentSummary: Codable, Sendable, Equatable {

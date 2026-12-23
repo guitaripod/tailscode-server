@@ -462,4 +462,16 @@ import Testing
         let stamped = await store.stampingMarks(await store.list())
         #expect(stamped.first { $0.id == chat.id }?.pinned == false)
     }
+
+    @Test func theLedgerTakesTheQuoteOffAReadRow() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let moved = now.addingTimeInterval(-600)
+        var summary = SessionSummary(
+            id: "s1", title: "t", model: "opus", effort: "", createdAt: moved, updatedAt: moved)
+        summary.lastWords = "Done."
+        var ledger = MarksLedger()
+        #expect(ledger.stamping(summary, now: now).lastWords == "Done.")
+        ledger.apply(MarkChange(read: .seen, at: now), to: "s1", updatedAt: moved, now: now)
+        #expect(ledger.stamping(summary, now: now).lastWords == nil)
+    }
 }

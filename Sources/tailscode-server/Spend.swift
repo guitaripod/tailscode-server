@@ -1,60 +1,5 @@
 import Foundation
 
-/// USD per million tokens for one model tier, with the cache multipliers the API bills against the
-/// base input rate. A Max/Pro subscription is a flat fee, so none of this is what the person pays —
-/// it is what the same tokens would have cost on the metered API, which is the only number that
-/// makes one conversation comparable to another. Every surface that shows it says "estimate".
-struct Rate: Sendable {
-    var input: Double
-    var output: Double
-
-    static let cacheWrite5m = 1.25
-    static let cacheWrite1h = 2.0
-    static let cacheRead = 0.1
-
-    func cost(of tokens: TokenCounts) -> Double {
-        func per(_ count: Int, _ rate: Double) -> Double { Double(count) / 1_000_000 * rate }
-        return per(tokens.input, input)
-            + per(tokens.output, output)
-            + per(tokens.cacheWrite5m, input * Self.cacheWrite5m)
-            + per(tokens.cacheWrite1h, input * Self.cacheWrite1h)
-            + per(tokens.cacheRead, input * Self.cacheRead)
-    }
-
-    /// Loose matching on the model id so a point release keeps its price, and an unrecognised
-    /// Claude model is priced as the flagship rather than dropped — a turn missing from a total
-    /// is a worse lie than a turn priced one tier too high.
-    static func forModel(_ model: String) -> Rate {
-        let id = model.lowercased()
-        if id.contains("fable") || id.contains("mythos") { return Rate(input: 10, output: 50) }
-        if id.contains("haiku") { return Rate(input: 1, output: 5) }
-        if id.contains("sonnet") { return Rate(input: 3, output: 15) }
-        return Rate(input: 5, output: 25)
-    }
-}
-
-/// The token tiers that price differently. `cacheWrite5m` / `cacheWrite1h` split the single
-/// `cache_creation_input_tokens` field when the finer `cache_creation.ephemeral_*` breakdown is
-/// present; without it every cache write falls into the cheaper five-minute tier.
-struct TokenCounts: Codable, Sendable, Equatable {
-    var input = 0
-    var output = 0
-    var cacheRead = 0
-    var cacheWrite5m = 0
-    var cacheWrite1h = 0
-
-    var cacheWrite: Int { cacheWrite5m + cacheWrite1h }
-    var total: Int { input + output + cacheRead + cacheWrite }
-
-    static func + (lhs: TokenCounts, rhs: TokenCounts) -> TokenCounts {
-        TokenCounts(
-            input: lhs.input + rhs.input, output: lhs.output + rhs.output,
-            cacheRead: lhs.cacheRead + rhs.cacheRead,
-            cacheWrite5m: lhs.cacheWrite5m + rhs.cacheWrite5m,
-            cacheWrite1h: lhs.cacheWrite1h + rhs.cacheWrite1h)
-    }
-}
-
 /// One prompt and everything the agent did to answer it: every API call the CLI made between one
 /// thing the person said and the next, added together. A turn is the unit a person recognises —
 /// "that question cost me eleven cents" — where an API call is an implementation detail of it.
@@ -237,7 +182,7 @@ enum SpendReader {
         var turn = scan.open ?? SpendTurn(
             at: at, model: model, calls: 0, tokens: TokenCounts(), costUSD: 0, prompt: nil)
         if (message["id"] as? String).map({ scan.chargedMessages.insert($0).inserted }) ?? true {
-            let counts = tokens(in: usage)
+            let counts = TokenCounts(usage: usage)
             turn.calls += 1
             turn.tokens = turn.tokens + counts
             turn.costUSD += Rate.forModel(model ?? "").cost(of: counts)
@@ -264,27 +209,6 @@ enum SpendReader {
         guard !value.isEmpty, !value.hasPrefix("<") else { return nil }
         return String(value.prefix(160))
     }
-
-    /// The tiers out of one API call's `usage` block. Shared with the transcript fold, which
-    /// prices each turn as it builds it so a client can show what one answer cost without asking
-    /// for the whole conversation's ledger.
-    static func tokens(in usage: [String: Any]) -> TokenCounts {
-        var counts = TokenCounts()
-        counts.input = usage["input_tokens"] as? Int ?? 0
-        counts.output = usage["output_tokens"] as? Int ?? 0
-        counts.cacheRead = usage["cache_read_input_tokens"] as? Int ?? 0
-        let written = usage["cache_creation_input_tokens"] as? Int ?? 0
-        if let split = usage["cache_creation"] as? [String: Any] {
-            counts.cacheWrite5m = split["ephemeral_5m_input_tokens"] as? Int ?? 0
-            counts.cacheWrite1h = split["ephemeral_1h_input_tokens"] as? Int ?? 0
-            let accounted = counts.cacheWrite5m + counts.cacheWrite1h
-            if accounted < written { counts.cacheWrite5m += written - accounted }
-        } else {
-            counts.cacheWrite5m = written
-        }
-        return counts
-    }
-
 }
 
 /// Two ISO8601 formatters made once per walk and never shared across threads — an ICU formatter

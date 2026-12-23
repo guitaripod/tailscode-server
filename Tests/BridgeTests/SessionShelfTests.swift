@@ -177,25 +177,3 @@ import Testing
             atPath: StoreWriter.messagesURL(for: "a", besides: url).path))
     }
 }
-
-/// A transcript's fold is kept while something reads it and let go once nothing has for a while.
-@Suite struct IdleFoldTests {
-    @Test func aFoldNothingReadsIsLetGoAndFoldedAgainOnTheNextRead() async throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("idle-fold-\(UUID().uuidString)")
-        let project = root.appendingPathComponent("-tmp-project")
-        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
-        let id = UUID().uuidString.lowercased()
-        let file = project.appendingPathComponent("\(id).jsonl")
-        let line = #"{"type":"user","uuid":"u1","sessionId":"\#(id)","timestamp":"2026-11-04T10:00:00Z","message":{"role":"user","content":"hello there"}}"#
-        try Data((line + "\n").utf8).write(to: file)
-        let index = TranscriptIndex(root: root, defaults: MachineDefaults(modelOverride: nil, effortOverride: nil, home: root.path))
-
-        let first = await index.foldedMessages(atPath: file.path)
-        #expect(await !index.dropIdleFolds(idle: .seconds(600)))
-        #expect(await index.dropIdleFolds(idle: .zero))
-        #expect(await !index.dropIdleFolds(idle: .zero))
-        #expect(await index.foldedMessages(atPath: file.path) == first)
-        #expect(!first.isEmpty)
-    }
-}

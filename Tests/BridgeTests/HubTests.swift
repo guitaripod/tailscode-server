@@ -96,4 +96,18 @@ import Testing
         #expect(await hub.seq == before)
         await hub.detach(attachment.id)
     }
+
+    @Test func eventsAreNumberedInTheOrderTheyWereTold() async {
+        let hub = Hub()
+        let feed = HubFeed(into: hub)
+        let attachment = await hub.attach(sinceEpoch: nil, sinceSeq: nil)
+        for index in 0..<3000 { feed.publish(.listRemove(id: "\(index)")) }
+        var told: [String] = []
+        for await frame in attachment.stream {
+            if case .listRemove(let id) = frame.event { told.append(id) }
+            if told.count == 3000 { break }
+        }
+        #expect(told == (0..<3000).map(String.init))
+        await hub.detach(attachment.id)
+    }
 }

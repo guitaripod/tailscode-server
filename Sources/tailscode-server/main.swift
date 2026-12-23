@@ -204,7 +204,7 @@ if !password.isEmpty || tailnetGate != nil {
 router.middlewares.add(AnswerCompression<BridgeRequestContext>())
 let index = TranscriptIndex(
     root: URL(fileURLWithPath: projectsDir), defaults: machineDefaults,
-    owners: { ProcessProbe.sessionsServedByLiveCLIs() })
+    owners: { LiveCLI.sessionsServed() })
 let watcher = TranscriptWatcher(index: index, store: store)
 let hub = Hub()
 await store.attach(index: index)

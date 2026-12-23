@@ -415,10 +415,10 @@ enum WorkScan {
                 let line = UnsafeRawBufferPointer(start: start + cursor, count: length)
                 cursor += length + 1
                 state.offset = cursor
-                if !state.open.isEmpty, contains(line, "tool_result") {
+                if !state.open.isEmpty, ByteSearch.contains(line, "tool_result") {
                     close(line, state: &state, into: &pass)
                 }
-                guard contains(line, "commit"), contains(line, "tool_use") else { continue }
+                guard ByteSearch.contains(line, "commit"), ByteSearch.contains(line, "tool_use") else { continue }
                 open(line, session: session, state: &state, into: &pass)
             }
         }
@@ -452,7 +452,7 @@ enum WorkScan {
     private static func close(
         _ line: UnsafeRawBufferPointer, state: inout WorkLedger.FileState, into pass: inout Pass
     ) {
-        for (id, index) in state.open where contains(line, id) {
+        for (id, index) in state.open where ByteSearch.contains(line, id) {
             state.open[id] = nil
             pass.changed = true
             guard let at = timestamp(in: line) else { continue }
@@ -469,7 +469,7 @@ enum WorkScan {
     /// decoding all of it to learn when it arrived is the one cost here that would be felt.
     static func timestamp(in line: UnsafeRawBufferPointer) -> Date? {
         let key = "\"timestamp\":\""
-        guard let base = line.baseAddress, let found = offset(of: key, in: line) else { return nil }
+        guard let base = line.baseAddress, let found = ByteSearch.offset(of: key, in: line) else { return nil }
         let start = found + key.utf8.count
         guard start < line.count,
             let quote = memchr(base + start, 0x22, min(40, line.count - start))
@@ -478,34 +478,6 @@ enum WorkScan {
         let text = String(
             decoding: UnsafeRawBufferPointer(start: base + start, count: length), as: UTF8.self)
         return TranscriptParser.parseTimestamp(text)
-    }
-
-    static func contains(_ line: UnsafeRawBufferPointer, _ word: String) -> Bool {
-        offset(of: word, in: line) != nil
-    }
-
-    static func offset(of word: String, in line: UnsafeRawBufferPointer) -> Int? {
-        var word = word
-        return word.withUTF8 { offset(of: UnsafeRawBufferPointer($0), in: line) }
-    }
-
-    /// Where a run of bytes first occurs in another, by the two calls every C library has: the
-    /// next place the first byte stands, then a comparison there. `memmem` would say it in one,
-    /// and the library a release is linked against statically does not offer it.
-    static func offset(of needle: UnsafeRawBufferPointer, in haystack: UnsafeRawBufferPointer) -> Int? {
-        guard let hay = haystack.baseAddress, let word = needle.baseAddress, needle.count > 0,
-            haystack.count >= needle.count
-        else { return nil }
-        let first = Int32(word.load(as: UInt8.self))
-        let last = haystack.count - needle.count
-        var from = 0
-        while from <= last {
-            guard let hit = memchr(hay + from, first, last - from + 1) else { return nil }
-            let at = hay.distance(to: UnsafeRawPointer(hit))
-            if memcmp(hit, word, needle.count) == 0 { return at }
-            from = at + 1
-        }
-        return nil
     }
 
     /// A shell command that commits: `git`, then `commit` as a word of its own before the command
@@ -561,7 +533,7 @@ enum WorkScan {
         var needle = key
         return haystack.withUTF8 { text in
             needle.withUTF8 { word in
-                offset(of: UnsafeRawBufferPointer(word), in: UnsafeRawBufferPointer(text)) != nil
+                ByteSearch.offset(of: UnsafeRawBufferPointer(word), in: UnsafeRawBufferPointer(text)) != nil
             }
         }
     }

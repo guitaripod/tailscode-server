@@ -30,7 +30,7 @@ identity when the gate is on — see Security.
 | POST | `/restart` | — | `202 UpdateStatus` — starts over with or without a build waiting, behind the quiet barrier; `409` without a supervisor or while an update is under way |
 | POST | `/restart/now` | — | `202 UpdateStatus` — starts over about half a second after answering, without waiting for quiet, taking over a restart already waiting; the turns it cuts off are picked back up by the start that follows (once in 30 minutes, `chosen-restarts.json`); `409` without a supervisor or while an update is building |
 | POST | `/update/auto` | `{enabled}` | `UpdateStatus` — turns unattended updating on or off on this machine |
-| GET | `/sessions` | — | `[SessionSummary]`, newest first, store + discovered transcripts merged |
+| GET | `/sessions` | — | `[SessionSummary]`, newest first, store + discovered transcripts merged; one that has stopped at a question says which (`asks`, see [transcript discovery](#transcript-discovery)) |
 | POST | `/sessions` | `{title?, directory?, model?, effort?}` | the created `Session`; `directory` sets the project directory its turns run in |
 | GET | `/sessions/:id` | — | `Session` (404 if unknown), including the turn in flight and, for an agent's conversation, the `permissions` its open turn is waiting on and the `mode` it works in; tagged, so `If-None-Match` gets a `304`, or a `226` with what changed ([partial reads](#partial-session-reads)); `?last=N` answers only the end |
 | GET | `/sessions/:id/revision` | — | `{updatedAt, active, turnOpen, background*}` — the session's state in one small answer, for a client polling while its stream is quiet |
@@ -294,9 +294,14 @@ single source of truth. `GET /sessions` merges them into the list (newest first)
 `GET /sessions/:id` parses the transcript into the message model above, and the first write
 (`message`, `fork`, `clear`) adopts the transcript into the store and resumes the underlying
 Claude session — a chat started in the terminal continues seamlessly from any client, in the
-project directory it was started in. `DELETE` on a discovered session hides it from the list
-(persisted next to `BRIDGE_STORE`) without touching the transcript on disk. Discovery is
-incremental: files are re-parsed only when their mtime/size changes.
+project directory it was started in. A discovered chat wears the name Claude Code shows for it: the
+one the person gave it with `/rename`, else the one Claude Code wrote, else its first prompt; it
+keeps that name when it is adopted, until the conversation turns to something else. One whose last
+turn stopped at a question nobody has answered carries `asks` on its summary for three days,
+`{id, text}`: the id of the call that asks and the question's words, so a list can say it waits on
+the person before anybody opens it. `DELETE` on a discovered session hides it from the list
+(persisted next to `BRIDGE_STORE`) without touching the transcript on disk.
+Discovery is incremental: files are re-parsed only when their mtime/size changes.
 
 Because the transcripts are all there, they are also searchable: `GET /search` fans one query
 out over the whole transcript directory — subagent sidecars searched with their parent — bounded

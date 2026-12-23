@@ -212,10 +212,10 @@ enum PullScan {
                 let line = UnsafeRawBufferPointer(start: start + cursor, count: length)
                 cursor += length + 1
                 state.offset = cursor
-                if !state.open.isEmpty, WorkScan.contains(line, "tool_result") {
+                if !state.open.isEmpty, ByteSearch.contains(line, "tool_result") {
                     answer(line, session: transcript.session, state: &state, into: &pass)
                 }
-                guard WorkScan.contains(line, "gh pr create"), WorkScan.contains(line, "tool_use") else {
+                guard ByteSearch.contains(line, "gh pr create"), ByteSearch.contains(line, "tool_use") else {
                     continue
                 }
                 state.open.formUnion(calls(in: Data(line)))
