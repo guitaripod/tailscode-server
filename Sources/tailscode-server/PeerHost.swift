@@ -205,7 +205,7 @@ actor PeerHost {
     /// reader would draw differs from the last reading.
     func report(_ id: String) async -> PeerRunReport? {
         guard var run = runs[id] else { return nil }
-        let session = await store.record(run.sessionID)
+        let session = await store.open(run.sessionID)
         let live = await store.liveTurnMessage(run.sessionID)
         let asks = run.state.isSettled ? [] : await store.heldPermissions(run.sessionID)
         var reading = PeerRunReport(
@@ -263,7 +263,7 @@ actor PeerHost {
     /// The run's conversation as text, thirty messages a page from `from`: what was said, and each
     /// tool call as one line. Reasoning stays out.
     func transcript(_ id: String, from: Int) async -> String? {
-        guard let run = runs[id], let session = await store.record(run.sessionID) else { return nil }
+        guard let run = runs[id], let session = await store.open(run.sessionID) else { return nil }
         let messages = session.messages
         let start = min(max(from, 0), messages.count)
         let end = min(start + 30, messages.count)
@@ -369,7 +369,7 @@ actor PeerHost {
             }
         }
         var text = answer?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if text.isEmpty, let session = await store.record(run.sessionID) {
+        if text.isEmpty, let session = await store.open(run.sessionID) {
             text = session.messages.last(where: { $0.role == .assistant }).map(SessionStore.plainText) ?? ""
         }
         run.answer = text.isEmpty ? nil : text

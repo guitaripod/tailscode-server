@@ -298,6 +298,49 @@ struct PeerTests {
         #expect(read.total == 3)
     }
 
+    /// A bridge that has just started, with one settled run on its books whose conversation is on the shelf.
+    private func hostWithARun(in root: URL) throws -> (host: PeerHost, store: SessionStore) {
+        let url = root.appendingPathComponent("sessions.json")
+        let began = Date().addingTimeInterval(-3600)
+        let task = Message(id: "u", role: .user, parts: [.text("Find the leak")], createdAt: began)
+        var answer = Message(id: "a", role: .assistant, parts: [.text("The leak is in the pool.")], createdAt: began)
+        answer.model = "sonnet"
+        answer.costUSD = 0.25
+        let conversation = Session(
+            id: "run", title: "Leak", model: "sonnet", effort: "medium", createdAt: began, updatedAt: began,
+            messages: [task, answer])
+        StoreWriter(url: url).write([conversation], generation: 1)
+        let run = PeerHost.HostRun(
+            id: "one", leadSession: "lead", leadRun: "qwen#1", sessionID: "run", role: .ask, baseDiffs: [],
+            directory: root.path, state: .done, startedAt: began, settledAt: Date(), stopRequested: false, version: 3)
+        let ledger = root.appendingPathComponent("peers")
+        try FileManager.default.createDirectory(at: ledger, withIntermediateDirectories: true)
+        try JSONCoding.encoder.encode([run]).write(to: ledger.appendingPathComponent("host-runs.json"))
+        let store = SessionStore(
+            runner: ClaudeRunner(claudePath: "/bin/false", workdir: root.path, permissionMode: "default"),
+            defaults: MachineDefaults(modelOverride: "sonnet", effortOverride: "medium", home: root.path),
+            storeURL: url, projectsDir: root.path)
+        return (PeerHost(store: store, stateDirectory: root, home: root.path), store)
+    }
+
+    @Test("a run whose conversation went on the shelf still says what it cost and what was said")
+    func aShelvedRunIsReadWhole() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("peer-shelf-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (host, store) = try hostWithARun(in: root)
+
+        #expect(await store.record("run")?.messages.isEmpty == true)
+        let report = try #require(await host.report("one"))
+        #expect(report.spendUSD == 0.25)
+        #expect(report.ran == "sonnet")
+        await store.shelveIdleConversations(idle: .zero)
+        #expect(await store.record("run")?.messages.isEmpty == true)
+        let said = try #require(await host.transcript("one", from: 0))
+        #expect(said.contains("Messages 1–2 of 2"))
+        #expect(said.contains("The leak is in the pool."))
+        await store.shutdownProcesses()
+    }
+
     @Test("results wait out a stopped turn and ride the lead's next one exactly once")
     func resultsRideTheNextTurn() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("peer-desk-\(UUID().uuidString)")
