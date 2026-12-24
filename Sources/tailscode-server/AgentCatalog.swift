@@ -365,6 +365,10 @@ struct AgentLedger: Codable, Sendable, Equatable {
         /// The thinking levels each model takes, for an agent whose models do not all take the
         /// same ones. Absent for an agent that offers one list for every model.
         var modelEfforts: [String: [String]]?
+        /// The token limit the agent states for each model it offers, keyed by the ids the
+        /// session choices carry. An empty map is an answer too — the agent was asked and states
+        /// no limit; nil is a proof taken before the bridge asked.
+        var modelWindows: [String: Int]?
         /// Whether the agent branches a session of its own (`session/fork`), as it said when
         /// greeted. Absent in a proof taken before the bridge asked.
         var forksSessions: Bool?

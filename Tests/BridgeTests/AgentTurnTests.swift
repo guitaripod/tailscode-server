@@ -356,6 +356,16 @@ struct AgentTurnTests {
         await machine.cleanUp()
     }
 
+    @Test("The window an agent states for its models rides the row into the catalog")
+    func modelWindowsRideTheRow() async throws {
+        let machine = try await AgentMachine(proved: false, fixture: "fake-windows-agent.py")
+        _ = try await machine.agents.check("fake")
+        let rows = await machine.agents.modelRows()
+        #expect(rows.first(where: { $0.id == "deep" })?.contextWindow == 524_288)
+        #expect(rows.first(where: { $0.id == "fast" })?.contextWindow == 131_072)
+        await machine.cleanUp()
+    }
+
     @Test("Each model is listed with its own levels, not the levels of the model the proof opened on")
     func modelLevelsPerModel() async throws {
         let machine = try await AgentMachine(proved: false, fixture: "fake-effort-models-agent.py")

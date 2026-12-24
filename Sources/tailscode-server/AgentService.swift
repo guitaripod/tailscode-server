@@ -232,7 +232,7 @@ actor AgentService {
                 return AgentModelRow(
                     id: model.id, name: prettyModelName(model, agent: id), provider: id,
                     providerName: name, agent: true, variants: levels.isEmpty ? nil : levels,
-                    contextWindow: nil, family: BrainFinder.family(of: model.id, in: brains))
+                    contextWindow: probe.modelWindows?[model.id], family: BrainFinder.family(of: model.id, in: brains))
             }
         }.flatMap { $0 }
     }
@@ -680,6 +680,7 @@ actor AgentService {
             probe.modes = session.modes
             probe.currentMode = session.currentMode
             probe.commands = await Self.commandsSaid(by: connection)
+            probe.modelWindows = await connection.modelWindows() ?? [:]
             if facts.deletesSessions { try? await connection.delete(sessionID: session.sessionID) }
         } catch let failure as AcpFailure {
             probe.authMethods = facts.authMethods
@@ -768,7 +769,8 @@ actor AgentService {
                 continue
             }
             let asksMore = probe.state == "ready"
-                && (probe.forksSessions == nil || probe.modes == nil || probe.modelEfforts == nil)
+                && (probe.forksSessions == nil || probe.modes == nil || probe.modelEfforts == nil
+                    || probe.modelWindows == nil)
             if asksMore || now.timeIntervalSince(probe.checkedAt) > Self.reproveAfter {
                 Task { await self.prove(id) }
             }
