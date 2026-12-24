@@ -65,6 +65,8 @@ struct AgentRecipe: Sendable {
     /// How the agent winds a conversation back to one of the person's messages and puts the
     /// files it changed since back, for an agent that can. ACP has no word for it.
     var rewinds: AgentRewindStyle?
+    /// Where the agent says how much each of its models holds, for an agent that says it.
+    var windows: AgentWindowSource?
 }
 
 struct AgentKeySpec: Sendable, Codable, Equatable {
@@ -334,10 +336,10 @@ enum AgentRecipes {
             id: "github-copilot-cli", name: "GitHub Copilot", commands: ["copilot"], args: ["--acp"]),
         AgentRecipe(
             id: opencode, name: "opencode", commands: ["opencode"], args: ["acp"], passesOnPermissions: true,
-            rewinds: .opencodeAPI),
+            rewinds: .opencodeAPI, windows: .opencodeAPI),
         AgentRecipe(
             id: ohMyPi, name: "Oh My Pi", commands: ["omp"], args: ["acp"],
-            website: "https://github.com/can1357/oh-my-pi"),
+            website: "https://github.com/can1357/oh-my-pi", windows: .ohMyPiModels),
         AgentRecipe(id: "cursor", name: "Cursor", commands: ["cursor-agent"], args: ["acp"]),
         AgentRecipe(id: "kiro", name: "Kiro CLI", commands: ["kiro-cli"], args: ["acp"]),
         AgentRecipe(id: "auggie", name: "Auggie CLI", commands: ["auggie"], args: ["--acp"]),
@@ -365,9 +367,9 @@ struct AgentLedger: Codable, Sendable, Equatable {
         /// The thinking levels each model takes, for an agent whose models do not all take the
         /// same ones. Absent for an agent that offers one list for every model.
         var modelEfforts: [String: [String]]?
-        /// The token limit the agent states for each model it offers, keyed by the ids the
-        /// session choices carry. An empty map is an answer too — the agent was asked and states
-        /// no limit; nil is a proof taken before the bridge asked.
+        /// The token limit the agent states for each model it offers (``AgentWindowSource``), by
+        /// the ids the session choices carry. An empty map is an answer too, that no limit is
+        /// stated, and tells a proof taken before the bridge asked from one that did.
         var modelWindows: [String: Int]?
         /// Whether the agent branches a session of its own (`session/fork`), as it said when
         /// greeted. Absent in a proof taken before the bridge asked.

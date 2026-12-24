@@ -289,9 +289,10 @@ struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily, AgentRunWatch, Agen
 
     static let timeout: TimeInterval = 60
 
-    /// Runs one `opencode api` request to its end and answers what it printed. Nil when it
-    /// could not be started or was still going at the deadline, which ends it.
-    private static func run(
+    /// Runs one `opencode api` request, or another agent's short command, to its end and answers
+    /// what it printed. Nil when it could not be started or was still going at the deadline,
+    /// which ends it.
+    static func run(
         _ executable: String, _ arguments: [String], environment: [String: String]
     ) async -> Answer? {
         await withCheckedContinuation { continuation in

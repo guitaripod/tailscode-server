@@ -12,7 +12,8 @@ private struct AgentMachine {
 
     init(
         proved: Bool = true, fixture fixtureName: String = "fake-acp-agent.py",
-        legacyProbe: Bool = false, agentID: String = "fake", agentName: String = "Fake"
+        legacyProbe: Bool = false, agentID: String = "fake", agentName: String = "Fake",
+        ownProgram: Bool = false
     ) async throws {
         root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("agent-tests-\(UUID().uuidString)", isDirectory: true)
@@ -24,6 +25,14 @@ private struct AgentMachine {
         ledger.added = [agentID]
         ledger.custom[agentID] = AgentLedger.CustomAgent(
             name: agentName, command: "python3", args: [fixture])
+        if ownProgram {
+            let program = root.appendingPathComponent("program")
+            try Data("#!/bin/sh\nFAKE_WINDOWS_SWITCH='\(root.path)' exec python3 '\(fixture)' \"$@\"\n".utf8)
+                .write(to: program)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+            ledger.custom[agentID] = AgentLedger.CustomAgent(
+                name: agentName, command: program.path, args: ["acp"])
+        }
         if proved {
             var probe = AgentLedger.Probe(
                 state: "ready", checkedAt: Date(), version: "9.9.9",
@@ -356,14 +365,40 @@ struct AgentTurnTests {
         await machine.cleanUp()
     }
 
-    @Test("The window an agent states for its models rides the row into the catalog")
+    @Test("The window an agent's own program states for its models rides the row into the catalog")
     func modelWindowsRideTheRow() async throws {
-        let machine = try await AgentMachine(proved: false, fixture: "fake-windows-agent.py")
+        let machine = try await AgentMachine(
+            proved: false, fixture: "fake-windows-agent.py", agentID: AgentRecipes.ohMyPi,
+            agentName: "Oh My Pi", ownProgram: true)
+        func windows() async -> [String: Int?] {
+            Dictionary(uniqueKeysWithValues: await machine.agents.modelRows().map { ($0.id, $0.contextWindow) })
+        }
+        _ = try await machine.agents.check(AgentRecipes.ohMyPi)
+        #expect(await windows() == ["fast": 131_072, "deep": 524_288])
+        try Data().write(to: machine.root.appendingPathComponent("silent"))
+        _ = try await machine.agents.check(AgentRecipes.ohMyPi)
+        #expect(await windows() == ["fast": 131_072, "deep": 524_288])
+        await machine.cleanUp()
+    }
+
+    @Test("An agent nobody knows to ask for windows is proved all the same and states none")
+    func modelsWithoutWindows() async throws {
+        let machine = try await AgentMachine(proved: false)
         _ = try await machine.agents.check("fake")
         let rows = await machine.agents.modelRows()
-        #expect(rows.first(where: { $0.id == "deep" })?.contextWindow == 524_288)
-        #expect(rows.first(where: { $0.id == "fast" })?.contextWindow == 131_072)
+        #expect(rows.map(\.id) == ["fast", "deep"])
+        #expect(rows.allSatisfy { $0.contextWindow == nil })
         await machine.cleanUp()
+    }
+
+    @Test("Each program's listing is read by the ids its sessions offer, and only where a limit stands")
+    func windowListingsAreRead() {
+        let pi = #"{"models":[{"selector":"llama-swap/a","contextWindow":524288},{"selector":"x/b","contextWindow":null},{"selector":"x/c"}]}"#
+        #expect(AgentWindowSource.ohMyPiModels.read(Data(pi.utf8)) == ["llama-swap/a": 524_288])
+        let open = #"{"data":[{"id":"z-ai/a","providerID":"openrouter","limit":{"context":1048576}},{"id":"b","providerID":"x","limit":{"context":0}},{"id":"c","providerID":"x"}]}"#
+        #expect(AgentWindowSource.opencodeAPI.read(Data(open.utf8)) == ["openrouter/z-ai/a": 1_048_576])
+        #expect(AgentWindowSource.ohMyPiModels.read(Data("usage: omp".utf8)) == nil)
+        #expect(AgentWindowSource.opencodeAPI.read(Data("<!doctype html>".utf8)) == nil)
     }
 
     @Test("Each model is listed with its own levels, not the levels of the model the proof opened on")

@@ -364,31 +364,6 @@ actor AcpConnection {
         return session
     }
 
-    /// The token limit the agent states for each model it offers, keyed by the ids the session
-    /// choices carry: the selector where the agent gives one (`llama-swap/optimus-crime`), the
-    /// bare id otherwise. An agent that does not answer with limits answers nothing here.
-    func modelWindows() async -> [String: Int]? {
-        guard let data = try? await request(
-            "get_available_models", [:], timeout: Self.sessionTimeout)
-        else { return nil }
-        return Self.statedWindows(data)
-    }
-
-    private static func statedWindows(_ data: Data) -> [String: Int]? {
-        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-            let list = object["models"] as? [[String: Any]]
-        else { return nil }
-        var windows: [String: Int] = [:]
-        for entry in list {
-            guard let window = (entry["contextWindow"] as? NSNumber)?.intValue, window > 0
-            else { continue }
-            for key in [entry["selector"] as? String, entry["id"] as? String].compactMap({ $0 }) {
-                windows[key] = window
-            }
-        }
-        return windows.isEmpty ? nil : windows
-    }
-
     /// Picks an existing conversation back up: `session/resume` where the agent has it (nothing is
     /// replayed), `session/load` otherwise (the replay is swallowed — the bridge already holds
     /// the transcript).

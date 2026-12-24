@@ -232,7 +232,8 @@ actor AgentService {
                 return AgentModelRow(
                     id: model.id, name: prettyModelName(model, agent: id), provider: id,
                     providerName: name, agent: true, variants: levels.isEmpty ? nil : levels,
-                    contextWindow: probe.modelWindows?[model.id], family: BrainFinder.family(of: model.id, in: brains))
+                    contextWindow: probe.modelWindows?[model.id],
+                    family: BrainFinder.family(of: model.id, in: brains))
             }
         }.flatMap { $0 }
     }
@@ -680,7 +681,7 @@ actor AgentService {
             probe.modes = session.modes
             probe.currentMode = session.currentMode
             probe.commands = await Self.commandsSaid(by: connection)
-            probe.modelWindows = await connection.modelWindows() ?? [:]
+            probe.modelWindows = await statedWindows(id, base)
             if facts.deletesSessions { try? await connection.delete(sessionID: session.sessionID) }
         } catch let failure as AcpFailure {
             probe.authMethods = facts.authMethods
@@ -695,6 +696,17 @@ actor AgentService {
         await connection.close()
         ledger.probes[id] = probe
         save()
+    }
+
+    /// The token limit of each model, from the agent's own program. One that did not answer this
+    /// time keeps what it said last, since a limit once stated is a better word than none.
+    private func statedWindows(_ id: String, _ base: Invocation) async -> [String: Int] {
+        guard let source = AgentRecipes.recipe(id)?.windows else { return [:] }
+        let answer = await OpencodeAPI.run(
+            base.executable, base.prefix + source.arguments,
+            environment: environment(for: id, extra: base.environment))
+        if let answer, answer.succeeded, let windows = source.read(answer.body) { return windows }
+        return ledger.probes[id]?.modelWindows ?? [:]
     }
 
     /// The levels each model takes, per model where the agent can say so: one it names itself
