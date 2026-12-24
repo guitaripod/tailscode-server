@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.89.1 — 2026-12-24
+
+- **A model says how much it can hold.** A machine whose agent knows the size of its models' windows, as Oh My Pi does for the ones a person runs at home, still sent every model out without it, and the apps guessed from the name. The server now asks each agent's own program, Oh My Pi and opencode, and the list of models carries what it answered. When an agent cannot say, what it said last stands.
+
 ## 1.89.0 — 2026-12-24
 
 - **Icons are the same on every device.** The icons a person chose for models, makers, services and agents stayed on the device they were chosen on. The server keeps them now: `PATCH /choices/icons` folds a device's choices into the server's, the later one standing for each thing on its own, and answers with all of them, and every app that is open hears `choices` on `/stream` and has them at once. A choice taken back is remembered as taken back, so a device that was away does not bring it in again. The server does not read what was chosen, so one made in a newer app reaches the others through it unharmed. `/status` says `choices: 1`.
