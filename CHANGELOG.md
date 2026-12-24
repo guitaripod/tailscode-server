@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.88.1 — 2026-12-24
+
+- **A chat that is over leaves the Live Activity.** A chat read on one device ends its card on all of them. A phone that slept through that handed its card over again when it woke, and the server took it for a turn that was about to begin: it stood there as "Thinking", its clock running for days, and no ending could come for it. A card with no turn behind it is now taken off every device within two minutes, and those that stand from before go the same way once this version runs. A chat at work in a terminal keeps its card until its turn is over.
+
 ## 1.88.0 — 2026-12-24
 
 - **A picture stays in its chat.** An agent draws a picture, looks at it, draws it again at the same path, and clears its folder when it is done. The server read every one of them from the disk, so all the earlier ones were the last one, and once the files had gone, opening a picture made it vanish from the conversation. Each picture is now kept as the call that made it or looked at it left it, and that is what the chat shows from then on, whatever happens to the file. This is also what the apps' new feed of everything a model saw is made from.
