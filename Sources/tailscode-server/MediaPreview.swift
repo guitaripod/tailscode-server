@@ -7,7 +7,8 @@ import Foundation
 /// `/files/raw?path=…&fit=N` is answered with a copy whose longer side is at most N: a JPEG, or,
 /// for a picture with an alpha channel a JPEG would paint black, a HEIC on a Mac and a WebP (or a
 /// PNG, where ffmpeg has no WebP encoder) elsewhere. The copy is named by the
-/// file's path, size, modification time and N, so a picture that changed is cut again, and copies
+/// file's path, size, modification time and N (a copy on the `PictureShelf` never changes, so its
+/// time is left out), so a picture that changed is cut again, and copies
 /// nobody asked for in a week are removed. A machine with neither `sips` nor ffmpeg, or a picture
 /// either fails on, is served whole, so asking for a preview never costs a picture.
 actor MediaPreview {
@@ -39,7 +40,9 @@ actor MediaPreview {
     func preview(of path: String, size: Int, fit: Int) async -> String? {
         guard Self.wants(path: path, size: size) else { return nil }
         let modified =
-            ((try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date)?
+            PictureShelf.shared.isOnShelf(path)
+            ? 0
+            : ((try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date)?
             .timeIntervalSince1970 ?? 0
         let stem = MediaConvert.stem("\(path)|\(size)|\(Int(modified))|\(fit)")
         for ext in ["jpg", "heic", "webp", "png"] {

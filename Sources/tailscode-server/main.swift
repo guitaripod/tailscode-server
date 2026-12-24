@@ -1,6 +1,7 @@
 import Foundation
 import Hummingbird
 import TerminalHost
+import TranscriptKit
 
 func env(_ key: String, _ fallback: String) -> String {
     ProcessInfo.processInfo.environment[key].flatMap { $0.isEmpty ? nil : $0 } ?? fallback
@@ -204,6 +205,7 @@ if !password.isEmpty || tailnetGate != nil {
         AccessMiddleware(password: password, gate: tailnetGate, tickets: fileTickets))
 }
 router.middlewares.add(AnswerCompression<BridgeRequestContext>())
+MadeMedia.keeper = PictureShelf.shared
 let index = TranscriptIndex(
     root: URL(fileURLWithPath: projectsDir), defaults: machineDefaults,
     owners: { LiveCLI.sessionsServed() })

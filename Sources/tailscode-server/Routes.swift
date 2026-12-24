@@ -3,6 +3,7 @@ import HTTPTypes
 import Hummingbird
 import NIOCore
 import ServiceLifecycle
+import TranscriptKit
 
 /// Enough of a type map to make attachments render inline in a client; the
 /// bytes are whatever the client uploaded, so anything unrecognized is opaque.
@@ -931,11 +932,13 @@ func registerRoutes(
     /// in the client that cannot reach the host's disk. Same reach as
     /// `/files/content`, which already serves any path this user can read.
     ///
-    /// A picture outlives its file: agents write screenshots to `/tmp` and clean
-    /// them up, and the conversation still has to show what it was talking
-    /// about, so a missing file falls back to the copy the transcript kept for
-    /// that tool call. Disk wins when both exist — it holds the picture at full
-    /// size, while the transcript keeps the downscaled one the model was sent.
+    /// A picture outlives its file: agents draw one path over and over and clean
+    /// up after themselves, and the conversation still has to show what it was
+    /// talking about, so an address that names its call or message (`tool`, `rev`)
+    /// is answered with the picture as it stood then (`PictureShelf`). One the
+    /// shelf has not got comes from the disk while the file is still the same,
+    /// at full size, and else from the smaller copy the transcript keeps of what
+    /// the model was sent.
     ///
     /// A player streams: a request that carries a ticket or a byte range is served whatever the
     /// file's size, a range at a time, because nothing holds more than a chunk of it. A plain read
@@ -955,7 +958,22 @@ func registerRoutes(
         } else {
             return jsonResponse(["error": "path required"], status: .badRequest)
         }
-        let path = named
+        var path = named
+        let tool = request.uri.queryParameters.get("tool").map { String($0) }
+        var recovered: (data: Data, mime: String, at: Date?)?
+        if ticketed == nil, let moment = tool ?? request.uri.queryParameters.get("rev").map({ String($0) }) {
+            if !PictureShelf.shared.holds(path, by: moment) {
+                if let tool, let session = request.uri.queryParameters.get("session") {
+                    recovered = await index.imageBytes(session: String(session), toolID: tool)
+                }
+                if let recovered, let at = recovered.at, MadeMedia.changed(path, after: at) {
+                    PictureShelf.shared.keep(recovered.data, of: path, by: moment)
+                } else {
+                    PictureShelf.shared.keep(path, by: moment, at: Date())
+                }
+            }
+            path = PictureShelf.shared.copy(of: path, by: moment) ?? path
+        }
         let rangeHeader = request.headers[.range]
         let streaming = ticketed != nil || rangeHeader != nil
         if let size = FileBrowsing.readableSize(path, cap: streaming ? Int.max : 40 * 1024 * 1024) {
@@ -973,12 +991,7 @@ func registerRoutes(
                 mime: mimeType(forExtension: (path as NSString).pathExtension),
                 range: ByteRange.parse(rangeHeader, size: size))
         }
-        if let tool = request.uri.queryParameters.get("tool"),
-            let session = request.uri.queryParameters.get("session"),
-            let recovered = await index.imageBytes(session: String(session), toolID: String(tool))
-        {
-            return rawResponse(recovered.data, mime: recovered.mime)
-        }
+        if let recovered { return rawResponse(recovered.data, mime: recovered.mime) }
         return jsonResponse(["error": "not readable"], status: .notFound)
     }
 
