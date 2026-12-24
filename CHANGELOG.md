@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.88.0 — 2026-12-24
+
+- **A picture stays in its chat.** An agent draws a picture, looks at it, draws it again at the same path, and clears its folder when it is done. The server read every one of them from the disk, so all the earlier ones were the last one, and once the files had gone, opening a picture made it vanish from the conversation. Each picture is now kept as the call that made it or looked at it left it, and that is what the chat shows from then on, whatever happens to the file. This is also what the apps' new feed of everything a model saw is made from.
+- The copies are in `pictures` in the server's cache folder: one that nobody has looked at for fourteen days goes, and there are never more than 1 GB of them. Films are not copied.
+
 ## 1.87.3 — 2026-12-23
 
 - **An answer stands under the words it answers.** A message sent while its chat was still being read could be missing from what the server answered while the reply to it was there. The app put the message last, so the reply stood above it, and the page under the message stayed blank until the chat was read again. Sending the moment a chat opens does exactly that, as a first answer from Tailscode does. A chat's messages and the turn being written are now read in one step.

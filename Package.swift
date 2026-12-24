@@ -48,7 +48,7 @@ let package = Package(
 /// sets so it can never be made from an unpublished working copy.
 enum Kit {
     static let remote = "https://github.com/guitaripod/CodingAgentKit.git"
-    static let version = Version(0, 110, 0)
+    static let version = Version(0, 111, 0)
 
     static var dependency: Package.Dependency {
         let forced = ProcessInfo.processInfo.environment["TAILSCODE_SERVER_KIT_REMOTE"] ?? ""
