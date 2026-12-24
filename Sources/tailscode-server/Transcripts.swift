@@ -39,6 +39,10 @@ extension TranscriptIndex {
         guard countingAgents else { return false }
         return hasJustWritten ? hasWorkingAgents(id) : isWriting(id, within: 30)
     }
+
+    /// Whether the conversation's turn is still open on disk, or agents it sent out are at work,
+    /// however long its one command has been quiet within the reader's own window.
+    func hasTurnUnderWay(_ id: String) -> Bool { hasOpenTurn(id) || hasWorkingAgents(id) }
 }
 
 extension SessionSummary {

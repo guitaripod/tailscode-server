@@ -230,7 +230,13 @@ Task.detached {
 let journaled = await store.journaledSessions()
 await store.recoverJournaledTurns()
 await store.pusher.restore(journaled: journaled)
-Task { await store.pusher.runClock(inFlight: { await store.sessionsInFlight() }) }
+Task {
+    await store.pusher.runClock(
+        inFlight: { await store.sessionsInFlight() },
+        atWorkElsewhere: { id in
+            await index.hasTurnUnderWay((await store.record(id))?.claudeSessionID ?? id)
+        })
+}
 let updater = UpdateService(stateDirectory: storeURL.deletingLastPathComponent())
 var terminalPolicy = TerminalHall.Policy()
 terminalPolicy.secrets = ["BRIDGE_PASSWORD", "BRIDGE_APNS_KEY", "BRIDGE_APNS_KEY_ID", "BRIDGE_APNS_TEAM_ID"]

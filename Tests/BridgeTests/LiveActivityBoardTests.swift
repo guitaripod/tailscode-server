@@ -86,6 +86,53 @@ struct LiveActivityBoardTests {
         #expect(push.card("b")?["detail"] as? String == "thinking")
     }
 
+    @Test("A row handed over after it ended here leaves the board, and the rows at work stay")
+    func turnlessRowLeaves() async throws {
+        let recorder = BoardRecorder()
+        let pusher = pusher(recorder)
+        await pusher.register(row(), sessionID: "read", turnOpen: true)
+        await pusher.register(row(), sessionID: "working", turnOpen: true)
+        let ended = Date()
+        await pusher.endTurn(sessionID: "read", toolCount: 1, ending: .finished, now: ended)
+        await pusher.seen(sessionID: "read", now: ended)
+        await pusher.register(row(), sessionID: "read", turnOpen: false)
+        await pusher.sweepTurnless(
+            now: Date(), inFlight: { ["working"] }, atWorkElsewhere: { _ in false })
+        #expect(await pusher.card("read") != nil)
+        await pusher.sweepTurnless(
+            now: Date().addingTimeInterval(61), inFlight: { ["working"] }, atWorkElsewhere: { _ in false })
+        await pusher.settled()
+        #expect(await pusher.card("read") == nil)
+        #expect(await pusher.card("working") != nil)
+        #expect(try #require(await recorder.all().last).ids == ["working"])
+    }
+
+    @Test("The last row with no turn behind it takes the board with it")
+    func turnlessBoardEnds() async throws {
+        let recorder = BoardRecorder()
+        let pusher = pusher(recorder)
+        await pusher.register(row(), sessionID: "read", turnOpen: false)
+        await pusher.sweepTurnless(
+            now: Date().addingTimeInterval(61), inFlight: { [] }, atWorkElsewhere: { _ in false })
+        await pusher.settled()
+        #expect(try #require(await recorder.all().last).event == "end")
+    }
+
+    @Test("A chat at work in a terminal, or whose turn has begun, keeps its row")
+    func rowsWithWorkStay() async {
+        let recorder = BoardRecorder()
+        let pusher = pusher(recorder)
+        await pusher.register(row(), sessionID: "terminal", turnOpen: false)
+        await pusher.register(row(), sessionID: "begun", turnOpen: false)
+        await pusher.sweepTurnless(
+            now: Date().addingTimeInterval(3600), inFlight: { ["begun"] },
+            atWorkElsewhere: { $0 == "terminal" })
+        await pusher.settled()
+        #expect(await pusher.card("terminal") != nil)
+        #expect(await pusher.card("begun") != nil)
+        #expect(await recorder.all().isEmpty)
+    }
+
     @Test("Rows are ranked as the app weighs them, a turn waiting on the person first")
     func ranked() async throws {
         let recorder = BoardRecorder()

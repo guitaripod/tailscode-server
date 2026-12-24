@@ -384,6 +384,9 @@ actor LiveActivityPusher {
     static let lockScreen: TimeInterval = 4 * 60 * 60
     static let staleAfter: TimeInterval = 30 * 60
     static let heartbeatAfter: TimeInterval = 10 * 60
+    /// How long a live card may stand with no turn behind it: long enough for the turn whose
+    /// prompt is still on its way to begin.
+    static let turnlessAfter: TimeInterval = 60
     /// The least time between two pushes that only move a working card on: its tool, its line,
     /// its steps, its pulse. Every push wakes the phone's widget extension to draw every
     /// presentation of the card again, and a turn that pushed each change of tool kept the
@@ -877,11 +880,51 @@ actor LiveActivityPusher {
         flushBoards(now: now)
     }
 
-    /// Runs `tick` for the life of the process.
-    func runClock(inFlight: @escaping @Sendable () async -> Set<String>) async {
+    /// The live cards no turn of this bridge has stood behind for `turnlessAfter`. A phone that
+    /// hands over a card's token after the card ended here, because it slept through the push that
+    /// ended it, makes one: it says a turn is working, and no ending will ever come for it.
+    func turnless(now: Date, inFlight: Set<String>) -> [String] {
+        cards.values.filter { card in
+            !card.isSettled && !card.turnOpen && !inFlight.contains(card.sessionID)
+                && now.timeIntervalSince(card.lastEventAt) >= Self.turnlessAfter
+        }.map(\.sessionID)
+    }
+
+    /// Takes a card with no turn behind it off every device, looked at again here because its
+    /// turn may have begun while somebody asked whether it was at work in a terminal.
+    func endTurnless(_ sessionID: String, now: Date, inFlight: Set<String>) {
+        guard transport != nil, let card = cards[sessionID],
+            turnless(now: now, inFlight: inFlight).contains(sessionID)
+        else { return }
+        cards[sessionID] = nil
+        forgetTools(sessionID)
+        persist()
+        push(card, event: "end", priority: "5", now: now, dismissal: now)
+        log("card ended for \(sessionID): no turn is behind it")
+    }
+
+    /// Runs `tick` for the life of the process, and ends the cards with no turn behind them.
+    /// `atWorkElsewhere` says whether a process that is not this bridge's is at work in the
+    /// conversation, which keeps the card of a chat running in a terminal.
+    func runClock(
+        inFlight: @escaping @Sendable () async -> Set<String>,
+        atWorkElsewhere: @escaping @Sendable (String) async -> Bool
+    ) async {
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(60))
             tick(now: Date(), inFlight: await inFlight())
+            await sweepTurnless(inFlight: inFlight, atWorkElsewhere: atWorkElsewhere)
+        }
+    }
+
+    /// One look at every card with no turn of this bridge behind it.
+    func sweepTurnless(
+        now: Date = Date(), inFlight: @Sendable () async -> Set<String>,
+        atWorkElsewhere: @Sendable (String) async -> Bool
+    ) async {
+        for sessionID in turnless(now: now, inFlight: await inFlight()) {
+            guard await !atWorkElsewhere(sessionID) else { continue }
+            endTurnless(sessionID, now: now, inFlight: await inFlight())
         }
     }
 
