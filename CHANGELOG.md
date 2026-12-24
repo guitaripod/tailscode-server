@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.89.0 — 2026-12-24
+
+- **Icons are the same on every device.** The icons a person chose for models, makers, services and agents stayed on the device they were chosen on. The server keeps them now: `PATCH /choices/icons` folds a device's choices into the server's, the later one standing for each thing on its own, and answers with all of them, and every app that is open hears `choices` on `/stream` and has them at once. A choice taken back is remembered as taken back, so a device that was away does not bring it in again. The server does not read what was chosen, so one made in a newer app reaches the others through it unharmed. `/status` says `choices: 1`.
+
 ## 1.88.1 — 2026-12-24
 
 - **A chat that is over leaves the Live Activity.** A chat read on one device ends its card on all of them. A phone that slept through that handed its card over again when it woke, and the server took it for a turn that was about to begin: it stood there as "Thinking", its clock running for days, and no ending could come for it. A card with no turn behind it is now taken off every device within two minutes, and those that stand from before go the same way once this version runs. A chat at work in a terminal keeps its card until its turn is over.
