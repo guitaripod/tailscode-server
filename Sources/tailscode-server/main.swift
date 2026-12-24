@@ -287,6 +287,9 @@ registerMachineRoutes(
     router, agents: agentService, conversations: agentConversations, scheduler: scheduler,
     cores: cores, refusals: modelRefusals)
 registerRecoveryRoutes(router, groups: workGroups, warden: warden)
+let sharedChoices = SharedChoiceStore(url: stateDirectory.appendingPathComponent("choices.json"))
+await sharedChoices.observe { Task { await hub.publish(.machine(topic: "choices")) } }
+registerChoiceRoutes(router, choices: sharedChoices)
 let formerServers = FormerServerDesk.machine(home: home)
 let formerRetirement = FormerServerRetirement(
     desk: formerServers, pulse: .machine(desk: formerServers),

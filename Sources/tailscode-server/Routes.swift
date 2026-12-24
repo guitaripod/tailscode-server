@@ -296,6 +296,8 @@ struct BridgeStatus: Encodable {
     /// Protocol version of a level sent without a message (`POST /sessions/:id/effort`), which a
     /// running turn takes in at its next step.
     var effort = 1
+    /// Protocol version of the choices a person's devices share (`/choices/:shelf`).
+    var choices = 1
     /// Whether Claude Code is on this machine. Where it is not, `model` names what the first
     /// ready agent runs, and a client offers none of Claude's models and asks for no sign-in.
     /// A bridge that does not say is one that takes Claude Code to be there.
