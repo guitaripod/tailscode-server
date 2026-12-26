@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.91.2 — 2026-12-26
+
+- **Every compaction of a long turn says what it was.** A chat that worked for hours and compacted ten times on the way said the same thing ten times: each of them had the numbers of the last one, to the millisecond, and the time the turn ended. Each keeps its own now, and when it happened. Chats from before keep the numbers on the last compaction of a turn, whose they are, and the ones above it say only that they happened.
+- A chat opened while it was compacting again could lose its "Compacting…" after a moment, because each read of the running turn dated its earlier compactions to that very moment and the app took one of them for the end of this one.
+
 ## 1.91.1 — 2026-12-26
 
 - **The picture maker gives its memory back.** It was asked once a minute whether it was painting, and a picture takes a quarter of that, so one made between two looks was never noticed and the model stayed loaded: 15 GB of the computer's memory and as much of the card's, for good. It is let go of ten minutes after the last picture now, whenever that was.

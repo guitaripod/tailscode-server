@@ -123,6 +123,34 @@ final class StoreWriter: @unchecked Sendable {
             setAside(file)
             return []
         }
+        return withoutBorrowedNumbers(messages)
+    }
+
+    /// Takes back the numbers a compaction never had. Before 1.91.2 every seam of a turn was
+    /// written with the numbers of the turn's last one, so a chat that compacted ten times in a
+    /// turn said the same trade and the same time to the millisecond ten times. The last keeps
+    /// them, because they are its own; the ones before it say only that they happened.
+    static func withoutBorrowedNumbers(_ messages: [Message]) -> [Message] {
+        var messages = messages
+        var newest: Compaction?
+        for index in messages.indices.reversed() {
+            guard messages[index].role != .user else {
+                newest = nil
+                continue
+            }
+            guard messages[index].parts.count == 1,
+                case .compaction(let seam) = messages[index].parts[0]
+            else { continue }
+            guard let last = newest, last.durationMs != nil, last.durationMs == seam.durationMs,
+                last.tokensBefore == seam.tokensBefore, last.tokensAfter == seam.tokensAfter
+            else {
+                newest = seam
+                continue
+            }
+            messages[index].parts = [
+                .compaction(Compaction(trigger: seam.trigger, summary: seam.summary))
+            ]
+        }
         return messages
     }
 

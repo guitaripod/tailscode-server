@@ -137,6 +137,59 @@ struct CompactionSeamTests {
         Message(id: id, role: role, parts: parts, createdAt: Date(timeIntervalSince1970: 0))
     }
 
+    private static func boundary(before: Int, after: Int, ms: Int) -> [String: Any] {
+        [
+            "type": "system", "subtype": "compact_boundary",
+            "compact_metadata": [
+                "trigger": "auto", "pre_tokens": before, "post_tokens": after, "duration_ms": ms,
+            ] as [String: Any],
+        ]
+    }
+
+    @Test("Every compaction of a long turn keeps its own numbers and its own time", arguments: [true, false])
+    func seamsKeepTheirOwnNumbers(resultFirst: Bool) throws {
+        var assembler = Assembler(messageID: "A")
+        let emit: (BridgeEvent) -> Void = { _ in }
+        let trades = [(370_000, 30_000, 72_000), (367_000, 22_000, 56_000), (380_000, 41_000, 90_000)]
+        for (before, after, ms) in trades {
+            assembler.ingest(Self.blockStart(), emit: emit)
+            assembler.ingest(Self.delta("work before \(before)"), emit: emit)
+            let record = Self.boundary(before: before, after: after, ms: ms)
+            let pair = resultFirst ? [Self.compacted, record] : [record, Self.compacted]
+            for line in [Self.compacting] + pair { assembler.ingest(line, emit: emit) }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        assembler.ingest(Self.result, emit: emit)
+        let first = assembler.finalMessages().filter { seam($0) != nil }
+        #expect(first.compactMap { seam($0)?.tokensBefore } == trades.map(\.0))
+        #expect(first.compactMap { seam($0)?.tokensAfter } == trades.map(\.1))
+        #expect(first.compactMap { seam($0)?.durationMs } == trades.map { Double($0.2) })
+        #expect(zip(first, first.dropFirst()).allSatisfy { $0.createdAt < $1.createdAt })
+        let again = assembler.finalMessages().filter { seam($0) != nil }
+        #expect(again.map(\.createdAt) == first.map(\.createdAt), "a read does not move a seam to now")
+    }
+
+    @Test("Numbers an older version wrote on every seam of a turn are left to the last one")
+    func borrowedNumbersAreTakenBack() {
+        func message(_ id: String, _ role: Role, _ part: Part) -> Message {
+            Message(id: id, role: role, parts: [part], createdAt: Date(timeIntervalSince1970: 0))
+        }
+        let shared = Compaction(trigger: "auto", tokensBefore: 368_643, tokensAfter: 23_536, durationMs: 56_158)
+        var last = shared
+        last.summary = "what is carried"
+        let own = Compaction(trigger: "auto", tokensBefore: 371_000, tokensAfter: 20_000, durationMs: 41_000)
+        let read = StoreWriter.withoutBorrowedNumbers([
+            message("s0", .system, .compaction(shared)), message("u", .user, .text("go on")),
+            message("s1", .system, .compaction(shared)), message("a", .assistant, .text("work")),
+            message("s2", .system, .compaction(shared)), message("s3", .system, .compaction(last)),
+            message("u2", .user, .text("again")), message("s4", .system, .compaction(own)),
+            message("s5", .system, .compaction(last)),
+        ])
+        let bare = Compaction(trigger: "auto")
+        #expect(read.compactMap(seam) == [shared, bare, bare, last, own, last])
+        #expect(read.map(\.id) == ["s0", "u", "s1", "a", "s2", "s3", "u2", "s4", "s5"])
+    }
+
     @Test("The transcript's seam wears the name the turn streamed it under")
     func seamPairsWithSeam() {
         let stored = [

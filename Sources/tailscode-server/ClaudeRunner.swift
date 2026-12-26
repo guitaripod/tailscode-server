@@ -129,9 +129,11 @@ struct Assembler {
     /// compaction of its own.
     private enum Owed { case result, boundary }
     private var owed: Owed?
-    /// The numbers the CLI reports for a compaction it just did, from its own boundary record.
-    /// The transcript's copy carries the summary as well and replaces this once it lands.
-    private var compactionMetadata: Compaction?
+    /// What each seam of the turn stands for, by its id: when the compaction happened, and the
+    /// numbers its own boundary record gave. A long turn compacts many times, and every seam is
+    /// said again on each read of the turn, so nothing about one may be asked of the newest. The
+    /// transcript's copy carries the summary as well and replaces the numbers once it lands.
+    private var seams: [String: (at: Date, compaction: Compaction)] = [:]
     private enum Segment {
         case text(String)
         case thinking(String)
@@ -312,7 +314,7 @@ struct Assembler {
             if owed == .result {
                 owed = nil
             } else {
-                openSeam(emit: emit)
+                openSeam(Compaction(), emit: emit)
                 owed = .boundary
             }
             compactionOpen = false
@@ -322,7 +324,6 @@ struct Assembler {
             guard !compactionOpen, progress == 0 else { return }
             compactionOpen = true
             owed = nil
-            compactionMetadata = nil
             emit(.compaction(phase: "started", error: nil))
         } else {
             closeOpenCompaction(stopped: true, emit: emit)
@@ -361,16 +362,16 @@ struct Assembler {
         compaction.tokensAfter = (meta["post_tokens"] as? NSNumber)?.intValue
         compaction.durationMs = (meta["duration_ms"] as? NSNumber)?.doubleValue
         compaction.summary = meta["summary"] as? String
-        compactionMetadata = compaction
         if owed != .boundary {
             didCompact = true
-            openSeam(emit: emit)
+            openSeam(compaction, emit: emit)
             owed = .result
             return
         }
         owed = nil
         for segment in segments.reversed() {
             guard case .compaction(let seamID) = segment else { continue }
+            seams[seamID]?.compaction = compaction
             emit(.messageUpserted(seamMessage(seamID)))
             return
         }
@@ -381,8 +382,9 @@ struct Assembler {
     /// the bubble the store announced becomes the seam rather than standing empty beside it — which
     /// is a manual `/compact`, and an auto-compaction that fired before the model's first word.
     /// Either way what follows goes to a new chunk, announced only once something lands in it.
-    private mutating func openSeam(emit: (BridgeEvent) -> Void) {
+    private mutating func openSeam(_ compaction: Compaction, emit: (BridgeEvent) -> Void) {
         let seamID = Self.hasContent(currentChunk) ? UUID().uuidString : messageID
+        seams[seamID] = (Date(), compaction)
         segments.append(.compaction(seamID: seamID))
         blockBoundary = true
         currentBlock = nil
@@ -393,9 +395,10 @@ struct Assembler {
     }
 
     private func seamMessage(_ seamID: String) -> Message {
-        Message(
-            id: seamID, role: .system, parts: [.compaction(compactionMetadata ?? Compaction())],
-            createdAt: Date())
+        let seam = seams[seamID]
+        return Message(
+            id: seamID, role: .system, parts: [.compaction(seam?.compaction ?? Compaction())],
+            createdAt: seam?.at ?? Date())
     }
 
     /// The segments since the last seam.
