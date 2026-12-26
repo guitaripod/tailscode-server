@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.91.0 — 2026-12-26
+
+- **A computer sets itself up for making pictures.** Making a picture at home took a terminal, a ComfyUI, the right torch for the card and three model files in three folders. The Image Studio of the apps now asks the server on that computer (`GET /setup`) and one press there (`POST /setup/fix`) has it fetch all of it, about 23 GB, into `~/.tailscode-server/picture-maker` and start it as a service of your own. Every file is checked, a lost network goes on from where it was, and it goes on while no app is open and while the server is updated.
+- It listens on this computer and on its Tailscale address and nowhere else, asks for no password, touches nothing of the system's, and gives the card's memory back after ten idle minutes. It takes Linux with an NVIDIA card of 8 GB or more. What stands in the way is said before anything is downloaded, and nothing is ever installed without the press. The README says how to take it away.
+
 ## 1.90.0 — 2026-12-26
 
 - **A phone hears that a video is ready.** iOS stops an app half a minute after it is left, and a clip takes longer than that, so its Live Activity could only say that it should be ready, with no picture of it. The server now holds a request the phone leaves with it (`GET /renders/wait`) until the ComfyUI on the same machine is done, and its answer wakes the app, which puts the clip's own picture on the card. It asks that ComfyUI and no other machine, and only what stands in its line.

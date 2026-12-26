@@ -406,6 +406,35 @@ actor DevicePusher {
             collapseID: Self.truncated("guard:\(expertID):\(guardName)", toBytes: 64), label: "guard", to: loud)
     }
 
+    /// Making pictures is ready on this machine, or stopped before it was: the end of a wait somebody
+    /// was told they could walk away from. `route` is where a press on it goes.
+    func pushPicturesReady(_ ready: Bool) async {
+        guard let client, !devices.isEmpty else { return }
+        let now = Date()
+        let loud = devices.values.filter {
+            ($0.rules ?? .standard).admits(failed: !ready, length: .greatestFiniteMagnitude, sessionID: "images")
+                && !Self.isQuiet($0, desks: desks, now: now)
+        }
+        guard !loud.isEmpty else { return }
+        let payload: [String: Any] = [
+            "aps": [
+                "alert": [
+                    "title": ready ? "Pictures are ready" : "Setting up pictures stopped",
+                    "body": ready
+                        ? "Your computer can make them now. Describe the first one."
+                        : "Open Images to see why and go on where it stopped.",
+                ],
+                "sound": "default",
+                "thread-id": "images",
+                "interruption-level": "active",
+            ],
+            "route": "images",
+        ]
+        await fanOut(
+            payload: payload, topic: client.bundleTopic, pushType: "alert", priority: "10",
+            collapseID: "images", label: "pictures", to: loud)
+    }
+
     /// The chats were read, or looked at on a desk: every device still showing an alert about
     /// one of them, or counting one on its icon, is told. A device that says what its icon counts
     /// gets the new number in the push itself, which iOS applies without waking the app, along

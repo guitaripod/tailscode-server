@@ -164,6 +164,22 @@ stopped answering so the service manager starts it again, and stops in seconds w
 [docs/recovery.md](docs/recovery.md) says how, what it needs of the machine, and how it is
 proved (`scripts/test-recovery.sh`).
 
+## Making pictures
+
+The Image Studio in the apps can have this computer set itself up to make pictures: Linux, an NVIDIA
+card with 8 GB or more, about 25 GB of disk. Nothing happens until somebody presses Set Up there. It
+installs ComfyUI and the Qwen Image 2.1 model (personal and research use only) into
+`~/.tailscode-server/picture-maker` and runs them as the user service `tailscode-pictures`, on 127.0.0.1
+and this computer's Tailscale address, port 8188. To take it away:
+
+```bash
+systemctl --user disable --now tailscode-pictures
+rm -r ~/.tailscode-server/picture-maker ~/.config/systemd/user/tailscode-pictures.service
+systemctl --user daemon-reload
+```
+
+`BRIDGE_PICTURES_DIR`, `BRIDGE_PICTURES_PORT` and `BRIDGE_PICTURES_UNIT` move it.
+
 ## Security
 
 Read this before deploying.

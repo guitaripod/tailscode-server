@@ -62,6 +62,17 @@ enum RenderQueue {
         return Set((running + pending).compactMap { ($0 as? [Any])?.dropFirst().first as? String })
     }
 
+    /// Whether anything at all answers on that port of this machine.
+    static func isTaken(port: Int) async -> Bool {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/") else { return false }
+        do {
+            _ = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 4))
+            return true
+        } catch {
+            return (error as? URLError)?.code != .cannotConnectToHost
+        }
+    }
+
     static func read(port: Int) async -> Set<String>? {
         guard let url = URL(string: "http://127.0.0.1:\(port)/queue"),
             let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8))

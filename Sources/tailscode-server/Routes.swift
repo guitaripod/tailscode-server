@@ -300,6 +300,9 @@ struct BridgeStatus: Encodable {
     var choices = 1
     /// Protocol version of `GET /renders/wait`, held until renders on this machine's ComfyUI are over.
     var renders = 1
+    /// Protocol version of `/setup`: this machine says what it would take to make pictures on it, and
+    /// does it when asked.
+    var setup = 1
     /// Whether Claude Code is on this machine. Where it is not, `model` names what the first
     /// ready agent runs, and a client offers none of Claude's models and asks for no sign-in.
     /// A bridge that does not say is one that takes Claude Code to be there.

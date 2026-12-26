@@ -23,9 +23,11 @@ let package = Package(
                 .product(name: "TerminalWire", package: "CodingAgentKit"),
                 .product(name: "TranscriptKit", package: "CodingAgentKit"),
                 .product(name: "AgentCore", package: "CodingAgentKit"),
+                .product(name: "SetupKit", package: "CodingAgentKit"),
                 "CIdleWatch",
                 "CSQLite",
             ],
+            resources: [.embedInCode("Scripts/pictures-install.sh")],
             linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))]
         ),
         .target(name: "CIdleWatch"),
@@ -36,6 +38,7 @@ let package = Package(
             dependencies: [
                 "tailscode-server", "CSQLite",
                 .product(name: "AgentCore", package: "CodingAgentKit"),
+                .product(name: "SetupKit", package: "CodingAgentKit"),
             ],
             exclude: ["Fixtures"]
         ),

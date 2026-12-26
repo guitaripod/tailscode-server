@@ -393,6 +393,14 @@ registerDeskRoutes(
     hasAuth: !password.isEmpty || tailnetGate != nil,
     waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800)
 startHeldSweep(devices: store.devicePusher)
+let pictures = PictureSetup(
+    place: PictureSetup.Place(
+        root: URL(
+            fileURLWithPath: env("BRIDGE_PICTURES_DIR", stateDirectory.appendingPathComponent("picture-maker").path)),
+        port: Int(env("BRIDGE_PICTURES_PORT", "8188")) ?? 8188, unit: env("BRIDGE_PICTURES_UNIT", "tailscode-pictures")),
+    tailscale: tailscaleCLI, finished: { await store.devicePusher.pushPicturesReady($0) })
+await pictures.resume()
+registerSetupRoutes(router, pictures: pictures)
 registerRenderRoutes(router, waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800)
 
 let app = Application(
