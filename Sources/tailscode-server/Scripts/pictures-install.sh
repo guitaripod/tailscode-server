@@ -163,13 +163,15 @@ while [ -z "\$address" ]; do
   [ -n "\$address" ] || sleep 5
 done
 let_go() {
-  local quiet=0 busy=0
+  local quiet=0 busy=0 last="" seen=""
   while sleep 60; do
+    last="\$(curl -fsS -m 10 "http://127.0.0.1:$PORT/history?max_items=1" 2>/dev/null | cksum)"
     case "\$(curl -fsS -m 10 "http://127.0.0.1:$PORT/queue" 2>/dev/null)" in
       '{"queue_running": [], "queue_pending": []}') quiet=\$((quiet + 1)) ;;
-      '') ;;
+      '') continue ;;
       *) quiet=0 busy=1 ;;
     esac
+    if [ "\$last" != "\$seen" ]; then seen="\$last" quiet=0 busy=1; fi
     if [ "\$busy" = 1 ] && [ "\$quiet" -ge 10 ]; then
       curl -fsS -m 10 -H 'Content-Type: application/json' -d '{"unload_models":true,"free_memory":true}' \\
         "http://127.0.0.1:$PORT/free" >/dev/null 2>&1 && busy=0

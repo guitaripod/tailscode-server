@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.91.1 — 2026-12-26
+
+- **The picture maker gives its memory back.** It was asked once a minute whether it was painting, and a picture takes a quarter of that, so one made between two looks was never noticed and the model stayed loaded: 15 GB of the computer's memory and as much of the card's, for good. It is let go of ten minutes after the last picture now, whenever that was.
+
 ## 1.91.0 — 2026-12-26
 
 - **A computer sets itself up for making pictures.** Making a picture at home took a terminal, a ComfyUI, the right torch for the card and three model files in three folders. The Image Studio of the apps now asks the server on that computer (`GET /setup`) and one press there (`POST /setup/fix`) has it fetch all of it, about 23 GB, into `~/.tailscode-server/picture-maker` and start it as a service of your own. Every file is checked, a lost network goes on from where it was, and it goes on while no app is open and while the server is updated.

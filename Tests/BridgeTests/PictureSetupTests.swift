@@ -162,5 +162,36 @@ private final class ScriptedMachine: @unchecked Sendable {
             #expect(job.state == .failed)
             #expect(job.failure == "service")
         }
+
+        /// A picture takes a quarter of a minute and the renderer is asked once a minute, so its line is
+        /// always empty when it is looked at. It used to keep fifteen gigabytes for good after one.
+        @Test func aPictureBetweenTwoLooksIsStillLetGoOf() throws {
+            let script = String(decoding: PackageResources.pictures_install_sh, as: UTF8.self)
+            let from = try #require(script.range(of: "let_go() {"))
+            let to = try #require(script.range(of: "let_go &"))
+            let watcher = script[from.lowerBound..<to.lowerBound]
+                .replacingOccurrences(of: "\\$", with: "$").replacingOccurrences(of: "\\\\", with: "\\")
+            let minutes = """
+                T=0; PORT=1
+                sleep() { T=$((T + 1)); [ "$T" -le 40 ]; }
+                curl() {
+                  case "$*" in
+                    *history*) if [ "$T" -ge 3 ]; then echo two; else echo one; fi ;;
+                    *queue*) echo '{"queue_running": [], "queue_pending": []}' ;;
+                    *free*) echo "$T" >&3 ;;
+                  esac
+                }
+
+                """
+            let shell = Process()
+            let said = Pipe()
+            shell.executableURL = URL(fileURLWithPath: "/bin/bash")
+            shell.arguments = ["-c", "exec 3>&1\n" + minutes + watcher + "let_go"]
+            shell.standardOutput = said
+            try shell.run()
+            let output = String(decoding: said.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            shell.waitUntilExit()
+            #expect(output == "13\n")
+        }
     #endif
 }
