@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.90.0 — 2026-12-26
+
+- **A phone hears that a video is ready.** iOS stops an app half a minute after it is left, and a clip takes longer than that, so its Live Activity could only say that it should be ready, with no picture of it. The server now holds a request the phone leaves with it (`GET /renders/wait`) until the ComfyUI on the same machine is done, and its answer wakes the app, which puts the clip's own picture on the card. It asks that ComfyUI and no other machine, and only what stands in its line.
+
 ## 1.89.1 — 2026-12-24
 
 - **A model says how much it can hold.** A machine whose agent knows the size of its models' windows, as Oh My Pi does for the ones a person runs at home, still sent every model out without it, and the apps guessed from the name. The server now asks each agent's own program, Oh My Pi and opencode, and the list of models carries what it answered. When an agent cannot say, what it said last stands.

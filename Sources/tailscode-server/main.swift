@@ -393,6 +393,7 @@ registerDeskRoutes(
     hasAuth: !password.isEmpty || tailnetGate != nil,
     waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800)
 startHeldSweep(devices: store.devicePusher)
+registerRenderRoutes(router, waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800)
 
 let app = Application(
     router: router,
