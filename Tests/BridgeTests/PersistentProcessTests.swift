@@ -417,7 +417,10 @@ struct PersistentProcessTests {
 
         #expect(await assistantTexts(store, session.id) == ["answer", "it finished"])
         #expect(await statuses.values == ["running", "idle", "running", "idle"])
-        #expect(await store.get(session.id)?.messages.count(where: { $0.role == .user }) == 1)
+        let messages = try #require(await store.get(session.id)?.messages)
+        #expect(messages.map(\.role) == [.user, .assistant, .user, .assistant])
+        #expect(messages.count(where: \.isPrompt) == 1)
+        #expect(messages[2].notice != nil)
         #expect(fake.starts == 1)
     }
 

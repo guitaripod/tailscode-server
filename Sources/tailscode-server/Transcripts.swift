@@ -76,7 +76,7 @@ extension Session {
         case .claude: autoTitled = true
         case .firstPrompt: return
         }
-        titledAtTurn = messages.count { $0.role == .user }
+        titledAtTurn = messages.count(where: \.isPrompt)
     }
 }
 

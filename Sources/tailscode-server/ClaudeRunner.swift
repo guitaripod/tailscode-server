@@ -134,12 +134,23 @@ struct Assembler {
     /// said again on each read of the turn, so nothing about one may be asked of the newest. The
     /// transcript's copy carries the summary as well and replaces the numbers once it lands.
     private var seams: [String: (at: Date, compaction: Compaction)] = [:]
+    /// The line each wake inside the turn is in the conversation, by its id.
+    private var wakes: [String: Message] = [:]
     private enum Segment {
         case text(String)
         case thinking(String)
         case tool(String)
         case file(FileRef)
         case compaction(seamID: String)
+        case wake(id: String)
+
+        /// Whether the turn is cut in two messages here.
+        var isCut: Bool {
+            switch self {
+            case .compaction, .wake: return true
+            default: return false
+            }
+        }
     }
     private var segments: [Segment] = []
     /// One id per assistant chunk, in order; the first is the id the store announced.
@@ -275,7 +286,7 @@ struct Assembler {
         let hasContent = segments.contains { segment in
             switch segment {
             case .text(let value): return !value.trimmingCharacters(in: .whitespaces).isEmpty
-            case .thinking, .tool, .file, .compaction: return true
+            case .thinking, .tool, .file, .compaction, .wake: return true
             }
         }
         if !hasContent {
@@ -401,12 +412,26 @@ struct Assembler {
             createdAt: seam?.at ?? Date())
     }
 
-    /// The segments since the last seam.
+    /// Cuts the turn where a stop hook sent the agent back to work: what was said before it was
+    /// written as the answer, and stays one, instead of becoming a step on the way to whatever the
+    /// agent says to the hook.
+    private mutating func ingestHook(_ blocks: [[String: Any]], emit: (BridgeEvent) -> Void) {
+        guard let wake = HarnessWake.hook(feedback: Self.flatten(blocks)), Self.hasContent(currentChunk)
+        else { return }
+        let line = wake.message(id: UUID().uuidString, at: Date())
+        wakes[line.id] = line
+        segments.append(.wake(id: line.id))
+        blockBoundary = true
+        currentBlock = nil
+        messageID = UUID().uuidString
+        chunkIDs.append(messageID)
+        chunkAnnounced = false
+        emit(.messageUpserted(line))
+    }
+
+    /// The segments since the last cut.
     private var currentChunk: ArraySlice<Segment> {
-        let start = segments.lastIndex { segment in
-            if case .compaction = segment { return true }
-            return false
-        }
+        let start = segments.lastIndex(where: \.isCut)
         return segments[(start.map { $0 + 1 } ?? 0)...]
     }
 
@@ -420,6 +445,15 @@ struct Assembler {
                 Message(id: messageID, role: .assistant, parts: [.text("")], createdAt: Date())))
     }
 
+    /// How background work ended, from the word the CLI reports it with.
+    static func ending(_ word: Any?) -> BackgroundOutcome.Status {
+        switch (word as? String)?.lowercased() {
+        case "completed", "success", "succeeded": return .completed
+        case "stopped", "killed", "cancelled", "canceled", "aborted": return .stopped
+        default: return .failed
+        }
+    }
+
     /// The harness's report that background work ended, as the long-lived CLI delivers it: a
     /// structured line rather than a user message, naming the task and — for work this bridge
     /// launched — the call that started it. Seated the same way the text form is.
@@ -427,14 +461,8 @@ struct Assembler {
         _ object: [String: Any], emit: (BridgeEvent) -> Void,
         report: (String, BackgroundOutcome) -> Void
     ) {
-        let status: BackgroundOutcome.Status
-        switch (object["status"] as? String)?.lowercased() {
-        case "completed", "success", "succeeded": status = .completed
-        case "stopped", "killed", "cancelled", "canceled", "aborted": status = .stopped
-        default: status = .failed
-        }
         let outcome = BackgroundOutcome(
-            taskID: object["task_id"] as? String, status: status,
+            taskID: object["task_id"] as? String, status: Self.ending(object["status"]),
             summary: object["summary"] as? String, result: nil, reportedAt: Date())
         if let toolID = object["tool_use_id"] as? String {
             seat(toolID, outcome, emit: emit, report: report)
@@ -535,6 +563,7 @@ struct Assembler {
         guard let message = object["message"] as? [String: Any] else { return }
         if let blocks = message["content"] as? [[String: Any]] {
             ingestToolResults(blocks, from: object, emit: emit)
+            ingestHook(blocks, emit: emit)
         } else if let text = message["content"] as? String {
             ingestTaskNotification(
                 text,
@@ -658,7 +687,7 @@ struct Assembler {
         for segment in segments {
             switch segment {
             case .tool(let id) where id == toolID: return chunkIDs[chunk]
-            case .compaction: chunk += 1
+            case .compaction, .wake: chunk += 1
             default: break
             }
         }
@@ -682,12 +711,13 @@ struct Assembler {
             current = []
         }
         for segment in segments {
-            guard case .compaction(let seamID) = segment else {
+            guard segment.isCut else {
                 current.append(segment)
                 continue
             }
             flushChunk()
-            messages.append(seamMessage(seamID))
+            if case .compaction(let seamID) = segment { messages.append(seamMessage(seamID)) }
+            if case .wake(let id) = segment, let line = wakes[id] { messages.append(line) }
             chunk += 1
         }
         flushChunk()
@@ -715,7 +745,7 @@ struct Assembler {
                 }
             case .file(let file):
                 parts.append(.file(file))
-            case .compaction:
+            case .compaction, .wake:
                 break
             }
         }
@@ -736,7 +766,7 @@ struct Assembler {
             case .text(let value), .thinking(let value):
                 return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             case .tool, .file: return true
-            case .compaction: return false
+            case .compaction, .wake: return false
             }
         }
     }

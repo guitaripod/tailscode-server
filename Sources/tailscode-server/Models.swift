@@ -711,3 +711,8 @@ enum FileBrowsing {
         return stat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
     }
 }
+
+extension Message {
+    /// Whether the person wrote it. The harness's own lines have the same role, and a notice.
+    var isPrompt: Bool { role == .user && notice == nil }
+}

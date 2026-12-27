@@ -169,7 +169,7 @@ enum NoticePush {
 
     /// The text of the newest user message, which is the prompt that began the turn.
     static func lastUserPrompt(in messages: [Message]) -> String? {
-        for message in messages.reversed() where message.role == .user {
+        for message in messages.reversed() where message.isPrompt {
             let text = message.parts.compactMap { part -> String? in
                 if case .text(let value) = part { return value }
                 return nil

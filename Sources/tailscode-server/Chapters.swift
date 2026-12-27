@@ -34,7 +34,7 @@ enum ChapterBook {
     static func prompts(in messages: [Message]) -> [(turn: Int, message: Message)] {
         var turn = 0
         var result: [(turn: Int, message: Message)] = []
-        for message in messages where message.role == .user {
+        for message in messages where message.isPrompt {
             turn += 1
             result.append((turn, message))
         }
@@ -177,7 +177,7 @@ enum ChapterBook {
     /// conversation it was cut from.
     static func opening(of session: Session) -> (id: String, user: String, answer: String)? {
         let messages = session.messages
-        var startIndex = messages.firstIndex(where: { $0.role == .user })
+        var startIndex = messages.firstIndex(where: \.isPrompt)
         if let last = session.chapters?.last {
             let all = prompts(in: messages)
             let id = last.messageID ?? all.first(where: { $0.turn == last.turn })?.message.id

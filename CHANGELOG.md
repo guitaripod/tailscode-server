@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.97.0 — 2026-12-27
+
+- **An answer you asked for stays in the chat.** When a finished command, a message from another chat or a stop hook set Claude going again behind its answer, the server sent the new words with nothing in front of them. Every app took the two for one turn, showed the last words, often a line such as "nothing new", and folded the real answer into the account of the work above it, where it looked as if no reply had come. A line now stands between them that says what woke the agent, so both answers are shown. The apps need no update.
+- The line names the command that finished, the chat that wrote or the hook that ran.
+- Chats from before this release get the line where two answers of Claude Code stand one after the other, so answers that had gone out of sight are back. An older answer that a stop hook followed was stored as one message with what came after it, and stays as it is.
+- A chat is named and split into chapters from what you wrote; the server's own lines no longer count.
+
 ## 1.96.1 — 2026-12-27
 
 - **A chat's name no longer starts with "Title:" or "Tailscode Titler:".** The small model that names a chat was also shown the folder it ran in, called `titler`, and your whole CLAUDE.md, and wrote pieces of them into the name. It is now shown the conversation and nothing else, and a label it still puts in front is taken off.

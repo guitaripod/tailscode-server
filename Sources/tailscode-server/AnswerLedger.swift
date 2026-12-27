@@ -139,7 +139,7 @@ enum TranscriptTail {
             let fits = messages.count - start < count && weight <= budget
             guard fits || !prompted else { break }
             start -= 1
-            if next.role == .user { prompted = true }
+            if next.isPrompt { prompted = true }
         }
         return start
     }

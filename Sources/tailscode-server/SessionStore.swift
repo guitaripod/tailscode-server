@@ -326,7 +326,13 @@ actor SessionStore {
         var settled: [Message]? = nil
         /// Began by itself just after a stop, to be stopped before it says anything.
         var unwanted = false
+        /// The line put in the conversation for what started it, when nobody typed.
+        var wakeID: String? = nil
     }
+
+    /// The last background work each conversation's process reported ended, until a turn begins:
+    /// a turn the CLI then starts by itself is about it.
+    private var reportedWork: [String: HarnessWake] = [:]
 
     init(
         runner: ClaudeRunner, defaults: MachineDefaults, storeURL: URL,
@@ -358,8 +364,10 @@ actor SessionStore {
         self.storeURL = storeURL
         let writer = StoreWriter(url: storeURL)
         self.writer = writer
-        sessions = SessionShelf(read: { id in
-            let messages = Self.healed(StoreWriter.messages(of: id, besides: storeURL))
+        sessions = SessionShelf(read: { session in
+            let id = session.id
+            let messages = Self.healed(
+                StoreWriter.messages(of: id, besides: storeURL), agent: session.agent)
             writer.noteRead(id, messages)
             return messages
         })
@@ -511,8 +519,9 @@ actor SessionStore {
     func open(_ id: String) async -> Session? {
         if let shelving = sessions.shelving(of: id) {
             let url = storeURL
+            let agent = sessions.peek(id)?.agent
             let messages = await Task.detached(priority: .userInitiated) {
-                Self.healed(StoreWriter.messages(of: id, besides: url))
+                Self.healed(StoreWriter.messages(of: id, besides: url), agent: agent)
             }.value
             if sessions.takeDown(id, with: messages, from: shelving) { writer.noteRead(id, messages) }
         }
@@ -1239,6 +1248,7 @@ actor SessionStore {
             inFlight.remove(id)
             return
         }
+        reportedWork[id] = nil
         if let model = queued.model, session.agent == nil || Self.agentID(inModel: model) != nil {
             session.model = model
         }
@@ -1446,6 +1456,7 @@ actor SessionStore {
         if let reading = RateLimitReading(event: object, now: Date()) {
             Task { await RateLimitLedger.shared.note(reading) }
         }
+        if let wake = Self.workReport(object) { reportedWork[id] = wake }
         if openTurns[id] == nil {
             guard Self.opensTurn(object) else { return }
             let unwanted = followsAStop(id)
@@ -1462,6 +1473,9 @@ actor SessionStore {
         }
         openTurns[id] = turn
         if object["type"] as? String == "result", object[ClaudeProcess.carriedKey] as? Bool != true {
+            if let wakeID = turn.wakeID, let chat = HarnessWake.chat(origin: object["origin"]) {
+                recordWake(id, chat, as: wakeID)
+            }
             closeTurn(id, fallback: nil)
         }
     }
@@ -1502,6 +1516,26 @@ actor SessionStore {
         default:
             return false
         }
+    }
+
+    /// The harness's report that background work ended, or nil for every other line.
+    static func workReport(_ object: [String: Any]) -> HarnessWake? {
+        guard object["type"] as? String == "system", object["subtype"] as? String == "task_notification"
+        else { return nil }
+        return HarnessWake.work(
+            summary: object["summary"] as? String, outcome: Assembler.ending(object["status"]))
+    }
+
+    /// Puts what started a turn nobody asked for in the conversation, or says it again under the
+    /// same name once the harness has told which chat it was.
+    private func recordWake(_ id: String, _ wake: HarnessWake, as messageID: String) {
+        guard var session = sessions[id] else { return }
+        let held = session.messages.lastIndex { $0.id == messageID }
+        let line = wake.message(id: messageID, at: held.map { session.messages[$0].createdAt } ?? Date())
+        if let held { session.messages[held] = line } else { session.messages.append(line) }
+        sessions[id] = session
+        broadcaster(for: id).send(.messageUpserted(line))
+        persist()
     }
 
     static let unsolicitedDisplayPrompt = "Background work finished."
@@ -1548,8 +1582,12 @@ actor SessionStore {
             assembler: Assembler(messageID: messageID), startedAt: Date(),
             turnClaudeID: turnClaudeID, resume: session.claudeSessionID,
             reportedSessionID: session.claudeSessionID, unwanted: unwanted)
+        let wake = reportedWork.removeValue(forKey: id) ?? .unexplained
         guard !unwanted else { return }
         publish(id, .status("running"))
+        let wakeID = UUID().uuidString
+        openTurns[id]?.wakeID = wakeID
+        recordWake(id, wake, as: wakeID)
         publish(
             id,
             .messageUpserted(
@@ -3289,7 +3327,7 @@ actor SessionStore {
     /// for a prompt of its own when the conversation is compared with the agent's copy.
     private func markAnswer(_ id: String, to callID: String) {
         guard var session = sessions[id],
-            let index = session.messages.lastIndex(where: { $0.role == .user })
+            let index = session.messages.lastIndex(where: \.isPrompt)
         else { return }
         session.messages[index].answers = callID
         sessions[id] = session
@@ -3600,7 +3638,7 @@ actor SessionStore {
         case .messageUpserted(let message) where message.role == .assistant:
             guard settledTurnMessageIDs[id] != message.id else { return }
             mirrorUpsert(id, message)
-        case .messageUpserted(let message) where Self.isSeam(message):
+        case .messageUpserted(let message) where Self.isSeam(message) || message.notice != nil:
             guard liveTurns[id] != nil || inFlight.contains(id) else { return }
             mirrorUpsert(id, message)
         case .partTextDelta(let messageID, let delta):
@@ -4078,7 +4116,8 @@ actor SessionStore {
             releaseRunnerTurn(newID)
             lastRunnerFinish[newID] = Date()
         }
-        let answer = outcome.messages.map(Self.plainText).joined(separator: "\n")
+        let answer = outcome.messages.filter { $0.role == .assistant }.map(Self.plainText)
+            .joined(separator: "\n")
         defer {
             queueBackgroundContinuation(id, answer: answer)
             advanceQueue(id)
@@ -4590,18 +4629,18 @@ actor SessionStore {
     private func maybeAutoTitle(_ id: String) {
         guard let session = sessions[id], session.scheduleID == nil,
             !titlingInFlight.contains(id),
-            let user = session.messages.last(where: { $0.role == .user })
+            let user = session.messages.last(where: \.isPrompt)
                 .map(Self.plainText), !user.isEmpty,
             let assistant = session.messages.last(where: { $0.role == .assistant })
                 .map(Self.plainText), !assistant.isEmpty
         else { return }
-        let turn = session.messages.filter { $0.role == .user }.count
+        let turn = session.messages.count(where: \.isPrompt)
         let binary = runner.claudePath
         let projects = projectsDir
         let opening = ChapterBook.opening(of: session)
         let first = opening?.user ?? user
         let firstAnswer = opening?.answer ?? assistant
-        let anchor = opening?.id ?? session.messages.last(where: { $0.role == .user })?.id
+        let anchor = opening?.id ?? session.messages.last(where: \.isPrompt)?.id
         if let agent = session.agent, let service = agentService,
             service.titlesItself(agent), let theirs = session.agentSessionID,
             session.customTitle != true
@@ -4950,15 +4989,41 @@ actor SessionStore {
         guard let index = StoreWriter.loadIndex(from: url) else { return ([], []) }
         let sessions = index.sessions.map { entry in
             var session = Titler.withoutLabels(entry)
-            if !index.filed.contains(entry.id) { session.messages = healed(entry.messages) }
+            if !index.filed.contains(entry.id) { session.messages = healed(entry.messages, agent: entry.agent) }
             return session
         }
         return (sessions, index.filed)
     }
 
     /// Messages as an earlier bridge may have stored them, with what it got wrong put right.
-    private static func healed(_ messages: [Message]) -> [Message] {
-        dedupedByID(messages).map(seamAsSystem)
+    private static func healed(_ messages: [Message], agent: String?) -> [Message] {
+        wakesMarked(dedupedByID(messages).map(seamAsSystem), agent: agent)
+    }
+
+    /// Answers of Claude Code that an earlier bridge stored one straight after the other, with the
+    /// line put between them that says the second was nobody's question. Any other agent may write
+    /// one turn as several messages, so there two in a row mean nothing.
+    static func wakesMarked(_ messages: [Message], agent: String?) -> [Message] {
+        guard agent == nil else { return messages }
+        var marked: [Message] = []
+        marked.reserveCapacity(messages.count)
+        for message in messages {
+            if message.role == .assistant, let before = marked.last, before.role == .assistant,
+                endsInWords(before), !isBlank(message)
+            {
+                marked.append(HarnessWake.unexplained.message(id: message.id + "-wake", at: message.createdAt))
+            }
+            marked.append(message)
+        }
+        return marked
+    }
+
+    private static func endsInWords(_ message: Message) -> Bool {
+        guard case .text(let words) = message.parts.last(where: { part in
+            if case .file = part { return false }
+            return true
+        }) else { return false }
+        return !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// A seam an earlier bridge stored as the assistant's answer, moved to the role the transcript
@@ -5060,6 +5125,10 @@ actor SessionStore {
                 || (left.tokensBefore != nil && left.tokensBefore == right.tokensBefore)
         default:
             return false
+        }
+        if folded.notice != nil || stored.notice != nil {
+            guard folded.notice != nil, stored.notice != nil else { return false }
+            return evidence != .anchor
         }
         let leftTools = toolIDs(of: folded)
         let rightTools = toolIDs(of: stored)

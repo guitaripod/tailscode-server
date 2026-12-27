@@ -19,9 +19,9 @@ final class SessionShelf {
     /// How many times each conversation has been put on the shelf, so messages read while nobody
     /// was looking are only taken down onto the shelving they were read from.
     private var shelvings: [String: Int] = [:]
-    private let read: (String) -> [Message]
+    private let read: (Session) -> [Message]
 
-    init(read: @escaping (String) -> [Message]) {
+    init(read: @escaping (Session) -> [Message]) {
         self.read = read
     }
 
@@ -31,7 +31,7 @@ final class SessionShelf {
             guard var session = table[id] else { return nil }
             touched[id] = .now
             guard shelved.remove(id) != nil else { return session }
-            session.messages = read(id)
+            session.messages = read(session)
             table[id] = session
             return session
         }
@@ -86,8 +86,8 @@ final class SessionShelf {
     /// The messages of `id` without taking them down: a pass over many conversations (a search,
     /// a ledger) reads a shelved one from disk and lets it go again.
     func messages(of id: String) -> [Message] {
-        if shelved.contains(id) { return read(id) }
-        return table[id]?.messages ?? []
+        guard let session = table[id] else { return [] }
+        return shelved.contains(id) ? read(session) : session.messages
     }
 
     /// The sessions holding their messages that nobody has asked for within `idle`.
