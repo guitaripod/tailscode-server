@@ -6,10 +6,10 @@ import Foundation
 /// one is listed and opened here in the shape every client already knows a session by.
 extension TranscriptIndex {
     init(
-        root: URL, defaults: MachineDefaults,
+        root: URL, defaults: MachineDefaults, ledger: WorkedLedger? = nil,
         owners: @escaping @Sendable () -> Set<String>? = { nil }
     ) {
-        self.init(root: root, defaultModel: { defaults.model() }, owners: owners)
+        self.init(root: root, defaultModel: { defaults.model() }, ledger: ledger, owners: owners)
     }
 
     func list(excluding claimed: Set<String>, hidden: Set<String>) -> [SessionSummary] {
@@ -51,7 +51,15 @@ extension SessionSummary {
             id: row.id, title: row.title, directory: row.directory, model: row.model ?? "",
             effort: row.effort ?? "", createdAt: row.createdAt, updatedAt: row.updatedAt,
             active: row.active, turnOpen: row.turnOpen, agents: row.agents, agentTask: row.agentTask,
-            lastWords: row.lastWords, asks: row.asks.map { AskedQuestion(id: $0.id, text: $0.text) })
+            lastWords: row.lastWords, asks: row.asks.map { AskedQuestion(id: $0.id, text: $0.text) },
+            workedSeconds: row.workedSeconds?.rounded(), turnStartedAt: row.turnStartedAt)
+    }
+
+    /// Says how long the conversation was worked in, as it was counted from its transcript.
+    mutating func tell(_ work: WorkedTime, turnOpen: Bool) {
+        let reading = work.reading(turnOpen: turnOpen)
+        workedSeconds = reading.seconds.rounded()
+        turnStartedAt = reading.turnStartedAt
     }
 }
 

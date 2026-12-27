@@ -135,6 +135,10 @@ struct Session: Codable, Sendable, Equatable {
     /// Whether the latest turn a person asked for ran at ultracode, by the level or by the word in
     /// its prompt; nil for a conversation whose turns began before bridges kept it.
     var ultracode: Bool? = nil
+    /// How long an agent that keeps no record this server can read has worked in the conversation,
+    /// kept as each turn ends. Nil for every other conversation, and for one that is older than
+    /// this count, whose figure would be short.
+    var agentWorked: Double? = nil
 
     var summary: SessionSummary {
         SessionSummary(
@@ -269,6 +273,13 @@ struct SessionSummary: Codable, Sendable, Equatable {
     /// The question a terminal chat has stopped at, so a list can say it waits on the person before
     /// anybody opens it. Absent when there is none.
     var asks: AskedQuestion? = nil
+    /// How long the agent has worked in the conversation, in seconds: its turns that are over, added
+    /// together, with none of the time between them and none a question stood unanswered. Absent
+    /// until it has been counted, and for an agent whose record does not say.
+    var workedSeconds: Double? = nil
+    /// When the turn at work now began, whose time comes on top of ``workedSeconds``. Both stand
+    /// still while it runs, so a clock runs in the client and the list says nothing new.
+    var turnStartedAt: Date? = nil
 }
 
 /// A question an agent put to the person, by the call that asks it.

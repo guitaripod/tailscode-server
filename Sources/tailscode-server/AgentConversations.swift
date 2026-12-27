@@ -1,4 +1,5 @@
 import Foundation
+import TranscriptKit
 
 /// An agent on this machine whose own conversations the bridge shows.
 struct HostedAgent: Sendable, Equatable {
@@ -195,10 +196,14 @@ actor AgentConversations {
     func dates() -> [String: Date] { rows.mapValues(\.updatedAt) }
 
     /// The listed conversations nothing in the store already stands for.
-    func summaries(excluding claimed: Set<String>, hidden: Set<String>) -> [SessionSummary] {
+    func summaries(
+        excluding claimed: Set<String>, hidden: Set<String>, work: [String: WorkedTime] = [:]
+    ) -> [SessionSummary] {
         rows.values.compactMap { row in
             guard !claimed.contains(row.id), !hidden.contains(row.id) else { return nil }
-            return Self.summary(row, named: names[row.id])
+            var summary = Self.summary(row, named: names[row.id])
+            if let worked = work[row.id] { summary.tell(worked, turnOpen: false) }
+            return summary
         }
     }
 

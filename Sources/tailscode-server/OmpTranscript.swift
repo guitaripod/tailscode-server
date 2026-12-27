@@ -1,4 +1,5 @@
 import Foundation
+import TranscriptKit
 
 /// When an Oh My Pi conversation last moved and whether a turn is still open in it, read from the
 /// rows that are the conversation and never from the file's date. Oh My Pi keeps its own books in
@@ -79,6 +80,43 @@ enum OmpClock {
             }
         }
         return isWholeFile ? activity : nil
+    }
+
+    /// Counts the rows of a transcript on (``WorkedTime``).
+    static func accumulateWork(_ work: inout WorkedTime, rows: UnsafeRawBufferPointer) {
+        for line in rows.split(separator: 0x0A) {
+            pooled {
+                guard let row = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                    let date = stamp(of: row)
+                else { return }
+                work.take(workEvent(of: row), at: date)
+            }
+        }
+    }
+
+    /// Lets go of what each row was read into before the next, which on a Mac waits for a pool.
+    private static func pooled(_ work: () -> Void) {
+        #if canImport(ObjectiveC)
+            autoreleasepool(invoking: work)
+        #else
+            work()
+        #endif
+    }
+
+    private static func workEvent(of row: [String: Any]) -> WorkedTime.Event {
+        guard let message = row.object("message") else {
+            guard let open = leavesTurnOpen(row) else { return .note }
+            if row.text("type") == "custom_message" { return open ? .notice : .end(byAgent: false) }
+            return open ? .step(byAgent: false) : .note
+        }
+        switch message.text("role") {
+        case "user": return .prompt
+        case "assistant":
+            guard leavesTurnOpen(row) == true else { return .end(byAgent: true) }
+            let calls = message["content"] as? [[String: Any]] ?? []
+            return .step(byAgent: true, asksPerson: calls.contains { $0.text("type") == "toolCall" && $0.text("name") == "ask" })
+        default: return .step(byAgent: false)
+        }
     }
 
     /// When a row was written, if it is part of the conversation. The agent's own bookkeeping

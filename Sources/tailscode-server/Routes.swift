@@ -613,12 +613,13 @@ func registerRoutes(
         let agents = await index.agentActivity()
         let settings = await index.transcriptSettings()
         let words = await index.transcriptLastWords()
+        let work = await observer.countedWork()
         let stored = await store.list(
             activeClaudeIDs: active, transcriptDates: dates, agents: agents, settings: settings,
-            lastWords: words, agentDates: await conversations?.dates() ?? [:])
+            lastWords: words, agentDates: await conversations?.dates() ?? [:], work: work)
         let (claimed, hidden) = await store.excludedTranscriptIDs()
         let discovered = await index.list(excluding: claimed, hidden: hidden)
-        let found = await conversations?.summaries(excluding: claimed, hidden: hidden) ?? []
+        let found = await conversations?.summaries(excluding: claimed, hidden: hidden, work: work) ?? []
         return validatedJSONResponse(
             await store.stampingMarks(stored + discovered + found)
                 .filter { agentSessions || $0.imported != true }

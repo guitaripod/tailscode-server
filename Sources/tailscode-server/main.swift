@@ -208,6 +208,7 @@ router.middlewares.add(AnswerCompression<BridgeRequestContext>())
 MadeMedia.keeper = PictureShelf.shared
 let index = TranscriptIndex(
     root: URL(fileURLWithPath: projectsDir), defaults: machineDefaults,
+    ledger: WorkedLedger(file: storeURL.deletingLastPathComponent().appendingPathComponent("worked.json")),
     owners: { LiveCLI.sessionsServed() })
 let watcher = TranscriptWatcher(index: index, store: store)
 let hub = Hub()
@@ -278,6 +279,11 @@ await store.attach(agentHistory: { [agentConversations] id in
 })
 await agentConversations.observeInheritedMarks { marks in await store.inheritMarks(marks) }
 await observer.attach(conversations: agentConversations)
+await observer.attach(
+    hours: AgentHours(
+        opencodeDatabase: OpencodeSpend.databasePath(home: home),
+        ompSessions: OmpLibrary.sessionsDirectory(home: home, environment: ProcessInfo.processInfo.environment),
+        stateDirectory: stateDirectory))
 Task { await agentConversations.run() }
 let scheduler = Scheduler(
     url: stateDirectory.appendingPathComponent("schedules.json"), store: store)

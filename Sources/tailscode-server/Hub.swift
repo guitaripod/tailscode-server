@@ -1,4 +1,5 @@
 import Foundation
+import TranscriptKit
 
 /// Everything observable on this bridge, in one totally-ordered log. Every event is assigned a
 /// position (`seq`) under an `epoch` minted at process start *before* it reaches any wire; a
@@ -137,6 +138,7 @@ actor ObserverLoop {
     private let hub: Hub
     /// The agents' own conversations, attached once the agents are known.
     private var conversations: AgentConversations?
+    private var hours: AgentHours?
 
     private var lastSummaries: [String: SessionSummary] = [:]
     private var lastSizes: [String: Int] = [:]
@@ -175,6 +177,8 @@ actor ObserverLoop {
 
     func attach(conversations: AgentConversations) { self.conversations = conversations }
 
+    func attach(hours: AgentHours) { self.hours = hours }
+
     func run() async {
         while !Task.isCancelled {
             await sweep()
@@ -210,20 +214,26 @@ actor ObserverLoop {
         lastSummaries[id]
     }
 
+    /// How long each conversation on the machine was worked in, by the id its own record has for it.
+    func countedWork() async -> [String: WorkedTime] {
+        await index.transcriptWork().merging(hours?.work() ?? [:]) { first, _ in first }
+    }
+
     private func currentSummaries() async -> [String: SessionSummary] {
         let active = await index.activeIDs(within: TranscriptIndex.activityWindow)
         let dates = await index.transcriptDates()
         let agents = lastActivity
         let settings = await index.transcriptSettings()
         let words = await index.transcriptLastWords()
+        let work = await countedWork()
         let agentDates = await conversations?.dates() ?? [:]
         await store.noteAgentDates(agentDates)
         let stored = await store.list(
             activeClaudeIDs: active, transcriptDates: dates, agents: agents, settings: settings,
-            lastWords: words, agentDates: agentDates)
+            lastWords: words, agentDates: agentDates, work: work)
         let (claimed, hidden) = await store.excludedTranscriptIDs()
         let discovered = await index.list(excluding: claimed, hidden: hidden)
-        let found = await conversations?.summaries(excluding: claimed, hidden: hidden) ?? []
+        let found = await conversations?.summaries(excluding: claimed, hidden: hidden, work: work) ?? []
         var byID: [String: SessionSummary] = [:]
         for summary in await store.stampingMarks(stored + discovered + found) {
             byID[summary.id] = summary

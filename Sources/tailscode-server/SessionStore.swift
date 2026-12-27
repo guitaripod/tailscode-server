@@ -1,4 +1,5 @@
 import Foundation
+import TranscriptKit
 
 /// Thread-safe fan-out of ``BridgeEvent``s to any number of subscribed SSE clients for one session.
 final class Broadcaster: @unchecked Sendable {
@@ -401,7 +402,8 @@ actor SessionStore {
     func list(
         activeClaudeIDs: Set<String> = [], transcriptDates: [String: Date] = [:],
         agents: [String: AgentActivity] = [:], settings: [String: TranscriptSettings] = [:],
-        lastWords: [String: String] = [:], agentDates: [String: Date] = [:]
+        lastWords: [String: String] = [:], agentDates: [String: Date] = [:],
+        work: [String: WorkedTime] = [:]
     ) -> [SessionSummary] {
         order.compactMap { id -> SessionSummary? in
             guard let session = sessions.peek(id) else { return nil }
@@ -445,9 +447,50 @@ actor SessionStore {
                 summary.backgroundStalled = work.stalled
             }
             summary.lastWords = summary.active == true ? nil : lastWords[claudeID]
+            tellWork(of: session, from: work, in: &summary)
             return summary
         }
         .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// How long the conversation has been worked in. A turn this bridge runs may have begun before
+    /// the transcript says so, and what the transcript holds open from before it is a turn that died.
+    private func tellWork(
+        of session: Session, from counted: [String: WorkedTime], in summary: inout SessionSummary
+    ) {
+        let began = openTurns[session.id]?.startedAt
+        let transcript = session.agent == nil ? session.claudeSessionID ?? session.id : session.agentSessionID
+        if let work = transcript.flatMap({ counted[$0] }) {
+            let isPast = began.map { (work.lastAt ?? .distantPast) < $0 } ?? false
+            summary.tell(work, turnOpen: !isPast && (began != nil || summary.active == true))
+            if session.agent == nil {
+                summary.workedSeconds? += earlierWork(session.priorClaudeSessionIDs ?? [], before: work, in: counted)
+            }
+        } else {
+            summary.workedSeconds = session.agentWorked ?? (began != nil && Self.isFirstTurn(of: session) ? 0 : nil)
+        }
+        if summary.workedSeconds != nil, summary.turnStartedAt == nil { summary.turnStartedAt = began }
+    }
+
+    /// Whether a conversation whose turn runs, or has just ended, has had no other. Its messages are
+    /// off the shelf while it does.
+    private static func isFirstTurn(of session: Session) -> Bool {
+        session.messages.count { $0.role == .user && $0.notice == nil } <= 1
+    }
+
+    /// The time in the transcripts the conversation went through before the one it is in. One that was
+    /// carried on in a copy is in that copy already, so only what was over before the next began counts.
+    private func earlierWork(
+        _ priors: [String], before current: WorkedTime, in counted: [String: WorkedTime]
+    ) -> Double {
+        var start = current.beganAt ?? .distantPast
+        var seconds = 0.0
+        for prior in priors.reversed() {
+            guard let work = counted[prior], let last = work.lastAt, last < start else { continue }
+            seconds += work.reading(turnOpen: false).seconds
+            start = work.beganAt ?? start
+        }
+        return seconds.rounded()
     }
 
     func get(_ id: String) -> Session? { sessions[id] }
@@ -3988,6 +4031,9 @@ actor SessionStore {
         }
         if let cost = outcome.costUSD { session.lastCostUSD = cost }
         if let tokens = outcome.tokens { session.lastTokens = tokens }
+        if session.agent != nil, session.agentWorked != nil || Self.isFirstTurn(of: session) {
+            session.agentWorked = ((session.agentWorked ?? 0) + turnDuration).rounded()
+        }
         session.updatedAt = Date()
         sessions[id] = session
         moveToFront(id)

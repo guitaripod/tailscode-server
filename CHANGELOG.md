@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.92.0 — 2026-12-27
+
+- **A chat says how long its agent has worked in it.** A list could only say when a chat last moved, which is not how much went into it. `GET /sessions` now carries `workedSeconds`, every turn that is over added together, and `turnStartedAt` while one is running, so an app shows the whole of it and lets it tick. The time between turns is nobody's work and is left out, and so is the time a question stood unanswered.
+- It is counted for every chat there has ever been: Claude Code's from their transcripts, opencode's from its database and Oh My Pi's from the files it writes. The first count reads all of them, beside everything else and at low priority, about half a minute for 15 GB; from then on only what was written since is read. An agent that keeps no such record is counted from its next new chat on.
+
 ## 1.91.2 — 2026-12-26
 
 - **Every compaction of a long turn says what it was.** A chat that worked for hours and compacted ten times on the way said the same thing ten times: each of them had the numbers of the last one, to the millisecond, and the time the turn ended. Each keeps its own now, and when it happened. Chats from before keep the numbers on the last compaction of a turn, whose they are, and the ones above it say only that they happened.
