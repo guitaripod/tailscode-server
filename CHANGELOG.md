@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.94.0 — 2026-12-27
+
+- **Stop means stopped.** Stopping a turn freed Claude Code to take up whatever was waiting behind it, a message from another session or the report of a finished command, and the chat went straight back to work a moment after it was stopped. A turn Claude starts by itself within ten seconds of a stop is stopped too, before it says anything, and no app shows it. What was waiting stays in the transcript, where the next turn reads it, and anything a person sends runs at once.
+- A stop no longer waits for an answer about a level change that was still on its way, and a turn that will not close after a stop is ended after five seconds rather than ten.
+- A Claude Code or agent process that ignored being asked to end was never killed, because giving up on waiting for it was taken for it having gone. It is ended for certain now.
+
 ## 1.93.0 — 2026-12-27
 
 - **A Live Activity lights the phone only when the work is over or the agent asks.** It lit at the end of every turn, although Claude may still be running a command it left in the background, a queue may be about to start the next turn, and Claude often speaks again by itself. The card now settles in silence and speaks once, ten seconds after the last of the work, by the same rules as the notifications the phone registered: when it's done, every turn, only failures, never, the shortest work worth hearing about, and the muted chats. A question and a request for leave light it at once, a request for leave for the first time.

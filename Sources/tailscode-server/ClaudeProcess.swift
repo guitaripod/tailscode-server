@@ -693,12 +693,17 @@ actor ClaudeProcess {
 
     /// Stops the turn in flight the way the TUI's Escape does, keeping the process and whatever it
     /// has running in the background. False when the process did not answer, which is the cue to
-    /// end it the hard way.
+    /// end it the hard way. A carry-on not yet reached is withdrawn in the line before the
+    /// interrupt, which the CLI reads in order, so the stop waits for no answer about it.
     func interrupt() async -> Bool {
         levelAtNextStep = false
         if let carried = carryOn {
             carryOn = nil
-            _ = await control("cancel_async_message", fields: ["message_uuid": carried])
+            requestCounter += 1
+            try? write([
+                "type": "control_request", "request_id": "bridge-\(requestCounter)",
+                "request": ["subtype": "cancel_async_message", "message_uuid": carried],
+            ])
         }
         return await control("interrupt", fields: [:])
     }

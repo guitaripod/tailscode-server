@@ -99,6 +99,20 @@ private struct StdinClaude {
                       touch "\(root.appendingPathComponent("compacted").path)"
                       ( sleep 3; $P '%s\\n' '{"type":"result","subtype":"success","is_error":false}' ) &
                       ;;
+                    *busy*)
+                      rm -f "\(stop)"
+                      touch "\(root.appendingPathComponent("busy").path)"
+                      ( while [ ! -f "\(stop)" ]; do sleep 0.02; done
+                        sleep 0.3
+                        rm -f "\(stop)"
+                        $P '%s\\n' '{"type":"system","subtype":"init","session_id":"persist-session"}'
+                        sleep 0.6
+                        [ -f "\(stop)" ] && exit 0
+                        touch "\(root.appendingPathComponent("nagged").path)"
+                        $P '%s\\n' '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}'
+                        $P '%s\\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"back at it"}}}'
+                        $P '%s\\n' '{"type":"result","subtype":"success","is_error":false}' ) &
+                      ;;
                     *slow*)
                       rm -f "\(stop)"
                       touch "\(root.appendingPathComponent("slow").path)"
@@ -265,6 +279,18 @@ private func assistantTexts(_ store: SessionStore, _ id: String) async -> [Strin
             return nil
         }.joined()
     }
+}
+
+private func watchStatuses(_ store: SessionStore, _ id: String) async -> (Statuses, Task<Void, Never>) {
+    let caster = await store.broadcaster(for: id)
+    let (_, events) = caster.subscribe()
+    let statuses = Statuses()
+    let watcher = Task {
+        for await event in events {
+            if case .status(let value) = event { await statuses.append(value) }
+        }
+    }
+    return (statuses, watcher)
 }
 
 @Suite("One process per conversation")
@@ -768,6 +794,51 @@ struct PersistentProcessTests {
         #expect(fake.starts == 1)
     }
 
+    @Test("A turn the CLI starts by itself right after a stop is stopped too, and nobody hears of it")
+    func aStopCoversWhatWaitedBehindTheTurn() async throws {
+        let fake = try StdinClaude()
+        defer { fake.cleanUp() }
+        let store = makeStore(fake)
+        let session = await store.create(CreateRequest(directory: fake.root.path))
+        let (statuses, watcher) = await watchStatuses(store, session.id)
+        defer { watcher.cancel() }
+
+        _ = await store.send(session.id, request: SendRequest(text: "a busy one"))
+        await waitUntil { FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("busy").path) }
+        #expect(await store.abortTurn(session.id).stopped)
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(!FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("nagged").path))
+        #expect(await statuses.values.filter { $0 == "running" }.count == 1)
+        #expect(await !store.hasQueuedOrRunningTurn(session.id))
+
+        _ = await store.send(session.id, request: SendRequest(text: "two"))
+        await waitUntil { await assistantTexts(store, session.id).last == "answer" }
+        #expect(await assistantTexts(store, session.id).last == "answer")
+        #expect(fake.starts == 1)
+    }
+
+    @Test("A wait that gives up is not the process exiting, and two waits do not strand each other")
+    func anExitLatchSaysOnlyWhatHappened() async throws {
+        let latch = ExitLatch()
+        let gaveUp = Task { await latch.wait() }
+        let patient = Task { await latch.wait() }
+        try await Task.sleep(for: .milliseconds(50))
+        gaveUp.cancel()
+        await gaveUp.value
+        let late = Task { () -> Bool in
+            await latch.wait()
+            return !Task.isCancelled
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        let released = LockedFlag()
+        let watching = Task { await patient.value; released.set() }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!released.isSet)
+        latch.signal()
+        await watching.value
+        #expect(await late.value)
+    }
+
     @Test("Stop interrupts a turn the CLI started by itself when background work finished")
     func stopReachesAnUnsolicitedTurn() async throws {
         let fake = try StdinClaude()
@@ -965,18 +1036,6 @@ struct PersistentProcessEdgeTests {
 
 @Suite("A level sent while a conversation runs")
 struct RelevelTests {
-    private func watchStatuses(_ store: SessionStore, _ id: String) async -> (Statuses, Task<Void, Never>) {
-        let caster = await store.broadcaster(for: id)
-        let (_, events) = caster.subscribe()
-        let statuses = Statuses()
-        let watcher = Task {
-            for await event in events {
-                if case .status(let value) = event { await statuses.append(value) }
-            }
-        }
-        return (statuses, watcher)
-    }
-
     @Test("A turn waiting on a tool takes the level in at its next step and stays one turn")
     func aRunningTurnTakesTheLevelAtItsNextStep() async throws {
         let fake = try StdinClaude()
@@ -1090,4 +1149,11 @@ struct RelevelTests {
 
         #expect(await assistantTexts(store, session.id) == ["answer"])
     }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }

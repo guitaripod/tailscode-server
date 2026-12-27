@@ -120,6 +120,8 @@ actor SessionStore {
     /// a card for has no card to ask. Set when a turn opens, consumed by ``lastEndings`` when it
     /// closes.
     private var stoppedTurns: Set<String> = []
+    /// When a person last stopped each conversation, until they next say something in it.
+    private var stoppedAt: [String: Date] = [:]
     private var failedTurns: Set<String> = []
     private var failedMessages: [String: String] = [:]
     /// What `/sessions/:id/wait` answers once a session is idle, recorded at the same choke points
@@ -318,6 +320,8 @@ actor SessionStore {
         /// The answer the turn closes with in place of what was assembled from its stream: the
         /// agent's own copy of a run that went on after its stream had stopped.
         var settled: [Message]? = nil
+        /// Began by itself just after a stop, to be stopped before it says anything.
+        var unwanted = false
     }
 
     init(
@@ -325,7 +329,7 @@ actor SessionStore {
         projectsDir: String = "", pusher: LiveActivityPusher = LiveActivityPusher(client: nil),
         devicePusher: DevicePusher = DevicePusher(client: nil, devicesURL: nil),
         autoResumeDefault: Bool = false, processTTL: TimeInterval = 1800, processPool: Int = 4,
-        abortGrace: TimeInterval = 10, launchTimeout: TimeInterval = 300,
+        abortGrace: TimeInterval = 5, launchTimeout: TimeInterval = 300,
         turnSilenceTTL: TimeInterval = 7200, stallWindow: TimeInterval = ClaudeProcess.stallWindow,
         agentFollowInterval: TimeInterval = 4, ompSessionsRoot: String? = nil
     ) {
@@ -1200,6 +1204,7 @@ actor SessionStore {
     /// echo by user-message count, so the message exists the moment its turn is accepted or, for
     /// a queued one, the moment it starts.
     private func recordUserMessage(_ id: String, display: String, files: [FileRef]) -> Bool {
+        stoppedAt[id] = nil
         commitRevert(id)
         guard var session = sessions[id] else { return false }
         let userMessage = Message(
@@ -1437,7 +1442,9 @@ actor SessionStore {
         }
         if openTurns[id] == nil {
             guard Self.opensTurn(object) else { return }
-            beginUnsolicitedTurn(id)
+            let unwanted = followsAStop(id)
+            beginUnsolicitedTurn(id, unwanted: unwanted)
+            if unwanted { _ = abortTurn(id, keepingPeers: true) }
         }
         guard var turn = openTurns[id] else { return }
         turn.assembler.ingest(
@@ -1493,9 +1500,25 @@ actor SessionStore {
 
     static let unsolicitedDisplayPrompt = "Background work finished."
 
+    /// Whether a turn the CLI starts by itself now is still the work a person just stopped. The
+    /// interrupt frees the CLI to take up whatever was waiting behind the turn, a message from
+    /// another session or the report of a finished command, and a conversation somebody had stopped
+    /// went straight back to work. What was waiting stays in the transcript, where the next turn
+    /// reads it.
+    private func followsAStop(_ id: String) -> Bool {
+        guard processes[id] != nil, let stopped = stoppedAt[id] else { return false }
+        return Date().timeIntervalSince(stopped) < Self.stopHolds
+    }
+
+    /// How long a stop keeps the CLI from starting again by itself. The turns seen to follow one
+    /// began between forty milliseconds and three seconds after it.
+    static let stopHolds: TimeInterval = 10
+
     /// A turn the CLI started by itself. The slot is taken, the row goes live and the journal
     /// records it like any other turn; what differs is only that nothing was typed to start it.
-    private func beginUnsolicitedTurn(_ id: String) {
+    /// An `unwanted` one is about to be stopped and is announced to nobody: a chat that had just
+    /// been stopped would flash as working.
+    private func beginUnsolicitedTurn(_ id: String, unwanted: Bool = false) {
         guard let session = sessions[id] else { return }
         inFlight.insert(id)
         if let process = processes[id], let known = processPIDs[id],
@@ -1518,7 +1541,8 @@ actor SessionStore {
         openTurns[id] = OpenTurn(
             assembler: Assembler(messageID: messageID), startedAt: Date(),
             turnClaudeID: turnClaudeID, resume: session.claudeSessionID,
-            reportedSessionID: session.claudeSessionID)
+            reportedSessionID: session.claudeSessionID, unwanted: unwanted)
+        guard !unwanted else { return }
         publish(id, .status("running"))
         publish(
             id,
@@ -1539,6 +1563,7 @@ actor SessionStore {
                 id: messages[0].id, role: .assistant, parts: [.text(fallback)],
                 createdAt: messages[0].createdAt)
         }
+        if turn.unwanted { messages.removeAll(where: Self.isBlank) }
         for message in messages { publish(id, .messageUpserted(message)) }
         finishTurn(
             id,
@@ -3689,6 +3714,7 @@ actor SessionStore {
         let stoppedTurn = openTurns[id]?.startedAt
         stoppedTurns.insert(id)
         let now = Date()
+        if !followsAStop(id) { stoppedAt[id] = now }
         toCard { await $0.noteStopped(sessionID: id, now: now) }
         if let connection = agentConnections[id] {
             agentTranslators[id]?.stopping = true
