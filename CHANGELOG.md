@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.93.0 — 2026-12-27
+
+- **A Live Activity lights the phone only when the work is over or the agent asks.** It lit at the end of every turn, although Claude may still be running a command it left in the background, a queue may be about to start the next turn, and Claude often speaks again by itself. The card now settles in silence and speaks once, ten seconds after the last of the work, by the same rules as the notifications the phone registered: when it's done, every turn, only failures, never, the shortest work worth hearing about, and the muted chats. A question and a request for leave light it at once, a request for leave for the first time.
+- **No card is started for work that is only going on.** iOS starts a Live Activity from a server only with an alert, so every turn sent from a desk lit a phone that had no card up. A turn now joins the board a phone already shows, without a sound or a light, and a new card or board is started only when the turn waits on the person. The other turns at work join that board as it goes up.
+
 ## 1.92.0 — 2026-12-27
 
 - **A chat says how long its agent has worked in it.** A list could only say when a chat last moved, which is not how much went into it. `GET /sessions` now carries `workedSeconds`, every turn that is over added together, and `turnStartedAt` while one is running, so an app shows the whole of it and lets it tick. The time between turns is nobody's work and is left out, and so is the time a question stood unanswered.

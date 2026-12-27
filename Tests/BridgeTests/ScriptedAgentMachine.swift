@@ -13,7 +13,9 @@ struct ScriptedAgentMachine {
     let agents: AgentService
     let agent: String
 
-    init(agent: String = "fake") async throws {
+    init(
+        agent: String = "fake", pusher: LiveActivityPusher = LiveActivityPusher(client: nil)
+    ) async throws {
         self.agent = agent
         root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("agent-ask-tests-\(UUID().uuidString)", isDirectory: true)
@@ -34,7 +36,8 @@ struct ScriptedAgentMachine {
         store = SessionStore(
             runner: runner,
             defaults: MachineDefaults(modelOverride: "sonnet", effortOverride: "medium", home: root.path),
-            storeURL: root.appendingPathComponent("sessions.json"), projectsDir: root.path)
+            storeURL: root.appendingPathComponent("sessions.json"), projectsDir: root.path,
+            pusher: pusher)
         await store.attach(agents: agents)
     }
 

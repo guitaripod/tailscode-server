@@ -60,14 +60,14 @@ extension LiveActivityPusher {
         }
     }
 
-    /// Queues a push to every board the card is a row on, with the ending's alert where the
-    /// device asked for one.
+    /// Queues a push to every board the card is a row on, with the alert where the device hears
+    /// this news.
     func tellBoards(
-        _ card: LiveActivityCard, priority: String, now: Date, alerts: Bool, progress: Bool = false
+        _ card: LiveActivityCard, priority: String, now: Date, news: CardNews?, progress: Bool = false
     ) {
         for registration in card.registrations where registration.board == true {
-            let sound =
-                alerts && !quietAtDesk(registration.deviceID, now: now) ? registration.endAlert : nil
+            let sound = alert(for: news, to: registration, sessionID: card.sessionID, now: now)
+            guard sound != nil || news?.isOnlyAlert != true else { continue }
             queueBoard(
                 registration.token, environment: registration.environment, priority: priority,
                 alert: sound.map { BoardNews.Alert(sessionID: card.sessionID, sound: $0) }, now: now,
@@ -217,7 +217,7 @@ extension LiveActivityPusher {
             aps["stale-date"] = Int(stale.timeIntervalSince1970)
         }
         if let alert = news.alert, let card = rows.first(where: { $0.sessionID == alert.sessionID }),
-            card.isSettled, card.reading != .cancelled
+            card.isSettled || card.reading.waitsOnPerson, card.reading != .cancelled
         {
             state["news"] = card.sessionID
             aps["content-state"] = state
@@ -261,8 +261,9 @@ extension LiveActivityPusher {
     }
 
     /// A turn started elsewhere joins the device's board: the board it already has takes a row, or
-    /// one is started with the row on it. A board being started holds the turns that begin while
-    /// the phone wakes to take it up, which join it once its token arrives.
+    /// one is started with the row on it, which only a turn waiting on the person asks for. A board
+    /// being started holds the others that ask while the phone wakes to take it up; once its token
+    /// arrives every turn at work joins it.
     func startRow(_ sessionID: String, on starter: LiveActivityStarter, now: Date) {
         guard let transport, var card = cards[sessionID] else { return }
         if let board = boardRegistration(deviceID: starter.deviceID) {
@@ -340,8 +341,8 @@ extension LiveActivityPusher {
     }
 
     /// A row registered: every row of the device's board moves to its token, which changes when
-    /// iOS hands the board a new one, and the turns that began while the board was being started
-    /// join it and are pushed.
+    /// iOS hands the board a new one, and every turn at work the device follows joins a board
+    /// that was just started here and is pushed.
     func joinBoard(_ registration: LiveActivityRegistration, sessionID: String) {
         guard let deviceID = registration.deviceID else { return }
         let waited = boardStarts.removeValue(forKey: deviceID) != nil
@@ -360,8 +361,9 @@ extension LiveActivityPusher {
                 card.registrations[index].inFront = registration.inFront
                 changed = true
             }
-            if waited, !card.isSettled, card.turnOpen, !card.follows(device: deviceID),
-                started[id]?.devices.contains(deviceID) == true
+            if waited, card.reading == .question || (!card.isSettled && card.turnOpen),
+                !card.follows(device: deviceID),
+                let starter = starter(deviceID), starter.follows(id), !atLimit(starter)
             {
                 card.upsert(
                     LiveActivityRegistration(

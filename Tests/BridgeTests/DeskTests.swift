@@ -176,6 +176,7 @@ struct DeskTests {
                 endAlert: "sound", deviceID: "phone"),
             sessionID: "s", turnOpen: true)
         await pusher.endTurn(sessionID: "s", toolCount: 1, ending: .finished, now: at(30))
+        await pusher.workSettled(sessionID: "s", failed: false, length: 30, now: at(40))
         await pusher.settled()
         let ending = try #require(await recorder.all().last { $0.token == "phone-card" })
         let object = try #require(try JSONSerialization.jsonObject(with: ending.body) as? [String: Any])
@@ -307,6 +308,9 @@ struct DeskTests {
         #expect(await pusher.quietAtDesk("phone", now: t0))
         #expect(!(await pusher.quietAtDesk("tablet", now: t0)))
         await pusher.noteEvent(.status("running"), sessionID: "s", now: t0, title: "t")
+        await pusher.noteEvent(
+            .toolUpserted(messageID: "m", ToolCall(id: "q", name: "AskUserQuestion", input: "{}", status: .running)),
+            sessionID: "s", now: at(1))
         await pusher.startCards("s", turn: t0, now: at(4))
         await pusher.settled()
         #expect(await recorder.all().map(\.token) == ["start-tablet"])
@@ -317,6 +321,7 @@ struct DeskTests {
                 endAlert: "sound", deviceID: "phone"),
             sessionID: "s", turnOpen: true)
         await pusher.endTurn(sessionID: "s", toolCount: 1, ending: .finished, now: at(30))
+        await pusher.workSettled(sessionID: "s", failed: false, length: 30, now: at(40))
         await pusher.settled()
         let ending = try #require(await recorder.all().last { $0.token == "phone-card" })
         let object = try #require(try JSONSerialization.jsonObject(with: ending.body) as? [String: Any])

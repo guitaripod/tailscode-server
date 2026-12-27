@@ -29,7 +29,11 @@ private func aps(_ body: Data) -> [String: Any] {
     return object?["aps"] as? [String: Any] ?? [:]
 }
 
-@Suite("A turn started anywhere gets a card on every device that follows")
+/// The question a turn stops on, which is what a card may be started for.
+private let question = BridgeEvent.toolUpserted(
+    messageID: "m", ToolCall(id: "ask", name: "AskUserQuestion", input: "{}", status: .running))
+
+@Suite("A turn that asks gets a card on every device that follows, and one merely at work gets none")
 struct LiveActivityStartTests {
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -46,13 +50,17 @@ struct LiveActivityStartTests {
         LiveActivityPusher(transport: recorder, startDelay: 3600)
     }
 
-    @Test("A turn no device sent starts a card that names the conversation, the machine and its profile")
+    @Test("A turn no device sent starts a card once it asks, which names the conversation, the machine and its profile")
     func startsCard() async throws {
         let recorder = StartRecorder()
         let pusher = pusher(recorder)
         await pusher.registerStarter(starter("phone"))
         await pusher.noteEvent(.status("running"), sessionID: "s", now: start, title: "Fix the queue")
         await pusher.startCards("s", turn: start, now: start.addingTimeInterval(4))
+        await pusher.settled()
+        #expect(await recorder.all().isEmpty, "iOS starts no card without an alert, and work going on is worth none")
+        await pusher.noteEvent(question, sessionID: "s", now: start.addingTimeInterval(20))
+        await pusher.startCards("s", turn: start, now: start.addingTimeInterval(24))
         await pusher.settled()
         let sent = await recorder.all()
         #expect(sent.count == 1)
@@ -71,7 +79,8 @@ struct LiveActivityStartTests {
         let alert = try #require(body["alert"] as? [String: Any])
         #expect(alert["sound"] as? String == LiveActivityPusher.silentSound)
         let state = try #require(body["content-state"] as? [String: Any])
-        #expect(state["detail"] as? String == "thinking")
+        #expect(state["detail"] as? String == "question")
+        #expect((alert["body"] as? [String: Any])?["loc-key"] as? String == "Needs you")
         #expect(state["startedAt"] as? Double == start.timeIntervalSinceReferenceDate)
     }
 
@@ -95,10 +104,14 @@ struct LiveActivityStartTests {
                 token: "sender-card", environment: "production", startedAt: start,
                 title: "t", deviceID: "sender"),
             sessionID: "s", turnOpen: true)
+        await pusher.registerStarter(starter("silent"))
+        await pusher.noteDeskRules(deviceID: "silent", rules: DeviceRules(finish: .settled, needsYou: false))
+        await pusher.noteEvent(question, sessionID: "s", now: start.addingTimeInterval(3))
+        await pusher.endTurn(sessionID: "s", toolCount: 1, ending: .question, now: start.addingTimeInterval(4))
         await pusher.startCards("s", turn: start, now: start.addingTimeInterval(4))
         await pusher.startCards("s", turn: start, now: start.addingTimeInterval(8))
         await pusher.settled()
-        let tokens = await recorder.all().map(\.token)
+        let tokens = await recorder.all().map(\.token).filter { $0.hasPrefix("start-") }
         #expect(tokens == ["start-tablet"], "only the tablet, and only once a turn")
     }
 
@@ -117,7 +130,7 @@ struct LiveActivityStartTests {
                 deviceID: "tablet"),
             sessionID: "s", turnOpen: true)
         #expect(await pusher.card("s")?.registrations.count == 2)
-        await pusher.endTurn(sessionID: "s", toolCount: 1, ending: .finished, now: start.addingTimeInterval(30))
+        await pusher.endTurn(sessionID: "s", toolCount: 1, ending: .question, now: start.addingTimeInterval(30))
         await pusher.settled()
         let sent = await recorder.all()
         let phone = try #require(sent.last { $0.token == "phone-card" })
@@ -134,6 +147,7 @@ struct LiveActivityStartTests {
         let pusher = pusher(recorder)
         await pusher.registerStarter(starter("gone", token: "start-gone"))
         await pusher.noteEvent(.status("running"), sessionID: "s", now: start, title: "t")
+        await pusher.noteEvent(question, sessionID: "s", now: start.addingTimeInterval(1))
         await pusher.startCards("s", turn: start, now: start.addingTimeInterval(4))
         await pusher.settled()
         #expect(await pusher.starter("gone") == nil)
@@ -207,13 +221,14 @@ struct LiveActivityStartTests {
 
 @Suite("The start waits for the phone that sent the turn")
 struct LiveActivityStartDelayTests {
-    @Test("A turn's scheduled start goes out by itself once the delay has passed")
+    @Test("A start goes out by itself once the turn asks and the delay has passed")
     func scheduled() async throws {
         let recorder = StartRecorder()
         let pusher = LiveActivityPusher(transport: recorder, startDelay: 0.05)
         await pusher.registerStarter(
             LiveActivityStarter(token: "start-phone", deviceID: "phone", profileID: "p", profileName: "studio", follows: true))
         await pusher.noteEvent(.status("running"), sessionID: "s", now: Date(), title: "t")
+        await pusher.noteEvent(question, sessionID: "s", now: Date())
         let limit = ContinuousClock.now + .seconds(10)
         while await recorder.all().isEmpty, ContinuousClock.now < limit {
             try await Task.sleep(for: .milliseconds(20))

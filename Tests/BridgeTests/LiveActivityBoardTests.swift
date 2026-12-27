@@ -147,7 +147,7 @@ struct LiveActivityBoardTests {
         #expect(last.ids == ["asking", "working"])
     }
 
-    @Test("An ending opens the island on the board, naming the row it is about, and keeps the row")
+    @Test("Work that is over opens the island on the board, naming the row it is about, and keeps the row")
     func endingAlerts() async throws {
         let recorder = BoardRecorder()
         let pusher = pusher(recorder)
@@ -155,6 +155,10 @@ struct LiveActivityBoardTests {
         await pusher.register(row(), sessionID: "b", turnOpen: true)
         await pusher.endTurn(
             sessionID: "a", toolCount: 2, ending: .finished, now: start.addingTimeInterval(60))
+        await pusher.settled()
+        #expect(try #require(await recorder.all().last).aps["alert"] == nil)
+        await pusher.workSettled(
+            sessionID: "a", failed: false, length: 60, now: start.addingTimeInterval(70))
         await pusher.settled()
         let push = try #require(await recorder.all().last)
         #expect(push.state["news"] as? String == "a")
@@ -223,7 +227,7 @@ struct LiveActivityBoardTests {
         #expect(push.body.count <= LiveActivityPusher.payloadLimit)
     }
 
-    @Test("A turn started elsewhere starts a board, and the turns begun while it wakes join it")
+    @Test("A turn started elsewhere starts a board once it asks, and every turn at work joins it")
     func startsBoard() async throws {
         let recorder = BoardRecorder()
         let pusher = pusher(recorder)
@@ -233,8 +237,15 @@ struct LiveActivityBoardTests {
         await pusher.noteEvent(.status("running"), sessionID: "b", now: start.addingTimeInterval(5), title: "Docs")
         await pusher.startCards("b", turn: start.addingTimeInterval(5), now: start.addingTimeInterval(9))
         await pusher.settled()
+        #expect(await recorder.to("start-phone").isEmpty, "work going on lights nobody's phone")
+        await pusher.noteEvent(running("q", "AskUserQuestion"), sessionID: "a", now: start.addingTimeInterval(10))
+        await pusher.startCards("a", turn: start, now: start.addingTimeInterval(14))
+        await pusher.noteEvent(
+            running("q", "AskUserQuestion"), sessionID: "b", now: start.addingTimeInterval(15))
+        await pusher.startCards("b", turn: start.addingTimeInterval(5), now: start.addingTimeInterval(19))
+        await pusher.settled()
         let starts = await recorder.to("start-phone")
-        #expect(starts.count == 1, "the second turn waits for the board being started")
+        #expect(starts.count == 1, "the second question waits for the board being started")
         let first = try #require(starts.first)
         #expect(first.event == "start")
         #expect(first.aps["attributes-type"] as? String == "BoardActivityAttributes")

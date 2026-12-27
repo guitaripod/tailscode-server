@@ -215,8 +215,42 @@ enum CardDetail: String, Sendable {
         case .sendFailed: return "Couldn't send"
         case .interrupted: return "The server stopped mid-answer"
         case .lost: return "Open the chat to see how it ended"
-        case .thinking, .writing, .tool, .compacting, .approval, .cancelled: return "Done"
+        case .approval: return "Needs you"
+        case .thinking, .writing, .tool, .compacting, .cancelled: return "Done"
         }
+    }
+}
+
+/// What a card's push may open the Dynamic Island for. Everything else a card is told moves it in
+/// silence: an alert lights the phone, so it is kept for the moments the person has to hear about.
+enum CardNews: Sendable, Equatable {
+    /// The turn stopped until the person answers.
+    case asks
+    /// A turn closed. `last` when nothing follows it that this bridge knows of and no stretch of
+    /// work is waiting to settle on it, so it is the only word there will be.
+    case turnClosed(failed: Bool, length: TimeInterval, last: Bool)
+    /// The stretch of work is over: nothing running, carried or queued for the grace.
+    case workSettled(failed: Bool, length: TimeInterval)
+
+    /// Whether a device with these rules hears it, exactly as it would hear a notification: an
+    /// ask at once, finished work when the work is over, or at each turn for who chose that.
+    func isHeard(by rules: DeviceRules, sessionID: String) -> Bool {
+        switch self {
+        case .asks:
+            return rules.hearsAsks
+        case .turnClosed(let failed, let length, let last):
+            guard rules.hearsEveryTurn || last else { return false }
+            return rules.admits(failed: failed, length: length, sessionID: sessionID)
+        case .workSettled(let failed, let length):
+            guard !rules.hearsEveryTurn else { return false }
+            return rules.admits(failed: failed, length: length, sessionID: sessionID)
+        }
+    }
+
+    /// A push that carries nothing but the alert, so a device that does not hear it gets none.
+    var isOnlyAlert: Bool {
+        if case .workSettled = self { return true }
+        return false
     }
 }
 
@@ -462,6 +496,9 @@ actor LiveActivityPusher {
     struct DeskRule: Codable, Sendable, Equatable {
         var quiet: Bool
         var awayAfter: Int?
+        /// Everything the device asked to be told about, which its cards alert by. Absent from a
+        /// record kept before cards followed the rules, until the device registers again.
+        var rules: DeviceRules?
     }
 
     init(client: APNSClient?, activitiesURL: URL? = nil, desks: DeskRegistry? = nil) {
@@ -497,7 +534,8 @@ actor LiveActivityPusher {
 
     /// The device's rules as it last registered them, kept by its installation id.
     func noteDeskRules(deviceID: String, rules: DeviceRules?) {
-        let rule = DeskRule(quiet: rules?.quietAtDesk == true, awayAfter: rules?.awayAfter)
+        let rule = DeskRule(
+            quiet: rules?.quietAtDesk == true, awayAfter: rules?.awayAfter, rules: rules)
         guard deskRules[deviceID] != rule else { return }
         deskRules[deviceID] = rule
         persistDeskRules()
@@ -514,6 +552,23 @@ actor LiveActivityPusher {
         guard let rule, rule.quiet else { return false }
         let patience = rule.awayAfter.map { TimeInterval(max(1, $0)) } ?? DeskRegistry.defaultAwayAfter
         return desks.mayBeOccupied(awayAfter: patience, now: now)
+    }
+
+    /// What the installation asked to be told about, the default for one that never said.
+    func rules(of deviceID: String?) -> DeviceRules {
+        deviceID.flatMap { deskRules[$0]?.rules } ?? .standard
+    }
+
+    /// The alert this push carries to one card, as the registration names it: the person's own
+    /// choice for the card, when its device hears this news and nobody is at a desk.
+    func alert(
+        for news: CardNews?, to registration: LiveActivityRegistration, sessionID: String, now: Date
+    ) -> String? {
+        guard let news, let sound = registration.endAlert,
+            news.isHeard(by: rules(of: registration.deviceID), sessionID: sessionID),
+            !quietAtDesk(registration.deviceID, now: now)
+        else { return nil }
+        return sound
     }
 
     private static func loadDeskRules(from url: URL?) -> [String: DeskRule] {
@@ -694,6 +749,7 @@ actor LiveActivityPusher {
         card.lastPushAt = now
         cards[sessionID] = card
         push(card, event: "update", priority: urgent ? "10" : "5", now: now, progress: !urgent)
+        if card.reading.waitsOnPerson { scheduleStarts(sessionID, turn: card.startedAt) }
     }
 
     /// Keeps a working card's news until `progressGap` has passed since its last push, then
@@ -751,7 +807,8 @@ actor LiveActivityPusher {
         card.lastPushAt = now
         cards[sessionID] = card
         persist()
-        push(card, event: "update", priority: "10", now: now)
+        push(card, event: "update", priority: "10", now: now, news: asked ? .asks : nil)
+        if asked { scheduleStarts(sessionID, turn: card.startedAt) }
     }
 
     /// What a turn at work is doing: the newest tool still open, or thinking.
@@ -780,10 +837,11 @@ actor LiveActivityPusher {
 
     /// The turn ended. The card settles on how, and stays for somebody to read it — unless
     /// somebody stopped it, which is never news to the person who pressed stop, so that card goes
-    /// at once.
+    /// at once. A question alerts here; finished work alerts once it is over (`workSettled`), save
+    /// on a device that hears every turn and for a turn nothing more will be said about (`last`).
     func endTurn(
         sessionID: String, toolCount: Int?, ending: TurnEnding, title: String? = nil,
-        now: Date = Date()
+        last: Bool = false, now: Date = Date()
     ) {
         guard transport != nil, var card = cards[sessionID], now >= card.lastEventAt else { return }
         card.lastEventAt = now
@@ -805,7 +863,26 @@ actor LiveActivityPusher {
         }
         cards[sessionID] = card
         persist()
-        push(card, event: "update", priority: "10", now: now, alerts: true)
+        let news: CardNews =
+            card.reading == .question
+            ? .asks
+            : .turnClosed(
+                failed: card.reading.phase == "error", length: now.timeIntervalSince(card.startedAt),
+                last: last)
+        push(card, event: "update", priority: "10", now: now, news: news)
+        if card.reading == .question { scheduleStarts(sessionID, turn: card.startedAt) }
+    }
+
+    /// The work the settled card is about is over: nothing it left behind runs and nothing started
+    /// again. This is what opens the island; the card itself settled when its turn closed.
+    func workSettled(
+        sessionID: String, failed: Bool, length: TimeInterval, now: Date = Date()
+    ) {
+        guard transport != nil, let card = cards[sessionID], card.isSettled, card.reading != .question
+        else { return }
+        push(
+            card, event: "update", priority: "10", now: now,
+            news: .workSettled(failed: failed, length: length))
     }
 
     /// The conversation was read somewhere: a card that has settled is news nobody needs any
@@ -928,9 +1005,9 @@ actor LiveActivityPusher {
         }
     }
 
-    /// Starts a card for the conversation's turn on every device that follows turns started
-    /// elsewhere and holds none for it, once the turn has run `startDelay`: by then the phone that
-    /// sent it has handed over its own card, and a turn refused at once is already over.
+    /// Puts the conversation's turn on every device that follows turns started elsewhere and does
+    /// not have it, once `startDelay` has passed: by then the phone that sent it has handed over
+    /// its own card, and a turn refused at once is already over.
     private func scheduleStarts(_ sessionID: String, turn: Date) {
         guard !starters.isEmpty else { return }
         let delay = startDelay
@@ -940,17 +1017,24 @@ actor LiveActivityPusher {
         }
     }
 
-    /// Sends a start push for the conversation's turn to every device that wants one now.
+    /// Puts the turn on every device that wants it now. A row joins a board that already stands
+    /// without a sound or a light. A start push cannot: iOS takes none without an alert, so a card
+    /// or a board is started only once the turn waits on the person, which is worth the alert, and
+    /// never for a turn that is merely at work.
     func startCards(_ sessionID: String, turn: Date, now: Date) {
-        guard let transport, let card = cards[sessionID], !card.isSettled, card.turnOpen,
+        guard let transport, let card = cards[sessionID],
+            card.reading == .question || (!card.isSettled && card.turnOpen),
             abs(card.startedAt.timeIntervalSince(turn)) < 1
         else { return }
+        let asks = card.reading.waitsOnPerson
         var record = started[sessionID] ?? (turn, [])
         if abs(record.turn.timeIntervalSince(turn)) >= 1 { record = (turn, []) }
         let targets = starters.values.filter { starter in
             starter.follows(sessionID) && !card.follows(device: starter.deviceID)
                 && !record.devices.contains(starter.deviceID) && !atLimit(starter)
                 && !quietAtDesk(starter.deviceID, now: now)
+                && (joinsStandingBoard(starter)
+                    || (asks && rules(of: starter.deviceID).hearsAsks))
         }
         guard !targets.isEmpty else { return }
         let ultra = ultracode[sessionID] == true
@@ -978,8 +1062,13 @@ actor LiveActivityPusher {
         if let pending { deliveries[sessionID] = (UUID(), pending) }
     }
 
+    /// Whether the device follows chats on a board and one of this machine's already stands there.
+    private func joinsStandingBoard(_ starter: LiveActivityStarter) -> Bool {
+        starter.board == true && boardRegistration(deviceID: starter.deviceID) != nil
+    }
+
     /// Whether a device already has as many live cards from this bridge as it allows.
-    private func atLimit(_ starter: LiveActivityStarter) -> Bool {
+    func atLimit(_ starter: LiveActivityStarter) -> Bool {
         guard let limit = starter.cardLimit else { return false }
         let live = cards.values.filter { !$0.isSettled && $0.follows(device: starter.deviceID) }.count
         return live >= limit
@@ -999,8 +1088,8 @@ actor LiveActivityPusher {
     }
 
     /// The push that starts a card: the app's attributes for the conversation as this device names
-    /// its machine, the card's state, and the alert a start must carry — silent, because the card
-    /// itself is the news — asking for the new card's own update token.
+    /// its machine, the card's state, and the alert a start must carry — without a sound, because the
+    /// notification about the same ask brings its own — asking for the new card's own update token.
     static func startBody(
         _ card: LiveActivityCard, starter: LiveActivityStarter, now: Date, ultra: Bool
     ) -> Data? {
@@ -1105,7 +1194,7 @@ actor LiveActivityPusher {
         ]
         if !card.isSettled { aps["stale-date"] = Int(staleDate(card, now: now).timeIntervalSince1970) }
         if let dismissal { aps["dismissal-date"] = Int(dismissal.timeIntervalSince1970) }
-        if let alert, card.isSettled, reading != .cancelled {
+        if let alert, card.isSettled || reading.waitsOnPerson, reading != .cancelled {
             aps["alert"] = [
                 "title": card.title.isEmpty ? "Tailscode" : card.title,
                 "body": ["loc-key": reading.alertKey],
@@ -1149,26 +1238,24 @@ actor LiveActivityPusher {
         return last
     }
 
-    /// Sends in order, one conversation at a time: an update that raced ahead of the one before it
-    /// would leave the phone showing the older of the two.
     /// Sends in order, one conversation at a time, to every installation following it: an update
     /// that raced ahead of the one before it would leave a phone showing the older of the two.
-    /// `alerts` carries each registration's own choice of alert at the ending.
+    /// `news` is what the push may alert about, each device by its own rules and choice.
     /// `progress` marks a push that only moves a working card on, which a board waits out.
     private func push(
         _ card: LiveActivityCard, event: String, priority: String, now: Date,
-        dismissal: Date? = nil, alerts: Bool = false, progress: Bool = false
+        dismissal: Date? = nil, news: CardNews? = nil, progress: Bool = false
     ) {
         heldProgress.removeValue(forKey: card.sessionID)?.cancel()
         guard let transport, !card.registrations.isEmpty else { return }
-        tellBoards(card, priority: priority, now: now, alerts: alerts, progress: progress)
+        tellBoards(card, priority: priority, now: now, news: news, progress: progress)
         let ultra = ultracode[card.sessionID] == true
         var bodies: [String: Data] = [:]
         var sends: [(LiveActivityRegistration, Data)] = []
         for registration in card.registrations where registration.board != true {
             guard !progress || leavesUnseen(registration, now: now) else { continue }
-            let alert =
-                alerts && !quietAtDesk(registration.deviceID, now: now) ? registration.endAlert : nil
+            let alert = alert(for: news, to: registration, sessionID: card.sessionID, now: now)
+            guard alert != nil || news?.isOnlyAlert != true else { continue }
             let key = alert ?? ""
             if bodies[key] == nil {
                 bodies[key] = Self.body(

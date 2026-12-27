@@ -111,7 +111,7 @@ struct LiveActivityBriefTests {
             "a turn waiting on its question is not quiet")
     }
 
-    @Test("An ending opens the island when the person asked for it, silently or with a sound")
+    @Test("Work that is over opens the island when the person asked for it, silently or with a sound")
     func endingAlerts() async throws {
         for (choice, sound) in [("silent", LiveActivityPusher.silentSound), ("sound", "default")] {
             let recorder = BriefRecorder()
@@ -124,6 +124,8 @@ struct LiveActivityBriefTests {
                         createdAt: start, model: "claude-opus-4-5")),
                 sessionID: "s", now: start.addingTimeInterval(2))
             await pusher.endTurn(sessionID: "s", toolCount: 3, ending: .finished, now: start.addingTimeInterval(90))
+            await pusher.workSettled(
+                sessionID: "s", failed: false, length: 90, now: start.addingTimeInterval(100))
             await pusher.settled()
             let settled = try #require(await recorder.bodies().last)
             let alert = try #require(aps(settled)["alert"] as? [String: Any])
@@ -143,6 +145,7 @@ struct LiveActivityBriefTests {
         let pusher = LiveActivityPusher(transport: recorder)
         await pusher.register(registration(), sessionID: "s", turnOpen: true)
         await pusher.endTurn(sessionID: "s", toolCount: 0, ending: .finished, now: start.addingTimeInterval(30))
+        await pusher.workSettled(sessionID: "s", failed: false, length: 30, now: start.addingTimeInterval(40))
         let stopping = LiveActivityPusher(transport: recorder)
         await stopping.register(registration(endAlert: "silent"), sessionID: "t", turnOpen: true)
         await stopping.noteStopped(sessionID: "t", now: start.addingTimeInterval(10))

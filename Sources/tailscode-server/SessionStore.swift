@@ -1867,6 +1867,9 @@ actor SessionStore {
     private func settle(_ id: String, now: Date) {
         guard let (done, ending) = work.settle(id, working: isWorking(id), now: now) else { return }
         settleChecks[id] = nil
+        toCard {
+            await $0.workSettled(sessionID: id, failed: done.failed, length: done.length, now: now)
+        }
         var notice = ending.notice
         notice.notice["seconds"] = max(0, Int(done.length.rounded()))
         notice.notice["tools"] = done.tools
@@ -4332,9 +4335,10 @@ actor SessionStore {
                 ending: waitEnding, title: title, toolCount: toolCount,
                 duration: now.timeIntervalSince(record.startedAt), lastMessageID: answer.last?.id,
                 endedAt: now)
+            let last = record.queued.isEmpty && (sharedQueues[id]?.isEmpty ?? true)
             toCard {
                 await $0.endTurn(
-                    sessionID: id, toolCount: nil, ending: ending, title: title, now: now)
+                    sessionID: id, toolCount: nil, ending: ending, title: title, last: last, now: now)
             }
         }
         let owed = record.queued.map(QueuedPrompt.init)
