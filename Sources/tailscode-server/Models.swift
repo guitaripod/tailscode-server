@@ -1,4 +1,5 @@
 import Foundation
+import TranscriptKit
 
 /// Leave an agent is waiting on to run one tool, put to the person as a card while the turn
 /// stays open: what it wants to do, and which answers it takes.
@@ -420,10 +421,34 @@ struct RevertRequest: Codable, Sendable {
 /// An uploaded file accompanying a prompt. The bridge writes it to disk and
 /// references its path in the prompt so headless Claude can `Read` it — the
 /// Read tool renders images natively, which gives true vision input.
+///
+/// A video, or anything too large to ride inside the message, was sent ahead of it (`/uploads`) and
+/// is only named here.
 struct SendAttachment: Codable, Sendable {
     var mime: String
     var filename: String?
     var dataBase64: String
+    /// The id of the upload that holds the file, in place of `dataBase64`.
+    var upload: String?
+    /// What is said in a video, as the device that sent it heard it.
+    var words: [ClipWords]?
+
+    init(mime: String, filename: String? = nil, dataBase64: String = "", upload: String? = nil, words: [ClipWords]? = nil) {
+        self.mime = mime
+        self.filename = filename
+        self.dataBase64 = dataBase64
+        self.upload = upload
+        self.words = words
+    }
+
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        mime = try values.decode(String.self, forKey: .mime)
+        filename = try values.decodeIfPresent(String.self, forKey: .filename)
+        dataBase64 = try values.decodeIfPresent(String.self, forKey: .dataBase64) ?? ""
+        upload = try values.decodeIfPresent(String.self, forKey: .upload)
+        words = try values.decodeIfPresent([ClipWords].self, forKey: .words)
+    }
 }
 
 struct AutoResumeRequest: Codable, Sendable {

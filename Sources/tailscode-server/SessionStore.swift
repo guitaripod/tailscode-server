@@ -56,6 +56,8 @@ actor SessionStore {
     private let runner: ClaudeRunner
     private let defaults: MachineDefaults
     private let storeURL: URL
+    /// The files sent ahead of the messages that name them.
+    private let uploads: UploadShelf?
     private let writer: StoreWriter
     private let projectsDir: String
     let pusher: LiveActivityPusher
@@ -331,8 +333,10 @@ actor SessionStore {
         autoResumeDefault: Bool = false, processTTL: TimeInterval = 1800, processPool: Int = 4,
         abortGrace: TimeInterval = 5, launchTimeout: TimeInterval = 300,
         turnSilenceTTL: TimeInterval = 7200, stallWindow: TimeInterval = ClaudeProcess.stallWindow,
-        agentFollowInterval: TimeInterval = 4, ompSessionsRoot: String? = nil
+        agentFollowInterval: TimeInterval = 4, ompSessionsRoot: String? = nil,
+        uploads: UploadShelf? = nil
     ) {
+        self.uploads = uploads
         self.autoResumeDefault = autoResumeDefault
         self.agentFollowInterval = agentFollowInterval
         self.ompSessionsRoot =
@@ -2255,30 +2259,48 @@ actor SessionStore {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var stored: [StoredAttachment] = []
         for attachment in attachments {
-            guard let data = Data(base64Encoded: attachment.dataBase64), !data.isEmpty else {
-                continue
-            }
             let name = "\(UUID().uuidString.prefix(8))-\(Self.attachmentName(attachment))"
             let url = dir.appendingPathComponent(name)
-            guard (try? data.write(to: url)) != nil else { continue }
+            guard let size = keep(attachment, at: url) else { continue }
             stored.append(
                 StoredAttachment(
                     file: FileRef(
                         path: url.path, mime: attachment.mime,
                         filename: attachment.filename ?? name,
                         url: "/attachments/\(session)/\(name)"),
-                    size: data.count))
+                    size: size))
         }
         let waiting = Set((sharedQueues[sessionID] ?? []).flatMap { $0.files.map(\.path) })
         Self.pruneAttachments(in: dir, keeping: waiting.union(stored.map(\.file.path)))
         return stored
     }
 
+    /// Puts one attachment at `url`, out of the message or off the shelf it was sent to, and says how
+    /// many bytes it holds.
+    private func keep(_ attachment: SendAttachment, at url: URL) -> Int? {
+        if let upload = attachment.upload {
+            return uploads?.take(upload, to: url, words: attachment.words)?.size
+        }
+        guard let data = Data(base64Encoded: attachment.dataBase64), !data.isEmpty,
+            (try? data.write(to: url)) != nil
+        else { return nil }
+        return data.count
+    }
+
+    /// The large files of every conversation, and the ones among them a queued message still waits
+    /// to send, which nothing may take away.
+    func pruneSentClips(now: Date = Date()) {
+        let root = storeURL.deletingLastPathComponent().appendingPathComponent("attachments", isDirectory: true)
+        let waiting = Set(sharedQueues.values.flatMap { $0.flatMap { $0.files.map(\.path) } })
+        Task.detached(priority: .background) { SentClipKeep(root: root).prune(now: now, keeping: waiting) }
+    }
+
     /// The prompt the CLI is handed: the words, then where each attached file is so the Read tool
-    /// can open it.
+    /// can open it. A video comes as the pictures it was read into.
     private static func prompt(_ text: String, files: [FileRef]) -> String {
         guard !files.isEmpty else { return text }
         let references = files.map { file -> String in
+            if UploadShelf.isVideo(file.mime, name: file.path) { return ClipReading.attached(file.path).note }
             let kind = file.mime.hasPrefix("image/") ? "image" : "file"
             return "Attached \(kind) (use the Read tool to view it): \(file.path)"
         }
@@ -2311,6 +2333,7 @@ actor SessionStore {
     private static let extensionForMime: [String: String] = [
         "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic", "image/gif": "gif",
         "image/webp": "webp", "application/pdf": "pdf", "text/plain": "txt",
+        "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm",
     ]
 
     static func safeFileComponent(_ raw: String) -> String {
@@ -2324,9 +2347,10 @@ actor SessionStore {
     /// cap are deleted (they were only needed for the turn that referenced them).
     private static func pruneAttachments(in dir: URL, cap: Int = 32, keeping: Set<String> = []) {
         guard
-            let files = try? FileManager.default.contentsOfDirectory(
+            let everything = try? FileManager.default.contentsOfDirectory(
                 at: dir, includingPropertiesForKeys: [.contentModificationDateKey])
         else { return }
+        let files = everything.filter { !ClipReading.isFolder($0) }
         guard files.count > cap else { return }
         let dated = files.map { url in
             (url, (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
@@ -2334,7 +2358,7 @@ actor SessionStore {
         }
         let expendable = dated.filter { !keeping.contains($0.0.path) }
         for (url, _) in expendable.sorted(by: { $0.1 < $1.1 }).prefix(files.count - cap) {
-            try? FileManager.default.removeItem(at: url)
+            SentClipKeep.remove(url)
         }
     }
 
@@ -3823,7 +3847,7 @@ actor SessionStore {
     }
 
     private func removeFiles(of held: HeldQueueItem) {
-        for file in held.files { try? FileManager.default.removeItem(atPath: file.path) }
+        for file in held.files { SentClipKeep.remove(URL(fileURLWithPath: file.path)) }
     }
 
     /// Takes the first item off the queue, if the queue has one.
@@ -3896,6 +3920,12 @@ actor SessionStore {
         publishQueue(id)
         drainQueueIfIdle(id)
         return .accepted(started: false, snapshot: queueSnapshot(id))
+    }
+
+    /// Whether an item was already taken in under this id, in the queue or in a turn since.
+    func knowsQueued(_ id: String, itemID: String) -> Bool {
+        (sharedQueues[id] ?? []).contains { $0.item.id == itemID }
+            || startedQueueIDs[id]?.contains(itemID) == true
     }
 
     /// Changes a queued item's words, model or effort. An item that has started, or is gone, can

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.95.0 — 2026-12-27
+
+- **An agent can be shown a video.** An app could send pictures and small files inside a message, 8 MB at most, and a video not at all. A file of up to 4 GB now goes ahead of the message in pieces (`/uploads`) while the person is still writing it, goes on where it stopped when the network comes back, and the message only names it. `/status` says `uploads: 1`.
+- **Claude and the other agents read pictures, not film, so the server reads the film for them.** The message carries sheets of the video's frames with the time over each, taken where the picture changes, so an error that stood for half a second is among them although a clock ticks beside it, the same frames at full size, and the words said in it when the app heard them. Half a minute of 4K at 60 frames a second takes about five seconds on a machine with nothing else to do. For a closer look the agent runs `tailscode-server clip <video> [from] [to]`, which the message tells it about. Frames are read with ffmpeg on Linux and with what macOS brings on a Mac.
+- What people send is kept with its chat and goes with it: videos and other large files for thirty days after they were last looked at and 40 GB in all, the oldest first, and an upload no message named for a day.
+
 ## 1.94.1 — 2026-12-27
 
 - **The note to the agent is little more than a third of what it was.** The server adds a few lines to the system prompt of every chat, to tell the agent where its replies are read, and they had grown to about 274 tokens that went with every request. They are about 101 now. What is left is what an agent cannot know by itself and gets wrong without: that you may not be at the computer, that Mermaid, LaTeX and HTML are not drawn, that a file's path shows the picture, video or sound, and that text you will send elsewhere goes in one block you can copy.

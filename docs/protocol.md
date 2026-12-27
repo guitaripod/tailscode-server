@@ -76,6 +76,10 @@ identity when the gate is on — see Security.
 | GET | `/files` | `?path=` | `[FileNode]` — directory listing for the project picker |
 | GET | `/files/content` | `?path=` | `{path, content}` |
 | GET | `/files/raw` | `?path=`, `?tool=`, `?session=` | the file's bytes with its MIME type — what an image part points at; a deleted file falls back to the copy that session's transcript kept for that tool call |
+| POST | `/uploads` | `{name, mime, size}` | begins a file too large to ride inside a message: `{id, size, chunk, missing}`, `chunk` the bytes in each piece and `missing` the numbers of those still to come. `507` with `reason: "no_room"` when the disk cannot hold it |
+| PUT | `/uploads/:id/:chunk` | the bytes of one piece | `{left}`, how many are still missing; pieces may come in any order and several at once, and the same one twice changes nothing |
+| GET | `/uploads/:id` | — | the same as `POST /uploads` answered, for a client that lost its connection |
+| DELETE | `/uploads/:id` | — | `{"ok": true}` |
 | GET | `/attachments/:session/:name` | — | the bytes a prompt carried, served back with its MIME type |
 | POST | `/sessions/:id/live-activity` | `LiveActivityRegistration` | registers an ActivityKit push token for this session; `inFront: true` says the app is on screen, where iOS shows no card, so work moving on is pushed every five minutes instead of every 30 seconds until it registers again without it |
 | POST | `/push/device` | `{token, environment, rules?}` | `{"ok": true, "delivers": bool}` — registers a device token for turn-end pushes; `rules` is what this phone wants to hear (`finish`: `settled`, `everyTurn`, `failures` or `never`; `minimumWork`, `needsYou`, `muted`; `quietAtDesk` and `awayAfter` hold its pushes while its person is at a desk), applied per device, and a phone that registered before the rules existed gets `settled`; `delivers` says whether this bridge actually holds an APNs key, so a client can tell a real push from one an older bridge only pretended to accept (requires an authenticated bridge — a password or the tailnet gate) |
@@ -253,6 +257,22 @@ An item is `{id, text, kind, model?, effort?, attachments, createdAt}`. `kind` i
 size}`; the bytes arrive once, with the enqueue, as `dataBase64` exactly as `POST
 /sessions/:id/message` takes them, and are kept under the session's attachments directory until the
 item starts or is cancelled.
+
+### Large files and videos
+
+`/status` says `uploads: 1` when the bridge takes them. A client opens an upload the moment a file is
+picked, sends its pieces while the person is still writing, and names it in the message as
+`{mime, filename, upload: <id>}` where `dataBase64` would be. An upload is used once and forgotten after
+a day; a message naming one that is gone or not complete is `410` with `reason: "upload_gone"`, and the
+client sends the file again.
+
+An agent reads pictures, not film. A video is read before the message goes to the agent, which the
+request waits for, a minute at most, and the prompt carries an `<attached-video>` block: where the file
+is, its length and size, sheets of its frames with the time over each, the same frames at full size, and
+the words said in it when the client sent them (`words: [{at, text}]`, heard on the
+device). For a closer look the agent runs the command the block names, `tailscode-server clip <video>
+[from] [to]`: one time gives that frame at full size, two give the stretch between them. Frames are read
+with ffmpeg on Linux and with AVFoundation on a Mac.
 
 - **Not in the transcript until it starts.** A queued item has no user message. The message is
   written and broadcast when the item starts, as a normal send does.

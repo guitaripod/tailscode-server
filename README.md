@@ -23,6 +23,10 @@ are. The settings keep their `BRIDGE_` names, and "the bridge" in these pages is
   from any client where it left off.
 - **Live turns.** Token-by-token text, reasoning, tool calls, subagents with their own
   transcripts, compactions as a seam, the pictures an agent looked at.
+- **Videos, for agents that only read pictures.** An app sends a clip of up to 4 GB while you are
+  still writing, and the agent gets sheets of its frames with the time over each, the same frames at
+  full size and the words said in it, and can ask for any other moment. Reading
+  frames takes ffmpeg on Linux; a Mac needs nothing.
 - **One turn at a time, one shared queue.** A phone and a desktop can drive one chat; messages
   sent meanwhile wait on the server, where every client can edit or cancel them.
 - **Work that outlives the app.** Schedules the machine asks itself, a wait a backgrounded phone

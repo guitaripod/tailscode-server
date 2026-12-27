@@ -303,6 +303,10 @@ struct BridgeStatus: Encodable {
     /// Protocol version of `/setup`: this machine says what it would take to make pictures on it, and
     /// does it when asked.
     var setup = 1
+    /// Protocol version of `/uploads`: a video, or any file too large for a message, is sent ahead of
+    /// it in chunks and only named by it (`SendAttachment.upload`), and an agent is handed a video as
+    /// pictures of its frames.
+    var uploads = 1
     /// Whether Claude Code is on this machine. Where it is not, `model` names what the first
     /// ready agent runs, and a client offers none of Claude's models and asks for no sign-in.
     /// A bridge that does not say is one that takes Claude Code to be there.
@@ -330,7 +334,7 @@ func registerRoutes(
     watcher: TranscriptWatcher, updater: UpdateService, auth: AuthService,
     permissions: MachinePermissionService, hub: Hub,
     observer: ObserverLoop, defaults: MachineDefaults, hasAuth: Bool, projectsDir: String,
-    tickets: FileTickets, answers: AnswerLedger = AnswerLedger(), edits: EditLedger? = nil, conversations: AgentConversations? = nil,
+    tickets: FileTickets, uploads: UploadShelf? = nil, answers: AnswerLedger = AnswerLedger(), edits: EditLedger? = nil, conversations: AgentConversations? = nil,
     agents: AgentService, waitMax: TimeInterval = 10800,
     peerCards: (@Sendable (String) async -> [SubagentSummary])? = nil,
     peerSteps: (@Sendable (String, String) async -> [Message]?)? = nil
@@ -1028,6 +1032,7 @@ func registerRoutes(
                     ["error": "cannot convert", "reason": "\(error)"], status: .unprocessableContent)
             }
         }
+        SentClipKeep.touch(path)
         let ticket = await tickets.issue(path: path)
         return jsonResponse(
             FileTicketAnswer(
@@ -1090,17 +1095,19 @@ func registerRoutes(
         return jsonResponse(detail)
     }
 
-    router.get("attachments/:session/:name") { _, context in
+    router.get("attachments/:session/:name") { request, context in
         let session = context.parameters.get("session") ?? ""
         let name = context.parameters.get("name") ?? ""
         guard let url = store.attachmentURL(session: session, name: name),
-            let size = FileBrowsing.readableSize(url.path)
+            let size = FileBrowsing.readableSize(url.path, cap: Int.max)
         else {
             return jsonResponse(["error": "not found"], status: .notFound)
         }
+        SentClipKeep.touch(url.path)
         return fileResponse(
             path: url.path, size: size, mime: mimeType(forExtension: url.pathExtension),
-            cacheControl: "private, max-age=31536000, immutable")
+            cacheControl: "private, max-age=31536000, immutable",
+            range: ByteRange.parse(request.headers[.range], size: size))
     }
 
     router.post("sessions/:id/live-activity") { request, context in
@@ -1500,11 +1507,26 @@ func registerRoutes(
         return jsonResponse(session)
     }
 
+    /// Holds a message until the files it names can be read by an agent, and answers for it when one
+    /// of them is no longer here.
+    @Sendable func refusedUpload(_ attachments: [SendAttachment]?) async -> Response? {
+        for upload in (attachments ?? []).compactMap(\.upload) {
+            do {
+                guard let uploads else { throw UploadShelf.Refusal.unknown }
+                try await uploads.settled(upload)
+            } catch {
+                return UploadRefused.response(error)
+            }
+        }
+        return nil
+    }
+
     router.post("sessions/:id/message") { request, context in
         let id = context.parameters.get("id") ?? ""
         guard var body = try? await decodeBody(SendRequest.self, request, limit: 32 << 20) else {
             return jsonResponse(["error": "bad request"], status: .badRequest)
         }
+        if let refused = await refusedUpload(body.attachments) { return refused }
         await adoptIfNeeded(id)
         _ = await store.open(id)
         body.model = await store.agentModel(body.model, in: id)
@@ -1557,6 +1579,9 @@ func registerRoutes(
         let id = context.parameters.get("id") ?? ""
         guard var body = try? await decodeBody(EnqueueRequest.self, request, limit: 32 << 20) else {
             return jsonResponse(["error": "bad request"], status: .badRequest)
+        }
+        if await !store.knowsQueued(id, itemID: body.id), let refused = await refusedUpload(body.attachments) {
+            return refused
         }
         await adoptIfNeeded(id)
         body.model = await store.agentModel(body.model, in: id)

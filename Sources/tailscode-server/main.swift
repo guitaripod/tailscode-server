@@ -68,6 +68,13 @@ if PairingCommand.isRequest(CommandLine.arguments) {
     exit(outcome.status)
 }
 
+if ClipCommand.isRequest(CommandLine.arguments) {
+    let outcome = ClipCommand.run(arguments: CommandLine.arguments)
+    FileHandle.standardOutput.write(Data(outcome.stdout.utf8))
+    FileHandle.standardError.write(Data(outcome.stderr.utf8))
+    exit(outcome.status)
+}
+
 if InstallMoveCommand.isRequest(CommandLine.arguments) {
     exit(await InstallMoveCommand.run(home: FileManager.default.homeDirectoryForCurrentUser.path))
 }
@@ -157,6 +164,8 @@ let apnsClient: APNSClient? = {
 }()
 
 let desks = DeskRegistry()
+let uploadShelf = UploadShelf(
+    root: storeURL.deletingLastPathComponent().appendingPathComponent("uploads", isDirectory: true))
 let store = SessionStore(
     runner: ClaudeRunner(
         claude: claude, workdir: workdir, permissionMode: permissionMode,
@@ -181,7 +190,8 @@ let store = SessionStore(
     processPool: Int(env("BRIDGE_PROCESS_POOL", "4")) ?? 4,
     launchTimeout: Double(env("BRIDGE_LAUNCH_TIMEOUT", "300")) ?? 300,
     turnSilenceTTL: Double(env("BRIDGE_TURN_SILENCE_TTL", "7200")) ?? 7200,
-    stallWindow: Double(env("BRIDGE_STALL_WINDOW", "600")) ?? 600)
+    stallWindow: Double(env("BRIDGE_STALL_WINDOW", "600")) ?? 600,
+    uploads: uploadShelf)
 await store.startReaper()
 Task.detached {
     while true {
@@ -372,7 +382,7 @@ Task { await editLedger.warm() }
 registerRoutes(
     router, store: store, index: index, watcher: watcher, updater: updater, auth: auth,
     permissions: permissions, hub: hub, observer: observer, defaults: machineDefaults, hasAuth: !password.isEmpty || tailnetGate != nil,
-    projectsDir: projectsDir, tickets: fileTickets, answers: answers, edits: editLedger,
+    projectsDir: projectsDir, tickets: fileTickets, uploads: uploadShelf, answers: answers, edits: editLedger,
     conversations: agentConversations, agents: agentService,
     waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800,
     peerCards: { session in await peerDesk.cards(session) },
@@ -407,6 +417,8 @@ let pictures = PictureSetup(
     tailscale: tailscaleCLI, finished: { await store.devicePusher.pushPicturesReady($0) })
 await pictures.resume()
 registerSetupRoutes(router, pictures: pictures)
+registerUploadRoutes(router, uploads: uploadShelf)
+startUploadSweep(uploadShelf, store: store)
 registerRenderRoutes(router, waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800)
 
 let app = Application(
