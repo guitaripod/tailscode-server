@@ -65,37 +65,37 @@ struct ClaudeRunner: Sendable {
     }
 }
 
-/// One-shot exit signal: resumes whoever is awaiting the child, whether the
-/// termination handler fires before or after the wait begins, and lets a
-/// cancelled wait fall through instead of stranding the task.
+/// One-shot exit signal: resumes everyone awaiting the child, whether the termination handler
+/// fires before or after a wait begins. A cancelled wait lets go of its own place and of nothing
+/// else: it used to mark the child as gone, so a process that outlived its grace was never killed,
+/// and a second wait took the first one's place and stranded it.
 final class ExitLatch: @unchecked Sendable {
     private let lock = NSLock()
-    private var continuation: CheckedContinuation<Void, Never>?
+    private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var signalled = false
 
     func signal() {
-        lock.lock()
-        signalled = true
-        let waiter = continuation
-        continuation = nil
-        lock.unlock()
-        waiter?.resume()
+        let waiting = lock.withLock {
+            signalled = true
+            defer { waiters = [:] }
+            return Array(waiters.values)
+        }
+        for waiter in waiting { waiter.resume() }
     }
 
     func wait() async {
+        let place = UUID()
         await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                lock.lock()
-                if signalled {
-                    lock.unlock()
-                    continuation.resume()
-                    return
+                let over = lock.withLock {
+                    guard !signalled, !Task.isCancelled else { return true }
+                    waiters[place] = continuation
+                    return false
                 }
-                self.continuation = continuation
-                lock.unlock()
+                if over { continuation.resume() }
             }
         } onCancel: {
-            signal()
+            lock.withLock { waiters.removeValue(forKey: place) }?.resume()
         }
     }
 }
