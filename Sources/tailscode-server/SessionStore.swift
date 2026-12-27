@@ -4949,7 +4949,7 @@ actor SessionStore {
     private static func loadStored(from url: URL) -> (sessions: [Session], filed: Set<String>) {
         guard let index = StoreWriter.loadIndex(from: url) else { return ([], []) }
         let sessions = index.sessions.map { entry in
-            var session = entry
+            var session = Titler.withoutLabels(entry)
             if !index.filed.contains(entry.id) { session.messages = healed(entry.messages) }
             return session
         }

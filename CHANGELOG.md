@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.96.1 — 2026-12-27
+
+- **A chat's name no longer starts with "Title:" or "Tailscode Titler:".** The small model that names a chat was also shown the folder it ran in, called `titler`, and your whole CLAUDE.md, and wrote pieces of them into the name. It is now shown the conversation and nothing else, and a label it still puts in front is taken off.
+- Names already stored with such a label lose it when the server starts. One you gave yourself is left alone.
+- Naming a chat costs far less: on a machine with a long CLAUDE.md and several MCP servers, a call went from about 38,000 tokens to about 1,000.
+
 ## 1.96.0 — 2026-12-27
 
 - **A chat can be told about another one.** Name one of your chats in a message and the agent you are writing to can read it and ask it something, on this machine or on another of yours. Until now you copied a session ID and the agent went looking through this server's files for it, and for a chat on another machine there was nothing it could do.
