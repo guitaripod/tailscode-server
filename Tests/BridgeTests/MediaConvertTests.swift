@@ -55,9 +55,6 @@ struct MediaConvertTests {
             clientNote: true)
         let flag = arguments.firstIndex(of: "--append-system-prompt")
         #expect(flag.map { arguments[$0 + 1] } == ClientNote.mediaText)
-        #expect(ClientNote.mediaText.contains("write its absolute path"))
-        #expect(!ClientNote.mediaText.contains("\n"))
-        #expect(ClientNote.mediaText.count < 1_000)
         #expect(ClientNote.arguments(enabled: true).last == ClientNote.text)
     }
 

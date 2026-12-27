@@ -95,6 +95,5 @@ struct FileTicketsTests {
     @Test("the client note tells the agent how to show a video or a song")
     func noteNamesPlayers() {
         #expect(ClientNote.text.contains("absolute path"))
-        #expect(ClientNote.text.count < 1_000)
     }
 }

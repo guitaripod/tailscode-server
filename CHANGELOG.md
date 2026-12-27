@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.94.1 — 2026-12-27
+
+- **The note to the agent is little more than a third of what it was.** The server adds a few lines to the system prompt of every chat, to tell the agent where its replies are read, and they had grown to about 274 tokens that went with every request. They are about 101 now. What is left is what an agent cannot know by itself and gets wrong without: that you may not be at the computer, that Mermaid, LaTeX and HTML are not drawn, that a file's path shows the picture, video or sound, and that text you will send elsewhere goes in one block you can copy.
+- The note no longer asks the agent to lead with the outcome. How an answer is written is yours to choose, in your own CLAUDE.md or in the app. It reaches new chats; one already begun keeps the old note until it is compacted, and `BRIDGE_CLIENT_NOTE=0` still leaves it off.
+
 ## 1.94.0 — 2026-12-27
 
 - **Stop means stopped.** Stopping a turn freed Claude Code to take up whatever was waiting behind it, a message from another session or the report of a finished command, and the chat went straight back to work a moment after it was stopped. A turn Claude starts by itself within ten seconds of a stop is stopped too, before it says anything, and no app shows it. What was waiting stays in the transcript, where the next turn reads it, and anything a person sends runs at once.

@@ -37,18 +37,26 @@ struct ClientNoteTests {
         #expect(arguments.contains("--settings"))
     }
 
-    @Test func isOneFixedLineSoItStaysCached() {
-        #expect(!ClientNote.text.contains("\n"))
-        #expect(ClientNote.text.hasPrefix("This session is driven from Tailscode"))
-        #expect(ClientNote.text.hasSuffix("so lead with the outcome."))
-        #expect(ClientNote.text.count < 1_000)
-    }
-
-    @Test func everyVariantAsksForADraftItCanCopy() {
+    /// Every person pays for the note on every request, so it has a ceiling a new sentence hits.
+    @Test func everyVariantIsOneShortFixedLine() {
         for note in [ClientNote.text, ClientNote.mediaText, ClientNote.agentText] {
             #expect(!note.contains("\n"))
-            #expect(note.contains("is one fenced block of plain text: no quote marks"))
-            #expect(note.hasSuffix("so lead with the outcome."))
+            #expect(note.count < 400)
         }
+        #expect(ClientNote.mediaText.count < 300)
+    }
+
+    @Test func everyVariantSaysWhereItIsReadAndAsksForADraftItCanCopy() {
+        for note in [ClientNote.text, ClientNote.mediaText, ClientNote.agentText] {
+            #expect(note.hasPrefix("The user reads this in Tailscode, an app on a device that may not be this machine."))
+            #expect(note.contains("not Mermaid, LaTeX or HTML."))
+            #expect(note.hasSuffix("anything they will send elsewhere, like an email, as one fenced block of plain text."))
+        }
+    }
+
+    @Test func saysHowToShowAFileOnlyWhereTheAppCan() {
+        #expect(ClientNote.mediaText.contains("Write a picture, video or audio file's bare absolute path to show it"))
+        #expect(ClientNote.text.contains("open it with your Read tool"))
+        #expect(!ClientNote.agentText.contains("path"))
     }
 }
