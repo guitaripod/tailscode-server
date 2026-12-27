@@ -229,6 +229,8 @@ actor SessionStore {
     private var agentService: AgentService?
     /// One agent process per conversation with an agent, kept between turns like Claude's.
     private var agentConnections: [String: AcpConnection] = [:]
+    /// The kinds of peer each agent's session was opened with tools for.
+    private var agentOffers: [String: Set<PeersMCP.Offer>] = [:]
     private var agentSessionFacts: [String: AcpSessionFacts] = [:]
     private var agentTranslators: [String: AcpTranslator] = [:]
     /// The model and level each agent connection was last set to, so a turn changes them only
@@ -1896,6 +1898,7 @@ actor SessionStore {
     private func settle(_ id: String, now: Date) {
         guard let (done, ending) = work.settle(id, working: isWorking(id), now: now) else { return }
         settleChecks[id] = nil
+        if ending.notice.kind == .done, answeredAnotherChat(id) { return }
         toCard {
             await $0.workSettled(sessionID: id, failed: done.failed, length: done.length, now: now)
         }
@@ -2477,7 +2480,9 @@ actor SessionStore {
     /// it carries nothing it does not use.
     private func peerToolLaunch(_ id: String) async -> PeersMCP.Launch? {
         guard let peers = sessions.peek(id)?.peers, !peers.isEmpty, let peerTools else { return nil }
-        return await peerTools(id)
+        var launch = await peerTools(id)
+        launch?.offers = PeersMCP.Offer.of(peers)
+        return launch
     }
 
     /// The prompt with the peer results no turn has been handed yet set before it, for a
@@ -2496,23 +2501,17 @@ actor SessionStore {
     }
 
     /// Keeps the peers a message names on the conversation and writes the roster after the
-    /// person's words. An agent conversation that had no peers until now is opened again on its
-    /// next turn, because an agent takes its tool servers only when a session is opened.
+    /// person's words. A conversation is never on its own roster.
     private func adoptPeers(_ id: String, _ peers: [PeerEntry], text: String) -> String {
         guard let session = sessions.peek(id) else { return text }
         let before = session.peers ?? []
-        let roster = PeerRoster.merged(before, with: peers)
+        let roster = PeerRoster.merged(before, with: peers.filter { $0.chat?.sessionID != id })
+        guard !roster.isEmpty else { return text }
         sessions.edit(id) { $0.peers = roster }
         persist()
-        if before.isEmpty, let connection = agentConnections[id] {
-            agentConnections[id] = nil
-            Task { await connection.close() }
-        }
         var folders: [String: String] = [:]
-        if let directory = session.directory {
-            for entry in PeerRoster.expanded(roster) where entry.server.address == nil {
-                folders[entry.handle] = directory
-            }
+        for entry in PeerRoster.expanded(roster) where entry.server.address == nil {
+            folders[entry.handle] = entry.chat.map { sessions.peek($0.sessionID)?.directory } ?? session.directory
         }
         let block = PeerRoster.block(
             lead: PeerDesk.modelWords(session.model), machine: peerMachine, entries: roster, folders: folders)
@@ -2796,6 +2795,7 @@ actor SessionStore {
         let prompt = turn.prompt
         var running: AcpConnection?
         do {
+            if question == nil { lacksPeerTools(id) }
             let connection = try await agentConnection(for: id, agent: agent)
             running = connection
             guard var facts = agentSessionFacts[id] else { throw AcpFailure.notRunning }
@@ -2968,6 +2968,17 @@ actor SessionStore {
         "\(name) is signed out on this machine. Sign in to it from the machine's Agents list, then send this again."
     }
 
+    /// Lets go of an agent whose session was opened before the conversation named the kind of peer
+    /// it names now, between turns, so the next one opens it again with the tools for them.
+    private func lacksPeerTools(_ id: String) {
+        guard let connection = agentConnections[id],
+            agentOffers[id] ?? [] != PeersMCP.Offer.of(sessions.peek(id)?.peers ?? [])
+        else { return }
+        agentConnections[id] = nil
+        agentSessionFacts[id] = nil
+        Task { await connection.close() }
+    }
+
     /// The conversation's agent process, started and greeted, with its session open: picked back
     /// up when the agent can, otherwise begun again and handed a brief of what came before.
     private func agentConnection(for id: String, agent: String) async throws -> AcpConnection {
@@ -3008,6 +3019,7 @@ actor SessionStore {
                 await self?.agentWithdrew(id, connection, ask)
             })
         agentConnections[id] = connection
+        agentOffers[id] = PeersMCP.Offer.of(sessions.peek(id)?.peers ?? [])
         agentChoices[id] = nil
         do {
             agentSessionFacts[id] = try await openAgentSession(
@@ -4150,12 +4162,21 @@ actor SessionStore {
             await $0.endTurn(
                 sessionID: id, toolCount: toolCount, ending: ending, title: title, now: now)
         }
+        if notice.kind == .done, answeredAnotherChat(id) { return }
         Task {
             let goal = await index?.goal(for: claudeID)
             await devicePusher.pushTurnEnd(
                 sessionID: id, title: title, toolCount: toolCount, failed: wasFailed,
                 duration: turnDuration, goal: goal, notice: notice, occasion: .turnClosed)
         }
+    }
+
+    /// Whether the conversation's latest turn answered another chat rather than the person, who
+    /// hears of it from the chat that asked. A question to them, or a failure, is still said.
+    private func answeredAnotherChat(_ id: String) -> Bool {
+        guard let asked = sessions.peek(id)?.messages.last(where: { $0.role == .user && $0.notice == nil })
+        else { return false }
+        return PeerChatAsk.isFromAnotherChat(Self.plainText(asked))
     }
 
     /// Files a closed turn under the stretch of work it belongs to. A turn that stopped to ask

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.96.0 — 2026-12-27
+
+- **A chat can be told about another one.** Name one of your chats in a message and the agent you are writing to can read it and ask it something, on this machine or on another of yours. Until now you copied a session ID and the agent went looking through this server's files for it, and for a chat on another machine there was nothing it could do.
+- The agent gets two tools. `chat_read` gives what was said in the chat and which files it made or changed, and disturbs nobody. `chat_ask` puts a question to that chat's own agent: it appears there under the name of the chat that asked, waits behind whatever is running or queued, and the answer comes back by itself, so nobody sits waiting for it.
+- **Only what you name is opened.** A chat on another machine is reached with a pass that lists the chats you put in that message and lasts a day; every other chat there stays shut. An agent cannot set off a chat you stopped with messages waiting, cannot answer in your place where a chat waits for you, and two chats cannot ask each other in circles.
+- Claude Code has the tools for peers and chats in front of it from the first turn, in a conversation that names one. It used to go looking for them first, and now and then put its first question with the wrong arguments.
+- `/status` says `"peers": 2` where a chat can be linked, which is how the apps know to offer it.
+- A chat whose title holds `<` or `>` no longer breaks the line that says who asked a peer to work.
+
 ## 1.95.0 — 2026-12-27
 
 - **An agent can be shown a video.** An app could send pictures and small files inside a message, 8 MB at most, and a video not at all. A file of up to 4 GB now goes ahead of the message in pieces (`/uploads`) while the person is still writing it, goes on where it stopped when the network comes back, and the message only names it. `/status` says `uploads: 1`.

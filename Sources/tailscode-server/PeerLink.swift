@@ -28,6 +28,8 @@ protocol PeerLink: Sendable {
     func patch(_ id: String) async -> Result<String, PeerLinkFailure>
     func transcript(_ id: String, from: Int) async -> Result<String, PeerLinkFailure>
     func messages(_ id: String) async -> Result<[Message], PeerLinkFailure>
+    /// A page of a conversation on that machine, the newest or the one before message `before`.
+    func chat(_ id: String, before: Int?) async -> Result<String, PeerLinkFailure>
 }
 
 struct LocalPeerLink: PeerLink {
@@ -68,6 +70,15 @@ struct LocalPeerLink: PeerLink {
             return .failure(.refused("This machine no longer has that run."))
         }
         return .success(messages)
+    }
+}
+
+extension LocalPeerLink {
+    func chat(_ id: String, before: Int?) async -> Result<String, PeerLinkFailure> {
+        guard let page = await host.chatPage(id, before: before) else {
+            return .failure(.refused("That chat is not on this machine any more."))
+        }
+        return .success(page)
     }
 }
 
@@ -153,6 +164,14 @@ struct RemotePeerLink: PeerLink {
                 return .failure(.refused("\(machine) answered with something that is not a conversation."))
             }
             return .success(messages)
+        }
+    }
+
+    func chat(_ id: String, before: Int?) async -> Result<String, PeerLinkFailure> {
+        let name = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_"))) ?? id
+        let page = before.map { "?before=\($0)" } ?? ""
+        return await request("GET", "/peers/chats/\(name)\(page)", timeout: 60).map {
+            String(decoding: $0, as: UTF8.self)
         }
     }
 }

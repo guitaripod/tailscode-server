@@ -258,6 +258,24 @@ size}`; the bytes arrive once, with the enqueue, as `dataBase64` exactly as `POS
 /sessions/:id/message` takes them, and are kept under the session's attachments directory until the
 item starts or is cancelled.
 
+### Chats that read and ask each other
+
+`/status` says `peers: 2` when a message may name another chat. The entry rides in `peers` beside the
+models, with `chat: {sessionID, title}`, `role: "ask"` and the model the chat runs on; the agent that
+gets the message is given two tools, `chat_read` and `chat_ask`, and reads which chats it may name in the
+`<peers>` block after the person's words.
+
+A question becomes a message in the chat it is put to, in that chat's own line, under a
+`<peer-task … kind="chat" session="<asking chat>">` header. It is followed as a run, which
+`GET /sessions/:id/subagents` carries as `peer` with `chat` and `question`; `waitingForTurn` is the state
+of one that stands behind what that chat is doing. The answer goes back to the chat that asked, and wakes
+it when nobody there is waiting for it.
+
+A chat on another machine is reached with a grant from that machine: the client asks it with
+`POST /peers/grant {leadSession, leadMachine, chats: [<session>]}` and puts the answer in the entry's
+`grant`. It opens `GET /peers/chats/:id?before=` and `POST /peers/runs` with `chat`, for the chats it
+names and for a day. A grant is never logged.
+
 ### Large files and videos
 
 `/status` says `uploads: 1` when the bridge takes them. A client opens an upload the moment a file is

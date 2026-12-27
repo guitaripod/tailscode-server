@@ -13,18 +13,36 @@ enum PeersMCP {
 
     static func isRequest(_ arguments: [String]) -> Bool { arguments.dropFirst().first == word }
 
+    /// A kind of thing a conversation can name with @, and so a kind of tool its agent gets.
+    enum Offer: String, Sendable, CaseIterable {
+        case peers
+        case chats
+
+        static func of(_ roster: [PeerEntry]) -> Set<Offer> {
+            Set(roster.map { $0.chat == nil ? .peers : .chats })
+        }
+    }
+
     struct Launch: Sendable, Equatable {
         var executable: String
         var bridge: String
         var session: String
         var token: String
+        /// What the conversation's roster holds, so an agent is handed no tool it has no use for.
+        var offers: Set<Offer> = [.peers]
 
-        var arguments: [String] { [word, "--bridge", bridge, "--session", session, "--token", token] }
+        /// The kinds are named only where there is more than models, which every earlier server served.
+        var arguments: [String] {
+            let base = [word, "--bridge", bridge, "--session", session, "--token", token]
+            guard offers != [.peers] else { return base }
+            return base + ["--offers", offers.map(\.rawValue).sorted().joined(separator: ",")]
+        }
 
-        /// Claude Code's `--mcp-config`.
+        /// Claude Code's `--mcp-config`. The tools stand in its prompt from the first turn: behind its
+        /// tool search it calls them by name from the roster's words and gets the arguments wrong once.
         var claudeConfig: String {
             let object: [String: Any] = [
-                "mcpServers": ["tailscode": ["type": "stdio", "command": executable, "args": arguments]]
+                "mcpServers": ["tailscode": ["type": "stdio", "command": executable, "args": arguments, "alwaysLoad": true]]
             ]
             let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
             return String(decoding: data, as: UTF8.self)
@@ -35,6 +53,41 @@ enum PeersMCP {
             ["name": "tailscode", "command": executable, "args": arguments, "env": [Any]()]
         }
     }
+
+    /// The tools an agent is handed for what its conversation names. Waiting for a run and stopping
+    /// one serve models and chats alike.
+    static func tools(for offers: Set<Offer>) -> [[String: Any]] {
+        let shared: Set<String> = ["peer_wait", "peer_stop"]
+        let runs = tools.filter { offers.contains(.peers) || shared.contains($0["name"] as? String ?? "") }
+        return (offers.contains(.chats) ? chatTools : []) + runs
+    }
+
+    private static var chatTools: [[String: Any]] { [
+        [
+            "name": "chat_read",
+            "description": "Read another of the person's chats that they named with @ in this conversation: what it is doing now, the files it made or changed, and what was said in it, newest thirty messages first. Read this before you ask the chat anything. It disturbs nobody.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "chat": ["type": "string", "description": "The chat's handle, such as pixie-marketing-film."],
+                    "before": ["type": "integer", "description": "Read the page above this message number."],
+                ],
+                "required": ["chat"],
+            ],
+        ],
+        [
+            "name": "chat_ask",
+            "description": "Ask the agent of a chat the person named with @ in this conversation, or have it do something with what it knows. The message appears in that chat and its agent answers there in its own turn, after whatever it is on now. The answer comes back to you as a notice, so you may end your turn, or wait for it with peer_wait. Say everything it needs: it does not see this conversation.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "chat": ["type": "string", "description": "The chat's handle, such as pixie-marketing-film."],
+                    "message": ["type": "string", "description": "What you ask of it, self-contained."],
+                ],
+                "required": ["chat", "message"],
+            ],
+        ],
+    ] }
 
     static var tools: [[String: Any]] { [
         [
@@ -114,6 +167,7 @@ enum PeersMCP {
         var bridge = "http://127.0.0.1:4098"
         var session = ""
         var token = ""
+        var offers: Set<Offer> = [.peers]
         var index = 2
         while index < arguments.count {
             let value = index + 1 < arguments.count ? arguments[index + 1] : ""
@@ -121,6 +175,7 @@ enum PeersMCP {
             case "--bridge": bridge = value
             case "--session": session = value
             case "--token": token = value
+            case "--offers": offers = Set(value.split(separator: ",").compactMap { Offer(rawValue: String($0)) })
             default: break
             }
             index += 2
@@ -143,7 +198,7 @@ enum PeersMCP {
             case "ping":
                 reply(id, result: [String: Any]())
             case "tools/list":
-                reply(id, result: ["tools": tools])
+                reply(id, result: ["tools": tools(for: offers)])
             case "tools/call":
                 let name = params["name"] as? String ?? ""
                 let arguments = params["arguments"] as? [String: Any] ?? [:]

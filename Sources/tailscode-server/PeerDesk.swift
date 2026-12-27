@@ -20,6 +20,11 @@ actor PeerDesk {
     static let idleLimit: TimeInterval = 3600
     static let patchLife: TimeInterval = 30 * 86_400
     static let wakeDelay: Duration = .seconds(20)
+    /// How long the last answer of a chat waits for its conversation before it wakes it: long
+    /// enough for a `peer_wait` to take it, short enough that two chats seem to talk.
+    static let answerDelay: Duration = .seconds(3)
+    /// How long a question may wait its turn behind what a chat is doing.
+    static let turnLimit: TimeInterval = 12 * 3600
     static let answerLimit = 16_000
 
     init(store: SessionStore, host: PeerHost, stateDirectory: URL, machine: String) {
@@ -116,9 +121,16 @@ actor PeerDesk {
                 applied: run.applied, checks: run.checks, checking: run.checking, spendUSD: report?.spendUSD,
                 ran: report?.ran, failure: run.failure ?? report?.failure,
                 refusal: run.state == .failed ? report?.refusal : nil, startedAt: run.startedAt,
-                settledAt: run.settledAt, awaySince: run.awaySince)
+                settledAt: run.settledAt, awaySince: run.awaySince, chat: run.chat,
+                question: run.chat == nil ? nil : Self.opening(run.task))
             return summary
         }
+    }
+
+    /// The first words of a question, for the card it is asked on.
+    static func opening(_ question: String) -> String {
+        let flat = question.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return flat.count > 240 ? String(flat.prefix(239)) + "…" : flat
     }
 
     static func headline(_ answer: String) -> String {
@@ -131,11 +143,17 @@ actor PeerDesk {
 
 
     private func link(for run: PeerRun, session: String) async -> PeerLink? {
-        guard let address = run.server.address else { return LocalPeerLink(host: host, store: store) }
-        let roster = await store.peerRoster(session)
-        let grant = roster.first { $0.server.address == address && $0.grant != nil }?.grant
-        guard let grant else { return nil }
-        return RemotePeerLink(address: address, grant: grant, machine: run.server.name)
+        await link(to: run.server, chat: run.chat, session: session)
+    }
+
+    /// The road to a server, with the grant that covers what is wanted there: a chat's own names
+    /// that chat, and no other does.
+    private func link(to server: PeerServer, chat: PeerChatRef?, session: String) async -> PeerLink? {
+        guard let address = server.address else { return LocalPeerLink(host: host, store: store) }
+        let held = await store.peerRoster(session).filter { $0.server.address == address && $0.grant != nil }
+        let fitting = held.first { $0.chat?.sessionID == chat?.sessionID }
+        guard let grant = (fitting ?? (chat == nil ? held.first : nil))?.grant else { return nil }
+        return RemotePeerLink(address: address, grant: grant, machine: server.name)
     }
 
 
@@ -207,6 +225,8 @@ actor PeerDesk {
     func call(_ session: String, tool: String, arguments: PeerArguments) async -> ToolAnswer {
         guard await store.record(session) != nil else { return ToolAnswer(text: "This conversation is gone.", isError: true) }
         switch tool {
+        case "chat_read": return await readChat(session, arguments)
+        case "chat_ask": return await askChat(session, arguments)
         case "peer_start": return await start(session, arguments)
         case "peer_wait": return await wait(session, arguments)
         case "peer_read": return await read(session, arguments)
@@ -232,6 +252,97 @@ actor PeerDesk {
         return runs.last { $0.handle == PeerRoster.handle(wanted) }
     }
 
+    /// The chat a tool call names, by its handle, its title or its id.
+    private func chat(_ raw: Any?, in roster: [PeerEntry]) -> (entry: PeerEntry, chat: PeerChatRef)? {
+        guard let text = raw as? String, !text.isEmpty else { return nil }
+        let bare = text.hasPrefix("@") ? String(text.dropFirst()) : text
+        let wanted = PeerRoster.handle(bare)
+        let chats = roster.compactMap { entry in entry.chat.map { (entry: entry, chat: $0) } }
+        return chats.first { $0.entry.handle == wanted }
+            ?? chats.first { $0.chat.sessionID.caseInsensitiveCompare(bare) == .orderedSame }
+            ?? chats.first { PeerRoster.handle($0.chat.title) == wanted }
+    }
+
+    private static func noSuchChat(_ roster: [PeerEntry]) -> ToolAnswer {
+        let names = roster.filter { $0.chat != nil }.map { "@" + $0.handle }.joined(separator: ", ")
+        return ToolAnswer(
+            text: names.isEmpty
+                ? "No chat is named in this conversation. The person names one with @ in a message."
+                : "Name a chat: \(names).",
+            isError: true)
+    }
+
+    private func readChat(_ session: String, _ arguments: PeerArguments) async -> ToolAnswer {
+        let roster = await store.peerRoster(session)
+        guard let (entry, chat) = chat(arguments["chat"], in: roster) else { return Self.noSuchChat(roster) }
+        guard let link = await link(to: entry.server, chat: chat, session: session) else {
+            return ToolAnswer(
+                text: "No leave to read that chat on \(entry.server.name). The person gives it by naming the chat again in a message.",
+                isError: true)
+        }
+        switch await link.chat(chat.sessionID, before: arguments["before"] as? Int) {
+        case .success(let page): return ToolAnswer(text: page, isError: false)
+        case .failure(let failure): return ToolAnswer(text: failure.words, isError: true)
+        }
+    }
+
+    /// Puts a question into a chat the person named, as a run that settles with the chat's answer.
+    private func askChat(_ session: String, _ arguments: PeerArguments) async -> ToolAnswer {
+        let roster = await store.peerRoster(session)
+        guard let (entry, chat) = chat(arguments["chat"], in: roster) else { return Self.noSuchChat(roster) }
+        guard let message = ((arguments["message"] ?? arguments["question"]) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !message.isEmpty
+        else { return ToolAnswer(text: "chat_ask takes chat and message.", isError: true) }
+        guard await !host.isAsking(chat.sessionID, chat: session) else {
+            return ToolAnswer(
+                text: "\"\(chat.title)\" asked this conversation and waits for its answer, so it cannot be asked back. Answer it with what you know, and say in your answer what you would need from it. chat_read still reads it.",
+                isError: true)
+        }
+        let live = (ledgers[session] ?? []).filter { !$0.state.isSettled }.count
+        guard live < PeerRoster.liveRunLimit else {
+            return ToolAnswer(
+                text: "At most \(PeerRoster.liveRunLimit) runs go at once; \(live) are going. Wait for some to settle.",
+                isError: true)
+        }
+        guard let lead = await store.record(session) else { return ToolAnswer(text: "This conversation is gone.", isError: true) }
+        let turn = await store.userTurnCount(session)
+        let count = (ledgers[session] ?? []).filter { $0.handle == entry.handle }.count
+        let id = "\(entry.handle)#\(count + 1)"
+        ledgers[session, default: []].append(
+            PeerRun(
+                id: id, handle: entry.handle, name: chat.title, role: .ask, model: entry.model, level: nil,
+                server: entry.server, local: nil, task: message, title: chat.title, turn: turn, startedAt: Date(),
+                state: .starting, delivered: false, chat: chat))
+        persist(session)
+        let request = PeerHostStart(
+            lead: .init(session: session, title: lead.title, model: Self.modelWords(lead.model), machine: machine),
+            handle: entry.handle, name: chat.title, model: entry.model, role: .ask, task: message, run: id,
+            chat: chat.sessionID)
+        _ = await begin(session, id, request)
+        guard let run = run(session, id) else { return ToolAnswer(text: "This conversation is gone.", isError: true) }
+        if run.state == .failed {
+            update(session, id) { $0.delivered = true }
+            return ToolAnswer(text: "\(id): \"\(chat.title)\" was not asked: \(run.failure ?? "it could not be reached.")", isError: true)
+        }
+        let place = entry.server.address == nil ? machine : entry.server.name
+        let said: String
+        switch run.state {
+        case .waitingForTurn: said = "\(id): \"\(chat.title)\" is working on something now. Your question waits its turn there."
+        case .waitingForMachine: said = "\(id): \(place) does not answer. The question goes when it is back, for up to ten minutes."
+        default: said = "\(id): \"\(chat.title)\" has your question."
+        }
+        return ToolAnswer(
+            text: said + " Its answer comes back to you as a notice; you may end your turn. peer_wait waits up to 50 seconds if you need it now.",
+            isError: false)
+    }
+
+    /// Whether a conversation has asked others and will be woken with what they say, so that its
+    /// turn having ended does not mean it has finished.
+    func expectsMore(_ session: String) -> Bool {
+        guard !stoppedByPerson.contains(session) else { return false }
+        return (ledgers[session] ?? []).contains { $0.checking == nil && (!$0.state.isSettled || !$0.delivered) }
+    }
+
     private func start(_ session: String, _ arguments: PeerArguments) async -> ToolAnswer {
         let asked: [[String: Any]]
         if let list = arguments["runs"] as? [[String: Any]] {
@@ -241,7 +352,7 @@ actor PeerDesk {
         } else {
             return ToolAnswer(text: "peer_start takes runs: a list of {peer, task}.", isError: true)
         }
-        let roster = await store.peerRoster(session)
+        let roster = await store.peerRoster(session).filter { $0.chat == nil }
         guard !roster.isEmpty else {
             return ToolAnswer(text: "No peers are named in this conversation. The person names them with @ in a message.", isError: true)
         }
@@ -465,7 +576,9 @@ actor PeerDesk {
                     if report.version != seen || report.state == .waitsForPerson {
                         seen = report.version
                         movedAt = Date()
-                    } else if Date().timeIntervalSince(movedAt) > Self.idleLimit {
+                    } else if Date().timeIntervalSince(movedAt)
+                        > (report.state == .waitingForTurn ? Self.turnLimit : Self.idleLimit)
+                    {
                         await self.stopIdle(session, id)
                         movedAt = Date()
                     }
@@ -492,8 +605,11 @@ actor PeerDesk {
     /// A run that has shown nothing new for an hour while nobody owed it an answer is stopped, and
     /// says why.
     private func stopIdle(_ session: String, _ id: String) async {
+        let waited = run(session, id)?.state == .waitingForTurn
         await stop(session, id)
-        update(session, id) { $0.failure = "Stopped after an hour with no progress." }
+        update(session, id) {
+            $0.failure = waited ? "It waited twelve hours for the chat to be free." : "Stopped after an hour with no progress."
+        }
     }
 
     private func take(_ session: String, _ id: String, _ report: PeerRunReport) {
@@ -523,7 +639,7 @@ actor PeerDesk {
         update(session, id) {
             $0.state = report.state
             $0.settledAt = report.settledAt ?? Date()
-            if report.state == .failed { $0.failure = report.failure }
+            if report.state == .failed || $0.chat != nil { $0.failure = report.failure ?? $0.failure }
         }
         if run.checking != nil {
             finishCheck(session, id)
@@ -602,14 +718,16 @@ actor PeerDesk {
         let report = run.report
         var lines: [String] = []
         let seconds = Int((run.settledAt ?? Date()).timeIntervalSince(run.startedAt))
-        var head = "@\(run.id) (\(run.role.rawValue), \(run.server.address == nil ? machine : run.server.name)): \(run.state.rawValue)"
+        let place = run.server.address == nil ? machine : run.server.name
+        var head = run.chat.map { "@\(run.id) (the chat \"\($0.title)\", \(place)): \(run.state.rawValue)" }
+            ?? "@\(run.id) (\(run.role.rawValue), \(place)): \(run.state.rawValue)"
         head += ", \(seconds / 60)m\(String(format: "%02d", seconds % 60))s"
         if run.local == true {
             head += ", local"
         } else if let spend = report?.spendUSD {
             head += String(format: ", about $%.2f", spend)
         }
-        if let ran = report?.ran, !ran.lowercased().contains(Self.modelWords(run.model).lowercased()) {
+        if run.chat == nil, let ran = report?.ran, !ran.lowercased().contains(Self.modelWords(run.model).lowercased()) {
             head += ", answered by \(ran)"
         }
         lines.append(head)
@@ -620,7 +738,8 @@ actor PeerDesk {
             lines.append("Now: \(step)")
         }
         if run.state.isSettled, let answer = report?.answer {
-            let cut = answer.count > Self.answerLimit ? String(answer.prefix(Self.answerLimit)) + "\n[cut; peer_read \(run.id) has the rest]" : answer
+            let rest = run.chat == nil ? "peer_read \(run.id)" : "chat_read \(run.handle)"
+            let cut = answer.count > Self.answerLimit ? String(answer.prefix(Self.answerLimit)) + "\n[cut; \(rest) has the rest]" : answer
             lines.append("Answer:\n" + cut)
         }
         if let files = report?.files, !files.files.isEmpty {
@@ -752,8 +871,11 @@ actor PeerDesk {
     /// turn of its own with every result it has not been handed.
     private func scheduleWake(_ session: String) {
         wakes[session]?.cancel()
+        let runs = (ledgers[session] ?? []).filter { $0.checking == nil }
+        let answeredOnly = runs.allSatisfy { $0.state.isSettled && ($0.delivered || $0.chat != nil) }
+        let delay = answeredOnly ? Self.answerDelay : Self.wakeDelay
         wakes[session] = Task { [weak self] in
-            try? await Task.sleep(for: Self.wakeDelay)
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             await self?.wake(session)
         }
@@ -776,15 +898,19 @@ actor PeerDesk {
         if !going.isEmpty, Date().timeIntervalSince(oldest) < 600 { return }
         guard await !store.hasQueuedOrRunningTurn(session) else { return }
         let names = ready.map(\.name)
+        let onlyChats = ready.allSatisfy { $0.chat != nil }
+        let verb = onlyChats ? "answered" : "finished"
         let said: String
         switch names.count {
-        case 1: said = "\(names[0]) finished"
-        case 2: said = "\(names[0]) and \(names[1]) finished"
-        default: said = names.dropLast().joined(separator: ", ") + " and \(names.last!) finished"
+        case 1: said = "\(names[0]) \(verb)"
+        case 2: said = "\(names[0]) and \(names[1]) \(verb)"
+        default: said = names.dropLast().joined(separator: ", ") + " and \(names.last!) \(verb)"
         }
         var prompt = "<peer-results>\n" + results(session, ready) + "\n</peer-results>\n\n"
         prompt += going.isEmpty
-            ? "Every run you started has settled. Read the results, apply the changes you accept with peer_apply, and tell the person what is true now."
+            ? onlyChats
+                ? "Everything you asked of the person's other chats has come back. Go on with what the person wants, using it."
+                : "Every run you started has settled. Read the results, apply the changes you accept with peer_apply, and tell the person what is true now."
             : "These runs settled; \(going.count) more are still going and come back the same way. Act on what is here."
         for run in ready { update(session, run.id) { $0.delivered = true } }
         guard await store.wakeForPeers(session, prompt: prompt, notice: said, title: names.joined(separator: ", ")) else {

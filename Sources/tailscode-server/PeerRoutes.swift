@@ -18,6 +18,7 @@ struct PeerSessionReport: Codable, Sendable {
         var level: String?
         var role: PeerRole
         var copies: Int?
+        var chat: PeerChatRef?
     }
 
     var roster: [Entry]
@@ -25,7 +26,8 @@ struct PeerSessionReport: Codable, Sendable {
 }
 
 /// The routes of peer work. `/peers/grant`, `/peers/folder` and `/sessions/:id/peers` are asked by
-/// the person's client like any other route; `/peers/runs…` by a lead's bridge holding a grant;
+/// the person's client like any other route; `/peers/runs…` and `/peers/chats/:id` by a lead's bridge
+/// holding a grant, which reaches only the chats the grant names;
 /// `/peers/tool` by a lead's own tool server on this machine. Paths, keys and answers are read
 /// by every installed app and bridge, added to and never renamed.
 func registerPeerRoutes(
@@ -49,7 +51,8 @@ func registerPeerRoutes(
         guard let body = try? await decodeBody(PeerGrantRequest.self, request), !body.leadSession.isEmpty else {
             return jsonResponse(["error": "bad request"], status: .badRequest)
         }
-        return jsonResponse(await keys.grant(leadSession: body.leadSession, machine: body.leadMachine))
+        return jsonResponse(
+            await keys.grant(leadSession: body.leadSession, machine: body.leadMachine, chats: body.chats ?? []))
     }
 
     router.get("peers/folder") { request, _ in
@@ -64,15 +67,33 @@ func registerPeerRoutes(
         guard let body = try? await decodeBody(PeerHostStart.self, request, limit: 160 << 20) else {
             return jsonResponse(["error": "bad request"], status: .badRequest)
         }
-        if request.headers[.init("X-Peer-Grant")!] != nil {
-            guard await grantedLead(request) == body.lead.session else {
+        if let grant = request.headers[.init("X-Peer-Grant")!] {
+            guard await keys.leadSession(of: grant) == body.lead.session else {
                 return jsonResponse(["error": "the grant is for another conversation"], status: .forbidden)
+            }
+            if let chat = body.chat, await !keys.admitsChat(grant, chat: chat) {
+                return jsonResponse(["error": "the grant does not name that chat"], status: .forbidden)
             }
         }
         switch await host.start(body) {
         case .success(let report): return jsonResponse(report)
         case .failure(let failure): return jsonResponse(["error": failure.words], status: .unprocessableContent)
         }
+    }
+
+    router.get("peers/chats/:id") { request, context in
+        let raw = context.parameters.get("id") ?? ""
+        let id = raw.removingPercentEncoding ?? raw
+        if let grant = request.headers[.init("X-Peer-Grant")!], await !keys.admitsChat(grant, chat: id) {
+            return jsonResponse(["error": "the grant does not name that chat"], status: .forbidden)
+        }
+        let before = request.uri.queryParameters.get("before").flatMap { Int($0) }
+        guard let page = await host.chatPage(id, before: before) else {
+            return jsonResponse(["error": "That chat is not on \(machine) any more."], status: .notFound)
+        }
+        var headers = HTTPFields()
+        headers[.contentType] = "text/plain; charset=utf-8"
+        return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(string: page)))
     }
 
     router.get("peers/runs/:id") { request, context in
@@ -140,7 +161,7 @@ func registerPeerRoutes(
             PeerSessionReport.Entry(
                 handle: entry.handle, name: entry.name,
                 machine: entry.server.address == nil ? machine : entry.server.name, model: entry.model,
-                label: entry.label, level: entry.level, role: entry.role, copies: entry.copies)
+                label: entry.label, level: entry.level, role: entry.role, copies: entry.copies, chat: entry.chat)
         }
         let runs = await desk.cards(id).compactMap(\.peer)
         return jsonResponse(PeerSessionReport(roster: roster, runs: runs))

@@ -27,6 +27,9 @@ are. The settings keep their `BRIDGE_` names, and "the bridge" in these pages is
   still writing, and the agent gets sheets of its frames with the time over each, the same frames at
   full size and the words said in it, and can ask for any other moment. Reading
   frames takes ffmpeg on Linux; a Mac needs nothing.
+- **Chats that work together.** Name one of your chats in a message and the agent there can read it
+  and ask it something, on this machine or another of yours. The answer comes back by itself, and
+  no chat you did not name is opened.
 - **One turn at a time, one shared queue.** A phone and a desktop can drive one chat; messages
   sent meanwhile wait on the server, where every client can edit or cancel them.
 - **Work that outlives the app.** Schedules the machine asks itself, a wait a backgrounded phone

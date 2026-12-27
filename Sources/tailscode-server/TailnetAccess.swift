@@ -274,7 +274,8 @@ struct AccessMiddleware: RouterMiddleware {
     /// token. Let through to the route, which checks the leave and admits nothing else with it.
     static func carriesPeerLeave(_ request: Request) -> Bool {
         let path = request.uri.path
-        if path.hasPrefix("/peers/runs"), request.headers[.init("X-Peer-Grant")!] != nil { return true }
+        let granted = path.hasPrefix("/peers/runs") || path.hasPrefix("/peers/chats/")
+        if granted, request.headers[.init("X-Peer-Grant")!] != nil { return true }
         return path == "/peers/tool" && request.method == .post && request.headers[.init("X-Peer-Lead")!] != nil
     }
 

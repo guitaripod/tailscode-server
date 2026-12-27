@@ -253,7 +253,8 @@ struct BridgeStatus: Encodable {
     /// older bridge, whose queue only the sending device knows.
     let queue: Int
     /// Protocol version of model peers: the bridge takes `SendRequest.peers`, serves the peer
-    /// tools and the `/peers` routes, and draws runs as `SubagentSummary.peer`. Absent before 1.72.
+    /// tools and the `/peers` routes, and draws runs as `SubagentSummary.peer`. From 2 a roster
+    /// names existing chats too (`PeerEntry.chat`). Absent before 1.72.
     var peers = 1
     /// Protocol version of the ACP agents this bridge hosts besides Claude (`/agents`).
     var agents = 1
@@ -339,33 +340,12 @@ func registerRoutes(
     peerCards: (@Sendable (String) async -> [SubagentSummary])? = nil,
     peerSteps: (@Sendable (String, String) async -> [Message]?)? = nil
 ) {
-    @Sendable func adoptIfNeeded(_ id: String) async {
-        guard await store.record(id) == nil else { return }
-        if let discovered = await index.session(id) {
-            _ = await store.adopt(discovered)
-        } else if let found = await conversations?.conversation(id) {
-            _ = await store.adopt(found)
-        }
-    }
+    let door = ConversationDoor(store: store, index: index, conversations: conversations)
 
     /// Whether the app asking shows the agents' own conversations. One that also reaches an
     /// agent directly already lists them from there, and is not shown each a second time.
     @Sendable func showsAgentSessions(_ request: Request) -> Bool {
         clientFeatures(request)?.contains(clientFeatureAgentSessions) == true
-    }
-
-    /// A stored conversation with an agent, brought up to the agent's own copy when somebody
-    /// continued it elsewhere since this bridge last read it.
-    @Sendable func caughtUp(_ session: Session) async -> Session {
-        guard let conversations, let agentID = session.agentSessionID,
-            let row = await conversations.currentRow(agentID),
-            await store.agentCopyMoved(session.id, to: row.updatedAt)
-        else { return session }
-        await store.followAgentRevert(session.id)
-        if let history = await conversations.history(of: agentID) {
-            await store.mergeAgentHistory(session.id, history)
-        }
-        return await store.get(session.id) ?? session
     }
 
     /// What a request to wind a conversation back, or to undo that, is answered with.
@@ -390,7 +370,7 @@ func registerRoutes(
                 version: BridgeVersion.describe(source: BridgeVersion.sourceDirectory()),
                 authenticated: await auth.status().loggedIn,
                 access: context.access,
-                proto: 2, epoch: await hub.epoch, turnWait: 2, marks: 2, queue: 1, peers: 1,
+                proto: 2, epoch: await hub.epoch, turnWait: 2, marks: 2, queue: 1, peers: 2,
                 claudeInstalled: await store.hasClaude, phones: await store.devicePusher.phoneCount()))
     }
 
@@ -699,7 +679,7 @@ func registerRoutes(
     router.get("sessions/:id/wait") { request, context in
         let id = context.parameters.get("id") ?? ""
         let untilSettled = request.uri.queryParameters.get("until") == "settled"
-        await adoptIfNeeded(id)
+        await door.adopt(id)
         guard await store.record(id) != nil else {
             return jsonResponse(["error": "not found"], status: .notFound)
         }
@@ -814,27 +794,12 @@ func registerRoutes(
         return jsonResponse(["error": "not found"], status: .notFound)
     }
 
-    /// What the CLI's own file holds of a conversation past what the store does, for words nobody sent
-    /// through this bridge. Nil while this bridge runs a turn in it, which writes the same file.
-    @Sendable func fileSaysMore(
-        than session: Session, whole: Bool
-    ) async -> (messages: [Message], said: Date)? {
-        guard let claudeID = session.claudeSessionID,
-            await !store.hasRunnerTurnInFlight(claudeSessionID: claudeID),
-            let said = await index.lastSaid(
-                claudeID, after: session.updatedAt.addingTimeInterval(SessionStore.fileSlack)),
-            let messages = whole ? await index.session(claudeID)?.messages : await index.end(of: claudeID),
-            !messages.isEmpty
-        else { return nil }
-        return (messages, said)
-    }
-
     /// A conversation this bridge holds, as `GET /sessions/:id` answers it.
     @Sendable func keptSession(_ id: String, request: Request, whole: Bool) async -> Session? {
         guard let stored = await store.open(id) else { return nil }
         var session = stored
         if whole {
-            if showsAgentSessions(request) { session = await caughtUp(stored) }
+            if showsAgentSessions(request) { session = await door.caughtUp(stored) }
             await store.backfillChaptersIfNeeded(id)
         }
         let live = await liveness(of: session)
@@ -870,7 +835,7 @@ func registerRoutes(
             }
             if whole { session.goal = await index.goal(for: claudeID) }
         }
-        let file = await fileSaysMore(than: session, whole: whole)
+        let file = await door.fileSaysMore(than: session, whole: whole)
         if let now = await store.moment(of: id) { session = now.reading(of: session, file: file, whole: whole) }
         if session.ultracode == nil, session.ranUltracode { session.ultracode = true }
         return session
@@ -1223,7 +1188,7 @@ func registerRoutes(
 
     router.get("sessions/:id/spend") { _, context in
         let id = context.parameters.get("id") ?? ""
-        await adoptIfNeeded(id)
+        await door.adopt(id)
         let session = await store.record(id)
         if let agent = session?.agent,
             let report = await agents.spendReport(
@@ -1258,7 +1223,7 @@ func registerRoutes(
             }
         }
         guard let title = body.cleanTitle else { return jsonResponse(["ok": true]) }
-        await adoptIfNeeded(id)
+        await door.adopt(id)
         guard await store.rename(id, title: title) else {
             return jsonResponse(["error": "not found"], status: .notFound)
         }
@@ -1301,7 +1266,7 @@ func registerRoutes(
 
     router.post("sessions/:id/clear") { request, context in
         let id = context.parameters.get("id") ?? ""
-        await adoptIfNeeded(id)
+        await door.adopt(id)
         guard await !store.hasQueuedOrRunningTurn(id) else {
             return jsonResponse(
                 [
@@ -1342,7 +1307,7 @@ func registerRoutes(
         guard let body = try? await decodeBody(RevertRequest.self, request) else {
             return jsonResponse(["error": "bad request"], status: .badRequest)
         }
-        await adoptIfNeeded(id)
+        await door.adopt(id)
         return revertResponse(await store.revert(id, to: body.messageID))
     }
 
@@ -1489,7 +1454,7 @@ func registerRoutes(
 
     router.post("sessions/:id/fork") { request, context in
         let id = context.parameters.get("id") ?? ""
-        await adoptIfNeeded(id)
+        await door.adopt(id)
         if let source = await store.get(id), let agent = source.agent {
             let branches = showsAgentSessions(request) ? await conversations?.forks(agent) == true : false
             guard branches, source.agentSessionID != nil else {
@@ -1527,14 +1492,10 @@ func registerRoutes(
             return jsonResponse(["error": "bad request"], status: .badRequest)
         }
         if let refused = await refusedUpload(body.attachments) { return refused }
-        await adoptIfNeeded(id)
+        await door.adopt(id)
         _ = await store.open(id)
         body.model = await store.agentModel(body.model, in: id)
-        let claudeID = (await store.record(id))?.claudeSessionID ?? id
-        if await !store.recentRunnerActivity(claudeSessionID: claudeID, within: 45),
-            await index.isAtWorkElsewhere(
-                claudeID, countingAgents: !(await store.carriesWork(claudeSessionID: claudeID, within: 45)))
-        {
+        if await door.isAtWorkElsewhere(id) {
             return jsonResponse(
                 [
                     "error":
@@ -1568,7 +1529,7 @@ func registerRoutes(
 
     router.get("sessions/:id/queue") { _, context in
         let id = context.parameters.get("id") ?? ""
-        await adoptIfNeeded(id)
+        await door.adopt(id)
         guard await store.record(id) != nil else {
             return jsonResponse(["error": "not found"], status: .notFound)
         }
@@ -1583,7 +1544,7 @@ func registerRoutes(
         if await !store.knowsQueued(id, itemID: body.id), let refused = await refusedUpload(body.attachments) {
             return refused
         }
-        await adoptIfNeeded(id)
+        await door.adopt(id)
         body.model = await store.agentModel(body.model, in: id)
         switch await store.enqueue(id, request: body) {
         case .unknownSession:

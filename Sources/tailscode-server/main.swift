@@ -330,6 +330,9 @@ await peerHost.attach(machine: peerMachine) { model in
     return (await agentService.runs(model), await agentService.name(of: agent))
 }
 let peerDesk = PeerDesk(store: store, host: peerHost, stateDirectory: stateDirectory, machine: peerMachine)
+await peerHost.attach(
+    door: ConversationDoor(store: store, index: index, conversations: agentConversations),
+    waitsOnOthers: { session in await peerDesk.expectsMore(session) })
 let peerBridge = "http://\(bindAddress == "0.0.0.0" || bindAddress == "::" ? "127.0.0.1" : bindAddress):\(port)"
 let peerExecutable = Bundle.main.executablePath ?? URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path
 await store.attach(

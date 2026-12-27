@@ -20,7 +20,14 @@ struct PeerServer: Codable, Sendable, Equatable {
     var address: String?
 }
 
-/// One model the person @-mentioned, as `SendRequest.peers` carries it. Added to, never renamed.
+/// An existing conversation the person named with @, by the id its own server knows it under.
+struct PeerChatRef: Codable, Sendable, Equatable {
+    var sessionID: String
+    var title: String
+}
+
+/// One model or chat the person @-mentioned, as `SendRequest.peers` carries it. Added to, never
+/// renamed.
 struct PeerEntry: Codable, Sendable, Equatable {
     /// What the lead calls it: the chip's name in lower case, hyphens for spaces.
     var handle: String
@@ -39,6 +46,9 @@ struct PeerEntry: Codable, Sendable, Equatable {
     var grant: String?
     /// The model runs on the machine itself, so a run of it costs nothing.
     var local: Bool?
+    /// The entry is this conversation rather than a model: the lead may read it and ask it, and
+    /// nothing is started for it.
+    var chat: PeerChatRef? = nil
 }
 
 /// The roster as the lead works with it: every copy its own handle.
@@ -67,14 +77,28 @@ enum PeerRoster {
 
     /// Entries made safe to keep: handles reduced to letters, digits and hyphens, made unique,
     /// copies held to the limit. A later roster replaces an earlier entry by handle and keeps
-    /// the rest, so naming one peer again never forgets the others.
+    /// the rest, so naming one peer again never forgets the others. A chat is replaced by its own
+    /// id, since it may have been renamed, and never takes the handle of a model or another chat.
     static func merged(_ old: [PeerEntry], with new: [PeerEntry]) -> [PeerEntry] {
         var result = old
         for var entry in new {
             entry.handle = handle(entry.handle)
             guard !entry.handle.isEmpty else { continue }
             entry.copies = min(max(entry.copies ?? 1, 1), copyLimit)
-            if let index = result.firstIndex(where: { $0.handle == entry.handle }) {
+            if let chat = entry.chat {
+                entry.copies = 1
+                entry.role = .ask
+                if let index = result.firstIndex(where: { $0.chat?.sessionID == chat.sessionID }) {
+                    let others = result.enumerated().filter { $0.offset != index }.map(\.element)
+                    entry.handle = free(entry.handle, in: others)
+                    result[index] = entry
+                } else {
+                    entry.handle = free(entry.handle, in: result)
+                    result.append(entry)
+                }
+                continue
+            }
+            if let index = result.firstIndex(where: { $0.handle == entry.handle && $0.chat == nil }) {
                 result[index] = entry
             } else {
                 result.append(entry)
@@ -83,34 +107,57 @@ enum PeerRoster {
         return result
     }
 
+    /// `wanted`, or the first of `wanted-2`, `wanted-3` that nothing in `entries` is called.
+    private static func free(_ wanted: String, in entries: [PeerEntry]) -> String {
+        let taken = Set(entries.map(\.handle))
+        guard taken.contains(wanted) else { return wanted }
+        var number = 2
+        while taken.contains("\(wanted)-\(number)") { number += 1 }
+        return "\(wanted)-\(number)"
+    }
+
     static func handle(_ raw: String) -> String {
         let lowered = raw.lowercased().replacingOccurrences(of: " ", with: "-")
         let kept = lowered.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "." }
         return String(String.UnicodeScalarView(kept)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
     }
 
+    private static let leading =
+        "You lead. Hand each peer a self-contained task with the tailscode peer tools (peer_start takes several runs at once; start the ones that do not depend on each other together). Peers do not see this conversation unless you pass carry. A work peer changes files in its own copy and hands the change back; apply it with peer_apply only after reading it. A check peer reviews every change before you may apply it. Results come back to you by themselves when runs settle, so you may end your turn while they work."
+
+    private static let asking =
+        "A chat named here is another conversation the person has, with its own agent and everything that agent knows. Read it first with chat_read, which gives what was said in it and the files it made or changed: that is often all you need, and it disturbs nobody. When its agent has to explain, decide or do something, ask it with chat_ask. The question appears in that chat under this conversation's name, waits while the chat is busy, and the answer comes back to you by itself, so you may end your turn. A chat on another machine speaks of files on that machine. Use these tools rather than looking for the chat's transcript on disk."
+
     /// The block the lead reads after the person's words. The tag and its attributes are read
     /// by every installed app, added to and never renamed.
     static func block(lead: String, machine: String, entries: [PeerEntry], folders: [String: String]) -> String {
         var lines = ["<peers lead=\"\(escaped(lead))\" machine=\"\(escaped(machine))\">"]
         for entry in expanded(entries) {
+            let place = entry.server.address == nil ? machine : entry.server.name
+            if let chat = entry.chat {
+                var facts = ["the chat \"\(escaped(chat.title))\" on \(place)", "run by \(entry.label ?? entry.model)"]
+                if let folder = folders[entry.handle] { facts.append("folder \(folder)") }
+                facts.append("session \(chat.sessionID)")
+                lines.append("@\(entry.handle): " + facts.joined(separator: ", "))
+                continue
+            }
             var facts: [String] = []
-            facts.append("\(entry.label ?? entry.model) on \(entry.server.address == nil ? machine : entry.server.name)")
+            facts.append("\(entry.label ?? entry.model) on \(place)")
             if entry.local == true { facts.append("local, costs nothing") }
             if let level = entry.level, !level.isEmpty { facts.append("level \(level)") }
             facts.append("role \(entry.role.rawValue)")
             if let folder = folders[entry.handle] { facts.append("folder \(folder)") }
             lines.append("@\(entry.handle): " + facts.joined(separator: ", "))
         }
-        lines.append(
-            "You lead. Hand each peer a self-contained task with the tailscode peer tools (peer_start takes several runs at once; start the ones that do not depend on each other together). Peers do not see this conversation unless you pass carry. A work peer changes files in its own copy and hands the change back; apply it with peer_apply only after reading it. A check peer reviews every change before you may apply it. Results come back to you by themselves when runs settle, so you may end your turn while they work."
-        )
+        if entries.contains(where: { $0.chat == nil }) { lines.append(leading) }
+        if entries.contains(where: { $0.chat != nil }) { lines.append(asking) }
         lines.append("</peers>")
         return lines.joined(separator: "\n")
     }
 
     static func escaped(_ text: String) -> String {
         text.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "<", with: "‹").replacingOccurrences(of: ">", with: "›")
     }
 }
 
@@ -127,6 +174,8 @@ enum PeerRunState: String, Codable, Sendable, Equatable {
     case waitingForChange
     /// The change is with the check peers.
     case checking
+    /// A question to a chat waits behind the turn that chat is on.
+    case waitingForTurn
     case done
     case failed
     case stopped
@@ -239,6 +288,8 @@ struct PeerHostStart: Codable, Sendable {
     var extraDiffs: [String]?
     var permissionMode: String?
     var run: String
+    /// The conversation here the task is a question to. No other is opened for it.
+    var chat: String? = nil
 }
 
 /// `POST /peers/grant`: what the person's client asks a peer's server for before a lead on
@@ -246,6 +297,8 @@ struct PeerHostStart: Codable, Sendable {
 struct PeerGrantRequest: Codable, Sendable {
     var leadSession: String
     var leadMachine: String?
+    /// The conversations here the person named, which the lead may read and ask.
+    var chats: [String]? = nil
 }
 
 struct PeerGrantAnswer: Codable, Sendable {
@@ -281,6 +334,8 @@ struct PeerRun: Codable, Sendable, Equatable {
     var settledAt: Date?
     /// When the peer's machine stopped answering, while it has not answered since.
     var awaySince: Date? = nil
+    /// The conversation asked, when the run is a question to one.
+    var chat: PeerChatRef? = nil
 }
 
 /// What a client draws for a run, riding on ``SubagentSummary`` as `peer`. Added to, never renamed.
@@ -310,6 +365,10 @@ struct PeerCard: Codable, Sendable, Equatable {
     var startedAt: Date
     var settledAt: Date?
     var awaySince: Date? = nil
+    /// The conversation asked, when the run is a question to one.
+    var chat: PeerChatRef? = nil
+    /// The first words of what it was asked.
+    var question: String? = nil
 }
 
 /// What this machine is called where peers are named: its tailnet name, as the person's apps show

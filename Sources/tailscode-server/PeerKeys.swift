@@ -47,10 +47,13 @@ actor PeerKeys {
 
     /// Leave for a lead conversation on another machine to start, follow, message and stop runs
     /// here, and only runs it started itself. It lives a day from when it is made; the client asks
-    /// for a fresh one with every message that names a peer here.
-    func grant(leadSession: String, machine: String?, now: Date = Date()) -> PeerGrantAnswer {
+    /// for a fresh one with every message that names a peer here. The conversations it names are
+    /// the only ones here it lets that lead read or ask.
+    func grant(leadSession: String, machine: String?, chats: [String] = [], now: Date = Date()) -> PeerGrantAnswer {
         let expires = now.addingTimeInterval(Self.grantLife)
-        let payload = "\(leadSession)|\(machine ?? "")|\(Int(expires.timeIntervalSince1970))"
+        var payload = "\(leadSession)|\(machine ?? "")|\(Int(expires.timeIntervalSince1970))"
+        let named = chats.filter { !$0.isEmpty && !$0.contains(where: { $0 == "|" || $0 == "," }) }
+        if !named.isEmpty { payload += "|" + named.joined(separator: ",") }
         let body = Data(payload.utf8).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
@@ -58,7 +61,14 @@ actor PeerKeys {
     }
 
     /// The lead conversation a grant speaks for, when it is genuine, current and not taken back.
-    func leadSession(of grant: String, now: Date = Date()) -> String? {
+    func leadSession(of grant: String, now: Date = Date()) -> String? { reading(of: grant, now: now)?.lead }
+
+    /// Whether a grant lets its lead read and ask the conversation `chat`.
+    func admitsChat(_ grant: String, chat: String, now: Date = Date()) -> Bool {
+        reading(of: grant, now: now)?.chats.contains(chat) == true
+    }
+
+    private func reading(of grant: String, now: Date) -> (lead: String, chats: Set<String>)? {
         let pieces = grant.split(separator: ".", maxSplits: 1).map(String.init)
         guard pieces.count == 2 else { return nil }
         var base = pieces[0].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
@@ -67,10 +77,11 @@ actor PeerKeys {
             AccessMiddleware.matches(pieces[1], mac(payload))
         else { return nil }
         let fields = payload.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-        guard fields.count == 3, let stamp = Double(fields[2]), Date(timeIntervalSince1970: stamp) > now,
-            !revoked.contains(fields[0])
+        guard fields.count == 3 || fields.count == 4, let stamp = Double(fields[2]),
+            Date(timeIntervalSince1970: stamp) > now, !revoked.contains(fields[0])
         else { return nil }
-        return fields[0]
+        let chats = fields.count == 4 ? fields[3].split(separator: ",").map(String.init) : []
+        return (fields[0], Set(chats))
     }
 
     /// Takes back every grant made for a lead conversation, for when it is deleted.
