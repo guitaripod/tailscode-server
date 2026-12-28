@@ -14,6 +14,18 @@ enum Progress {
     /// The longest answer that counts as a word on the way.
     static let longest = 280
 
+    private static let step = "a step of "
+
+    /// The line for a turn the harness began without a reason: a job that is still going on said
+    /// something. The apps can only say that something finished, so it names a step of that job.
+    static func line(about work: BackgroundWork?) -> HarnessWake {
+        let job = work.flatMap { $0.tasks == 1 ? $0.task : nil }?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return HarnessWake(
+            words: HarnessWake.unexplained.words,
+            notice: Notice(work: .command, outcome: .completed, title: step + (job.isEmpty ? "its work" : job)))
+    }
+
     /// Whether the answer these messages end in gives way to one that begins now for no reason the
     /// harness has told.
     static func goesOn<Messages: BidirectionalCollection>(after messages: Messages) -> Bool
@@ -34,7 +46,7 @@ enum Progress {
         let told = messages.map { message in
             guard message.notice != nil, SessionStore.plainText(message).hasPrefix("Monitor event: ")
             else { return message }
-            return HarnessWake.unexplained.message(id: message.id, at: message.createdAt)
+            return line(about: nil).message(id: message.id, at: message.createdAt)
         }
         return lined(told, betweenAnswers: false)
     }
@@ -42,12 +54,12 @@ enum Progress {
     private static func lined(_ messages: [Message], betweenAnswers: Bool) -> [Message] {
         var kept: [Message] = []
         kept.reserveCapacity(messages.count)
-        for message in messages {
+        for message in messages.map(reworded) {
             if message.role == .assistant, !message.isBlank, let before = kept.last {
                 if isUnexplained(before) {
                     if goesOn(after: kept.dropLast()) { kept.removeLast() }
                 } else if betweenAnswers, before.role == .assistant, before.endsInWords, !goesOn(after: kept) {
-                    kept.append(HarnessWake.unexplained.message(id: message.id + "-wake", at: message.createdAt))
+                    kept.append(line(about: nil).message(id: message.id + "-wake", at: message.createdAt))
                 }
             }
             kept.append(message)
@@ -55,8 +67,15 @@ enum Progress {
         return kept
     }
 
+    /// An older line that said an agent had finished, which it had not.
+    private static func reworded(_ message: Message) -> Message {
+        guard message.notice == HarnessWake.unexplained.notice else { return message }
+        return line(about: nil).message(id: message.id, at: message.createdAt)
+    }
+
     private static func isUnexplained(_ message: Message) -> Bool {
-        message.notice == HarnessWake.unexplained.notice
+        guard let notice = message.notice else { return false }
+        return notice.title.hasPrefix(step) || notice == HarnessWake.unexplained.notice
     }
 
     private static func isBrief(_ message: Message) -> Bool {

@@ -1595,7 +1595,7 @@ actor SessionStore {
         let wakeID = UUID().uuidString
         openTurns[id]?.wakeID = wakeID
         if wake != nil || !Progress.goesOn(after: session.messages) {
-            recordWake(id, wake ?? .unexplained, as: wakeID)
+            recordWake(id, wake ?? Progress.line(about: carriedWork[id]), as: wakeID)
         }
         publish(
             id,

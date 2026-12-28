@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.98.0 — 2026-12-28
 
-- **A job that Claude watches no longer fills the chat.** Every line such a job printed set Claude going again, and each short answer to it ("Step 3 is running.") got a line of its own that said "Background agent finished: work it had left running", although nothing had finished. A run of such sentences now stands behind one line and shows the newest; the earlier ones are in the account of the work above it. Chats that are already full of them are tidied when they are opened.
+- **A job that Claude watches no longer fills the chat.** Every line such a job printed set Claude going again, and each short answer to it ("Step 3 is running.") got a line of its own that said "Background agent finished: work it had left running", although nothing had finished. A run of such sentences now stands behind one line, which names the job, and shows the newest; the earlier ones are in the account of the work above it. Chats that are already full of them are tidied when they are opened.
 - What you might miss always keeps its place: an answer you asked for, one about work that ended, a question, a file, a link, and anything longer than a sentence or two.
 - In a chat read from Claude Code's own transcript, a line from a watched job is no longer shown as work that failed.
 

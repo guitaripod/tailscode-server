@@ -105,7 +105,7 @@ struct WakeTests {
         #expect(SessionStore.named(folded, asPublishedIn: stored).map(\.id) == ["u", "a1", "w", "a2"])
     }
 
-    private func unexplained(_ id: String) -> Message { HarnessWake.unexplained.message(id: id, at: Date(timeIntervalSince1970: 1)) }
+    private func unexplained(_ id: String) -> Message { Progress.line(about: nil).message(id: id, at: Date(timeIntervalSince1970: 1)) }
 
     @Test("One line stands in front of a run of short progress sentences, and the asked answer stays")
     func progressIsOneLine() {
@@ -151,6 +151,22 @@ struct WakeTests {
             message("a1", .assistant, "Step 1."), event.message(id: "e2", at: Date()), message("a2", .assistant, "Step 2."),
         ])
         #expect(read.map(\.id) == ["u", "a0", "e1", "a1", "a2"])
-        #expect(read[2].notice == HarnessWake.unexplained.notice)
+        #expect(read[2].notice == Progress.line(about: nil).notice)
+    }
+
+    @Test("The line names the one job that runs, and an older line loses its untrue words")
+    func lineNamesTheJob() {
+        let title = { (work: BackgroundWork?) in Progress.line(about: work).notice.title }
+        #expect(title(BackgroundWork(tasks: 1, task: "Watch the build")) == "a step of Watch the build")
+        #expect(title(BackgroundWork(tasks: 2, task: "Watch the build")) == "a step of its work")
+        #expect(title(nil) == "a step of its work")
+        let old = [
+            message("u", .user, "go"), message("a1", .assistant, "Started."),
+            HarnessWake.unexplained.message(id: "w1", at: Date()), message("a2", .assistant, "Step 1."),
+            HarnessWake.unexplained.message(id: "w2", at: Date()), message("a3", .assistant, "Step 2."),
+        ]
+        let read = SessionStore.wakesMarked(old, agent: nil)
+        #expect(read.map(\.id) == ["u", "a1", "w1", "a2", "a3"])
+        #expect(read[2].notice?.title == "a step of its work")
     }
 }
