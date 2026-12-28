@@ -1526,13 +1526,20 @@ actor SessionStore {
             summary: object["summary"] as? String, outcome: Assembler.ending(object["status"]))
     }
 
-    /// Puts what started a turn nobody asked for in the conversation, or says it again under the
+    /// Puts what started a turn nobody asked for in front of its answer, or says it again under the
     /// same name once the harness has told which chat it was.
     private func recordWake(_ id: String, _ wake: HarnessWake, as messageID: String) {
         guard var session = sessions[id] else { return }
         let held = session.messages.lastIndex { $0.id == messageID }
-        let line = wake.message(id: messageID, at: held.map { session.messages[$0].createdAt } ?? Date())
-        if let held { session.messages[held] = line } else { session.messages.append(line) }
+        let answer = openTurns[id].flatMap { turn in
+            session.messages.firstIndex { $0.id == turn.assembler.messageID }
+        }
+        let line = wake.message(id: messageID, at: (held ?? answer).map { session.messages[$0].createdAt } ?? Date())
+        if let held {
+            session.messages[held] = line
+        } else {
+            session.messages.insert(line, at: answer ?? session.messages.endIndex)
+        }
         sessions[id] = session
         broadcaster(for: id).send(.messageUpserted(line))
         persist()
@@ -1582,12 +1589,14 @@ actor SessionStore {
             assembler: Assembler(messageID: messageID), startedAt: Date(),
             turnClaudeID: turnClaudeID, resume: session.claudeSessionID,
             reportedSessionID: session.claudeSessionID, unwanted: unwanted)
-        let wake = reportedWork.removeValue(forKey: id) ?? .unexplained
+        let wake = reportedWork.removeValue(forKey: id)
         guard !unwanted else { return }
         publish(id, .status("running"))
         let wakeID = UUID().uuidString
         openTurns[id]?.wakeID = wakeID
-        recordWake(id, wake, as: wakeID)
+        if wake != nil || !Progress.goesOn(after: session.messages) {
+            recordWake(id, wake ?? .unexplained, as: wakeID)
+        }
         publish(
             id,
             .messageUpserted(
@@ -1602,12 +1611,12 @@ actor SessionStore {
         turn.assembler.closeOpenCompaction(
             stopped: stoppedTurns.contains(id), emit: { self.publish(id, $0) })
         var messages = turn.settled ?? turn.assembler.finalMessages()
-        if let fallback, messages.count == 1, Self.isBlank(messages[0]) {
+        if let fallback, messages.count == 1, messages[0].isBlank {
             messages[0] = Message(
                 id: messages[0].id, role: .assistant, parts: [.text(fallback)],
                 createdAt: messages[0].createdAt)
         }
-        if turn.unwanted { messages.removeAll(where: Self.isBlank) }
+        if turn.unwanted { messages.removeAll(where: \.isBlank) }
         for message in messages { publish(id, .messageUpserted(message)) }
         finishTurn(
             id,
@@ -1616,15 +1625,6 @@ actor SessionStore {
                 costUSD: turn.assembler.costUSD, tokens: turn.assembler.tokens,
                 didCompact: turn.assembler.didCompact),
             turnClaudeID: turn.turnClaudeID, startedAt: turn.startedAt)
-    }
-
-    private static func isBlank(_ message: Message) -> Bool {
-        message.parts.allSatisfy { part in
-            if case .text(let text) = part {
-                return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            }
-            return false
-        }
     }
 
     /// The conversation's process ended. A turn it had open is closed with what it had produced;
@@ -3619,7 +3619,8 @@ actor SessionStore {
             guard let file, turn.isEmpty, file.said > updatedAt.addingTimeInterval(SessionStore.fileSlack)
             else { return reading }
             reading.messages = SessionStore.named(
-                file.messages, asPublishedIn: whole ? settled : Array(settled.suffix(file.messages.count)))
+                session.agent == nil ? Progress.read(file.messages) : file.messages,
+                asPublishedIn: whole ? settled : Array(settled.suffix(file.messages.count)))
             reading.updatedAt = file.said
             return reading
         }
@@ -4420,7 +4421,8 @@ actor SessionStore {
         if let fresh = await index?.session(claudeID), !fresh.messages.isEmpty,
             var session = sessions[id]
         {
-            session.messages = Self.named(fresh.messages, asPublishedIn: session.messages)
+            session.messages = Self.named(
+                session.agent == nil ? Progress.read(fresh.messages) : fresh.messages, asPublishedIn: session.messages)
             if session.claudeSessionID == nil { session.claudeSessionID = claudeID }
             session.pendingFork = nil
             session.updatedAt = Date()
@@ -4875,7 +4877,7 @@ actor SessionStore {
                 return .finished
             }
         }
-        return !answers.isEmpty && answers.allSatisfy(isBlank) ? .answerless : .finished
+        return !answers.isEmpty && answers.allSatisfy(\.isBlank) ? .answerless : .finished
     }
 
     static func plainText(_ message: Message) -> String {
@@ -5000,30 +5002,10 @@ actor SessionStore {
         wakesMarked(dedupedByID(messages).map(seamAsSystem), agent: agent)
     }
 
-    /// Answers of Claude Code that an earlier bridge stored one straight after the other, with the
-    /// line put between them that says the second was nobody's question. Any other agent may write
-    /// one turn as several messages, so there two in a row mean nothing.
+    /// The lines of Claude Code that say what woke it, where they belong and nowhere else. Any other
+    /// agent may write one turn as several messages, so there two in a row mean nothing.
     static func wakesMarked(_ messages: [Message], agent: String?) -> [Message] {
-        guard agent == nil else { return messages }
-        var marked: [Message] = []
-        marked.reserveCapacity(messages.count)
-        for message in messages {
-            if message.role == .assistant, let before = marked.last, before.role == .assistant,
-                endsInWords(before), !isBlank(message)
-            {
-                marked.append(HarnessWake.unexplained.message(id: message.id + "-wake", at: message.createdAt))
-            }
-            marked.append(message)
-        }
-        return marked
-    }
-
-    private static func endsInWords(_ message: Message) -> Bool {
-        guard case .text(let words) = message.parts.last(where: { part in
-            if case .file = part { return false }
-            return true
-        }) else { return false }
-        return !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        agent == nil ? Progress.folded(messages) : messages
     }
 
     /// A seam an earlier bridge stored as the assistant's answer, moved to the role the transcript

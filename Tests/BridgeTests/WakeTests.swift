@@ -104,4 +104,53 @@ struct WakeTests {
         ]
         #expect(SessionStore.named(folded, asPublishedIn: stored).map(\.id) == ["u", "a1", "w", "a2"])
     }
+
+    private func unexplained(_ id: String) -> Message { HarnessWake.unexplained.message(id: id, at: Date(timeIntervalSince1970: 1)) }
+
+    @Test("One line stands in front of a run of short progress sentences, and the asked answer stays")
+    func progressIsOneLine() {
+        let noisy = [
+            message("u", .user, "which tools?"), message("a1", .assistant, "These two."),
+            unexplained("w1"), message("a2", .assistant, "Step 1 is running."),
+            unexplained("w2"), message("a3", .assistant, "Step 2 is running."),
+            unexplained("w3"), message("a4", .assistant, "Step 3 is running."),
+        ]
+        let quiet = SessionStore.wakesMarked(noisy, agent: nil)
+        #expect(quiet.map(\.id) == ["u", "a1", "w1", "a2", "a3", "a4"])
+        #expect(SessionStore.wakesMarked(quiet, agent: nil) == quiet)
+        #expect(Progress.goesOn(after: quiet))
+        #expect(!Progress.goesOn(after: quiet.prefix(2)))
+        #expect(!Progress.goesOn(after: quiet.prefix(3)))
+    }
+
+    @Test(
+        "What a person might miss keeps its line",
+        arguments: [
+            "Shall I release it?", "It is at https://example.com", "Saved in /tmp/film.mp4", "First.\nSecond.",
+            String(repeating: "long ", count: 80),
+        ])
+    func whatMattersStays(words: String) {
+        let chat = [
+            message("u", .user, "go"), message("a1", .assistant, "Started."), unexplained("w1"),
+            message("a2", .assistant, words), unexplained("w2"), message("a3", .assistant, "Still running."),
+        ]
+        #expect(SessionStore.wakesMarked(chat, agent: nil) == chat)
+    }
+
+    @Test("Finished work is never folded, and a watched job's line in the transcript is not a failure")
+    func endsAreKept() {
+        let done = HarnessWake.work(summary: "Background command \"x\" completed", outcome: .completed)!
+        let chat = [
+            unexplained("w1"), message("a1", .assistant, "Step 1."), done.message(id: "w2", at: Date()),
+            message("a2", .assistant, "Done."), unexplained("w3"), message("a3", .assistant, "Step 1 of the next."),
+        ]
+        #expect(SessionStore.wakesMarked(chat, agent: nil) == chat)
+        let event = HarnessWake.work(summary: "Monitor event: \"Build\"", outcome: .failed)!
+        let read = Progress.read([
+            message("u", .user, "go"), message("a0", .assistant, "Started."), event.message(id: "e1", at: Date()),
+            message("a1", .assistant, "Step 1."), event.message(id: "e2", at: Date()), message("a2", .assistant, "Step 2."),
+        ])
+        #expect(read.map(\.id) == ["u", "a0", "e1", "a1", "a2"])
+        #expect(read[2].notice == HarnessWake.unexplained.notice)
+    }
 }

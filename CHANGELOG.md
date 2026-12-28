@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **A job that Claude watches no longer fills the chat.** Every line such a job printed set Claude going again, and each short answer to it ("Step 3 is running.") got a line of its own that said "Background agent finished: work it had left running", although nothing had finished. A run of such sentences now stands behind one line and shows the newest; the earlier ones are in the account of the work above it. Chats that are already full of them are tidied when they are opened.
+- What you might miss always keeps its place: an answer you asked for, one about work that ended, a question, a file, a link, and anything longer than a sentence or two.
+- In a chat read from Claude Code's own transcript, a line from a watched job is no longer shown as work that failed.
+
 ## 1.97.0 — 2026-12-27
 
 - **An answer you asked for stays in the chat.** When a finished command, a message from another chat or a stop hook set Claude going again behind its answer, the server sent the new words with nothing in front of them. Every app took the two for one turn, showed the last words, often a line such as "nothing new", and folded the real answer into the account of the work above it, where it looked as if no reply had come. A line now stands between them that says what woke the agent, so both answers are shown. The apps need no update.
