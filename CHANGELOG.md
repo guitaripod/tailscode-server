@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.100.0 — 2026-12-29
+
+- **Your own apps no longer slow down while agents build.** With "Leave my fast cores free" on, an app that an agent had opened, updated or restarted for you stayed on the agents' cores for as long as it ran, beside every build. On a 14700K with 28 compilers at work such an app missed 99% of its frames at 120 Hz; the same app free to use every core missed none. The server now looks for the programs that have something on your screen and gives them every core, whoever started them, Steam and the games it starts among them.
+- **A build that steps out of the server's sight is followed.** Agents often run a big build with `systemd-run --scope` to cap its memory, which gave it the same share of the processor as each of your apps, and left it on every core after you came back to the desk. Such a build now runs only when nothing beside it wants the processor, and moves with the rest of the work.
+- An app on a virtual display that an agent opened for a test stays with the agents' work.
+
 ## 1.99.0 — 2026-12-29
 
 - **A computer whose NVIDIA card has no driver running says so.** Setting up pictures used to answer "no NVIDIA card" whenever `nvidia-smi` was missing or failed, which is how a fresh Linux install looks with the right card in it. The server now also looks at the hardware itself, and says that the card is there and what it lacks is its driver.
