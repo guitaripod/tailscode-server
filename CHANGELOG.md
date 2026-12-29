@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.103.0 — 2026-12-29
+
+- **A model called by name answers you in the chat itself.** A message that opens with `@opus` used to be handed to the chat's own model, which was then asked to lead Opus; with a small local model in the chair that went nowhere. Now Opus joins the chat as a guest, reads what was said so far and answers you under its own name (`speaks` on a sent peer, `speaker` and `addressed` on a message, `peers: 3` on `/status`). A model named further into the sentence is still one the chat's own model hands work to.
+- **The models can talk to each other in front of you.** One that has something to put to the other opens a paragraph with its handle, and the other answers in the same chat, one at a time and at most eight times to one message of yours. Stop, or a message you send meanwhile, takes the word back.
+- A guest on the same computer works in the chat's folder. A guest on another computer reads and answers and changes nothing. What it wants to run is asked for as any peer's.
+- An app from before this shows a guest's answers without the name.
+
 ## 1.102.0 — 2026-12-29
 
 - **Your plan's limits have a price.** Anthropic says how many percent of a week are gone, never of what. That percent follows what the same work would cost at API prices, to within its own rounding, so the server now counts what the chats on its computer cost since each window opened and sends that beside the percent. An app that hears every computer on the account adds the parts up and knows what a full week is worth, which is what lets it show your limits and each chat's cost in a unit you make up.
