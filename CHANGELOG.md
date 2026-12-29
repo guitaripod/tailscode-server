@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.105.0 — 2026-12-29
+
+- **A 3D model your agent makes can be turned in the chat.** When an answer names a Blender file, or a USDZ, GLB, FBX, OBJ, STL or PLY, the server has the Blender on its computer take a picture of it and make a copy a phone can turn, lit as the scene is lit (`POST /files/model`). It is done once for each version and kept for two weeks, in at most 1 GB.
+- An older answer keeps the model as it was then, also after the agent has saved over it.
+- The file is only read, and scripts inside it do not run. The computer needs Blender; without it a GLB or a USDZ is still shown.
+- `BRIDGE_BLENDER` names a Blender the server does not find by itself.
+
 ## 1.104.0 — 2026-12-29
 
 - **A chat stopped to free memory goes on by itself.** The server ends the chat that holds the most when the computer runs out of memory. Until now that chat was pinned and waited for you to write to it. Now its turn is set aside, and the server goes on with it once the computer has been quiet for a minute and has room for what the chat held: one chat at a time, the one that has waited longest first. Its model is told why it stopped and to use less memory at once.
