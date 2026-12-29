@@ -440,7 +440,8 @@ import Testing
             machineStall: 61, workStall: 40)
     }
 
-    @Test func theServerPinsAChatWhoseWorkItEnded() async throws {
+    /// What a chat had merely left running takes nothing from it that has to be gone back to.
+    @Test func aChatAtRestStaysWhereItWasWhenWhatItLeftRunningIsEnded() async throws {
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = makeStore(root)
@@ -448,8 +449,8 @@ import Testing
         await store.workEnded(ended("ended", chat.id))
         let stamped = await store.stampingMarks(await store.list())
         let row = try #require(stamped.first { $0.id == chat.id })
-        #expect(row.pinned == true)
-        #expect(row.pinnedAt != nil)
+        #expect(row.pinned == false)
+        #expect(row.pending == nil)
     }
 
     @Test func workEndedForAnotherReasonLeavesTheChatWhereItWas() async throws {

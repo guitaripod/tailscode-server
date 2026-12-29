@@ -154,8 +154,13 @@ final class Warden: @unchecked Sendable {
                 tell(Self.event("abandoned", group, reading))
             }
         case .end(let group):
-            guard groups.end(group.label) else { return }
-            tell(Self.event("ended", group, reading))
+            let event = Self.event("ended", group, reading)
+            ReliefMarks.shared.mark(event)
+            guard groups.end(group.label) else {
+                ReliefMarks.shared.unmark(group.label)
+                return
+            }
+            tell(event)
         }
     }
 
@@ -164,11 +169,14 @@ final class Warden: @unchecked Sendable {
     private func tellOfKernelKills() {
         let kills = groups.memoryKills()
         for (label, count) in kills where count > (kernelKills[label] ?? 0) {
-            tell(ReliefEvent(
+            let event = ReliefEvent(
                 at: Date(), kind: "out-of-memory", label: label, bytes: groups.limits.memoryMax, processes: nil,
-                machineStall: Pressure.machineStall(), workStall: groups.workStall()))
+                machineStall: Pressure.machineStall(), workStall: groups.workStall())
+            if ReliefMarks.shared.note(kernelKills: count, of: label) { ReliefMarks.shared.mark(event) }
+            tell(event)
         }
         kernelKills = kills
+        ReliefMarks.shared.keepCounts(of: Set(kills.keys))
     }
 
     private static func event(_ kind: String, _ group: WorkGroupReading, _ reading: ReliefReading) -> ReliefEvent {
@@ -209,19 +217,37 @@ final class Warden: @unchecked Sendable {
         return "\(Int((Double(bytes) / 1_048_576).rounded())) MB"
     }
 
+    /// What becomes of a conversation whose work was ended.
+    enum Outlook: Sendable, Equatable {
+        /// It goes on by itself once there is memory for it.
+        case picksUp
+        /// It was cut off and waits for the person.
+        case waits
+        /// Nothing was under way in it.
+        case nothingLost
+    }
+
     /// What the person reads in the conversation whose work was ended.
-    static func notice(_ event: ReliefEvent) -> String {
-        guard event.kind != "out-of-memory" else {
-            return "⏹ This chat's work was ended by the machine: everything the server's chats were running "
-                + "reached the limit on their memory together (\(size(event.bytes ?? 0))), and this chat asked "
-                + "for more. Nothing else was stopped. Send a message to go on from where it was. The chat is "
-                + "pinned until you unpin it."
+    static func notice(_ event: ReliefEvent, _ outlook: Outlook) -> String {
+        let what: String
+        if event.kind == "out-of-memory" {
+            what = "everything the server's chats were running reached the limit on their memory together "
+                + "(\(size(event.bytes ?? 0))), and this chat asked for more."
+        } else {
+            what = "it stalled on memory \(Int(max(event.machineStall, event.workStall).rounded()))% of the time, "
+                + "and this chat's \(event.processes ?? 0) processes held \(size(event.bytes ?? 0)), the most of "
+                + "any chat here."
         }
-        return "⏹ Ended this chat's work to keep the machine answering: it stalled on memory "
-            + "\(Int(max(event.machineStall, event.workStall).rounded()))% of the time, and this chat's "
-            + "\(event.processes ?? 0) processes held \(size(event.bytes ?? 0)), the most of any chat here. "
-            + "Nothing else was stopped. Send a message to go on from where it was. The chat is pinned until "
-            + "you unpin it."
+        switch outlook {
+        case .picksUp:
+            return "⏸ Paused this chat to keep the machine answering: \(what) It goes on by itself once there is "
+                + "memory for it. Send a message to go on now."
+        case .waits:
+            return "⏹ Ended this chat's work to keep the machine answering: \(what) It does not go on by itself. "
+                + "Send a message to go on from where it was. The chat is pinned until you unpin it."
+        case .nothingLost:
+            return "⏹ Ended what this chat had left running to keep the machine answering: \(what)"
+        }
     }
 
     /// What the model reads at the head of the next message in that conversation.

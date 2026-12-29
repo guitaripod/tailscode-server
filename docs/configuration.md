@@ -55,6 +55,7 @@ server.
 |---|---|---|
 | `BRIDGE_WORK_MEMORY_HIGH` | 60% of memory | Linux under systemd: memory past which the work the server started is held back, apart from the server itself. With `BRIDGE_WORK_MEMORY_MAX` (80%), `BRIDGE_WORK_SWAP_MAX` (half the high limit) and `BRIDGE_WORK_CPU` (`100`, or `idle`), in [docs/recovery.md](recovery.md) |
 | `BRIDGE_RELIEF` | `1` | `0` stops the server ending the one chat that holds the most memory when the machine stalls on it |
+| `BRIDGE_PICK_UP` | `60` | Seconds the machine must have been quiet before a chat ended for memory goes on by itself; `0` leaves it to you |
 | `BRIDGE_WATCHDOG` | `90` | Seconds the server may go without answering before it ends itself to be started again; `0` leaves it unwatched |
 
 ## Pushes

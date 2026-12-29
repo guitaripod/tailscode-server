@@ -186,6 +186,7 @@ let store = SessionStore(
             OwnEndings.read(stateDirectory: storeURL.deletingLastPathComponent().path))
         || OwnEndings.owesResume(
             ChosenRestarts.read(stateDirectory: storeURL.deletingLastPathComponent().path)),
+    picksUpPending: PickUpJudge.quiet(environment: ProcessInfo.processInfo.environment) > 0,
     processTTL: Double(env("BRIDGE_PROCESS_TTL", "1800")) ?? 1800,
     processPool: Int(env("BRIDGE_PROCESS_POOL", "4")) ?? 4,
     launchTimeout: Double(env("BRIDGE_LAUNCH_TIMEOUT", "300")) ?? 300,
@@ -240,6 +241,7 @@ Task.detached {
 // stopped. A client that connects first would otherwise be told a cut-off conversation is idle.
 let journaled = await store.journaledSessions()
 await store.recoverJournaledTurns()
+Task.detached { await runPickUps(store, warden: warden) }
 await store.pusher.restore(journaled: journaled)
 Task {
     await store.pusher.runClock(

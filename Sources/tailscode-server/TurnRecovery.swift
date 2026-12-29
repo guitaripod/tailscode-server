@@ -263,7 +263,11 @@ enum TurnRecovery {
     /// reliable line in a transcript, so this counts tool calls rather than reading prose about them.
     static func progress(transcriptPath: String?, since startedAt: Date) -> InterruptionProgress {
         guard let transcriptPath else { return InterruptionProgress() }
-        let messages = TranscriptParser.messages(at: URL(fileURLWithPath: transcriptPath))
+        return progress(in: TranscriptParser.messages(at: URL(fileURLWithPath: transcriptPath)))
+    }
+
+    /// The same, read from messages already in hand: what follows the last prompt among them.
+    static func progress(in messages: [Message]) -> InterruptionProgress {
         guard let lastUser = messages.lastIndex(where: { $0.role == .user }) else {
             return InterruptionProgress()
         }
@@ -338,7 +342,8 @@ enum ResumeBrief {
     static func compose(_ interruption: Interruption, now: Date = Date()) -> String {
         var lines: [String] = []
         lines.append(
-            "You were interrupted. The machine running you stopped \(elapsed(from: interruption.startedAt, to: interruption.detectedAt)) into this turn, before you finished answering. This is the same conversation — everything above is yours."
+            interruption.brief
+                ?? "You were interrupted. The machine running you stopped \(elapsed(from: interruption.startedAt, to: interruption.detectedAt)) into this turn, before you finished answering. This is the same conversation — everything above is yours."
         )
         lines.append("The turn you were part-way through was:\n\n\(quote(interruption.prompt))")
 
@@ -379,6 +384,15 @@ enum ResumeBrief {
             "Do not start the whole task again, and do not re-do work the list above says is done. A half-written file or a command that ran twice is the failure mode here, so check the state of anything you had in progress before you touch it — read the files back, look at the working tree — then carry on from where you actually are. Say in one line what you are picking up, then do it."
         )
         return lines.joined(separator: "\n\n")
+    }
+
+    /// What goes ahead of the person's own words when they carry on a conversation that was waiting
+    /// for memory, instead of the server.
+    static func takenOver(_ interruption: Interruption) -> String? {
+        guard let brief = interruption.brief else { return nil }
+        guard !interruption.queued.isEmpty else { return brief }
+        return brief + "\n\nThese were waiting behind that turn and never ran:\n"
+            + interruption.queued.map { "- \(firstLine($0))" }.joined(separator: "\n")
     }
 
     private static func quote(_ text: String) -> String {

@@ -53,6 +53,9 @@ struct Session: Codable, Sendable, Equatable {
     /// Kept on the session until it is picked up or dismissed, so a client that was not connected
     /// when the machine died still finds out that work was cut off rather than finding silence.
     var interruption: Interruption?
+    /// When this session's work was ended to free memory lately, so one that is ended every time it
+    /// goes on is left to the person in the end. Gone with their next message.
+    var memoryEndings: [Date]?
     /// Whether an interrupted turn in this session picks itself back up without being asked.
     /// Off unless someone says otherwise: continuing on its own is right for a long unattended
     /// run and wrong for anything with a person watching, and only the person knows which it is.
@@ -219,6 +222,10 @@ struct SessionSummary: Codable, Sendable, Equatable {
     /// A turn in this session was cut off by the machine and has not been picked back up. A list
     /// that cannot say this shows a conversation that merely looks finished.
     var interrupted: Bool?
+    /// The session's work was ended to free memory and has not been picked back up. The server goes
+    /// on with it by itself (`picksUp`) or, after several such endings in a row, leaves it to the
+    /// person.
+    var pending: PendingWork?
     /// How many agents are working for this session right now, and — when a
     /// single one is — what it was sent to do. A session deep in fan-out is
     /// live without a word appearing in its own transcript, so this is the only

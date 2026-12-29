@@ -117,6 +117,23 @@ struct Interruption: Codable, Sendable, Equatable {
     var queued: [String]
     /// Set once a resume has been sent, so the banner stops asking without the record being lost.
     var resumedAt: Date?
+    /// Why it was cut off, where the server knows because it was the one that did it: `memory`.
+    /// Absent for a turn the server went down with.
+    var cause: String?
+    /// What the conversation's processes held when they were ended for memory.
+    var bytes: UInt64?
+    /// The server goes on with it by itself once the cause has passed. Absent and false both leave
+    /// it to the person.
+    var picksUp: Bool?
+    /// What the model is told of the ending at the head of its next message.
+    var brief: String?
 
     var isResumed: Bool { resumedAt != nil }
+
+    /// The conversation as a list says it, while it waits for memory or, given up on, for the
+    /// person.
+    var pending: PendingWork? {
+        guard cause == PendingWork.memory, !isResumed else { return nil }
+        return PendingWork(since: detectedAt, reason: PendingWork.memory, bytes: bytes, picksUp: picksUp == true)
+    }
 }

@@ -74,15 +74,32 @@ of the time, or the work 40%, for thirty seconds:
 
 1. Processes a chat left running more than ten minutes after its CLI went away are ended.
 2. If the stall holds, the chat whose processes hold the most memory is ended, whole and alone.
-   The chat says so, with the numbers, and the model is told at its next message that its work
-   was ended and why.
+   The chat says so, with the numbers, and waits under Pending in the apps.
 3. It rests 45 seconds and looks again.
 
 A stall on a machine where the server's work holds less than a tenth of the memory is not the
 work's doing: nothing is ended, and the log says so once. `BRIDGE_RELIEF=0` turns all of it off.
 
 Work that reaches `BRIDGE_WORK_MEMORY_MAX` is ended by the kernel, the whole chat that asked for
-more and nothing else. The server says so in that chat and tells the model the same way.
+more and nothing else. The chat waits under Pending the same way.
+
+### Going on by itself
+
+A chat ended for memory is not over. Its turn is set aside with what it had done (`pending` on its
+row, `cause`, `bytes` and `picksUp` on its interruption), and the server goes on with it once the
+machine has stalled less than 5% of the time for `BRIDGE_PICK_UP` seconds (60) and has room for what
+the chat held. One goes at a time, the one that has waited longest first, with up to two minutes
+before the next. No chat asks for more than half of what the work of all of them may take
+(`BRIDGE_WORK_MEMORY_HIGH`, or the machine's memory), and the longer one waits the less it asks for:
+half of that after ten minutes, nothing after thirty. So a chat that held more than is ever free does
+not wait on an idle machine. Its model is told why
+it stopped and to hold less at once: fewer jobs in parallel, one build at a time.
+
+A chat that is ended again each time it goes on is picked up three times in three hours, at once, then
+after five minutes and after fifteen. Then it is pinned and left to you, and says so. A message from
+you takes a waiting chat back at any time, "Continue now" goes on without waiting, and one you carried
+on in a terminal is let go. Waiting chats survive a restart of the server. `BRIDGE_PICK_UP=0` leaves
+every one of them to you.
 
 ## A server that has stopped answering
 

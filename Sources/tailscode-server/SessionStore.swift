@@ -221,6 +221,9 @@ actor SessionStore {
     /// front of does not, which is why it is a decision and not a behaviour.
     private let autoResumeDefault: Bool
 
+    /// Whether a conversation ended to free memory goes on by itself (``PickUpJudge``).
+    private let picksUpPending: Bool
+
     /// The long-lived CLI behind each conversation, and the turn each one currently has open. A
     /// process outlives its turns so the work a turn leaves running in the background outlives it
     /// too; it is let go once it has been idle for ``processTTL`` with nothing running.
@@ -338,7 +341,7 @@ actor SessionStore {
         runner: ClaudeRunner, defaults: MachineDefaults, storeURL: URL,
         projectsDir: String = "", pusher: LiveActivityPusher = LiveActivityPusher(client: nil),
         devicePusher: DevicePusher = DevicePusher(client: nil, devicesURL: nil),
-        autoResumeDefault: Bool = false, processTTL: TimeInterval = 1800, processPool: Int = 4,
+        autoResumeDefault: Bool = false, picksUpPending: Bool = true, processTTL: TimeInterval = 1800, processPool: Int = 4,
         abortGrace: TimeInterval = 5, launchTimeout: TimeInterval = 300,
         turnSilenceTTL: TimeInterval = 7200, stallWindow: TimeInterval = ClaudeProcess.stallWindow,
         agentFollowInterval: TimeInterval = 4, ompSessionsRoot: String? = nil,
@@ -346,6 +349,7 @@ actor SessionStore {
     ) {
         self.uploads = uploads
         self.autoResumeDefault = autoResumeDefault
+        self.picksUpPending = picksUpPending
         self.agentFollowInterval = agentFollowInterval
         self.ompSessionsRoot =
             ompSessionsRoot
@@ -430,9 +434,11 @@ actor SessionStore {
             // A turn this bridge is running IS liveness, regardless of transcript recency: a
             // single tool can run quietly for ten minutes, and the row must not flicker to idle
             // while the process the bridge spawned is still working.
-            summary.active = activeClaudeIDs.contains(claudeID)
-                || inFlight.contains(id)
-                || (runnerTurnClaudeIDs[claudeID] ?? 0) > 0
+            let waiting = waitingWork(of: session, transcriptMoved: transcriptDates[claudeID])
+            summary.active = waiting == nil
+                && (activeClaudeIDs.contains(claudeID)
+                    || inFlight.contains(id)
+                    || (runnerTurnClaudeIDs[claudeID] ?? 0) > 0)
             // The record says what the session was created with; the transcript says what
             // answered last. A `/model` typed into a terminal only exists in the transcript.
             if let observed = settings[claudeID] {
@@ -440,7 +446,7 @@ actor SessionStore {
                 summary.effort = Self.reconciledEffort(
                     stored: summary.effort, observed: observed.effort)
             }
-            if let working = agents[claudeID] {
+            if waiting == nil, let working = agents[claudeID] {
                 summary.agents = working.count
                 summary.agentTask = working.task
             }
@@ -454,6 +460,7 @@ actor SessionStore {
             }
             if let interruption = session.interruption, !interruption.isResumed {
                 summary.interrupted = true
+                summary.pending = waiting
             }
             if (autoContinues[id] ?? 0) > 0, summary.active == true {
                 summary.resuming = true
@@ -470,6 +477,15 @@ actor SessionStore {
             return summary
         }
         .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// What the conversation waits for, if its work was ended to free memory. The transcript such an
+    /// ending leaves reads as a turn still going for minutes, so only one that was written to since
+    /// says that somebody carried it on in a terminal.
+    private func waitingWork(of session: Session, transcriptMoved moved: Date?) -> PendingWork? {
+        guard let interruption = session.interruption, let pending = interruption.pending else { return nil }
+        guard let moved, moved > interruption.detectedAt.addingTimeInterval(Self.endingSlack) else { return pending }
+        return nil
     }
 
     /// Where the conversation worked, by the record it is in now, or by the last one that said when
@@ -1154,6 +1170,7 @@ actor SessionStore {
         autoContinues[id] = 0
         cooldowns[id] = nil
         guard sessions.contains(id) else { return .unknownSession }
+        takeOver(id)
         if let features, sessions.peek(id)?.claudeSessionID == nil, sessions.peek(id)?.clientFeatures == nil {
             sessions.edit(id) { $0.clientFeatures = features }
         }
@@ -1910,6 +1927,7 @@ actor SessionStore {
         openTurns[id] != nil || inFlight.contains(id) || !(pendingPrompts[id]?.isEmpty ?? true)
             || (!pausedQueues.contains(id) && !(sharedQueues[id]?.isEmpty ?? true))
             || carriedWork[id] != nil || cooldowns[id].map { $0 > Date() } == true
+            || sessions.peek(id)?.interruption?.pending?.picksUp == true
     }
 
     /// Whether a notice held since `moment` while its person was at a desk is still worth sending:
@@ -2252,20 +2270,117 @@ actor SessionStore {
     /// ended that conversation's work.
     private var reliefBriefs: [String: String] = [:]
 
-    /// The server ended a conversation's processes to keep the machine answering. The model is
-    /// told at its next message, the person in the chat, once the turn the processes carried has
-    /// closed so the line lands after what the turn had said, and the chat is pinned so the place
-    /// to go on from is at the top of every list until they say otherwise.
+    /// The server, or the kernel at the work's limit, ended a conversation's processes to keep the
+    /// machine answering. A turn that was open is set aside as it closes (``finishTurn``), which
+    /// may be before this is heard; work the conversation was only carrying is set aside here. One
+    /// that had nothing under way is told what was ended, and its model at its next message.
     func workEnded(_ event: ReliefEvent) async {
         guard event.kind == "ended" || event.kind == "out-of-memory", let label = event.label,
             let id = sessions.contains(label) ? label : sessions.ids.first(where: { WorkGroups.leafName($0) == label })
         else { return }
-        reliefBriefs[id] = Warden.brief(event)
-        applyMarks(id, MarkChange(pinned: true), updatedAt: nil)
+        let slack = event.at.addingTimeInterval(-Self.endingSlack)
+        let carried = carriedWork[id] != nil
+            || (lastWorkEnd[sessions.peek(id)?.claudeSessionID ?? id] ?? .distantPast) >= slack
         for _ in 0..<25 where openTurns[id] != nil {
             try? await Task.sleep(for: .milliseconds(200))
         }
-        note(id, Warden.notice(event))
+        guard (sessions.peek(id)?.interruption?.detectedAt ?? .distantPast) < slack || !isPending(id) else { return }
+        ReliefMarks.shared.unmark(label)
+        guard carried, openTurns[id] == nil, stoppedAt[id] == nil, let session = sessions[id],
+            let asked = session.messages.last(where: \.isPrompt)
+        else {
+            reliefBriefs[id] = Warden.brief(event)
+            note(id, Warden.notice(event, .nothingLost))
+            return
+        }
+        setAside(
+            id,
+            CutTurn(turnID: UUID().uuidString, prompt: Self.plainText(asked), startedAt: asked.createdAt),
+            for: event)
+    }
+
+    /// How long word of an ending may take to get here: the kernel's own endings are only seen on
+    /// the next look at the groups.
+    private static let endingSlack: TimeInterval = 5
+
+    /// What is known of a turn whose processes were ended under it.
+    private struct CutTurn {
+        var turnID: String
+        var prompt: String
+        var startedAt: Date
+    }
+
+    /// Whether the conversation was ended to free memory and nobody has gone on with it yet.
+    func isPending(_ id: String) -> Bool { sessions.peek(id)?.interruption?.pending != nil }
+
+    /// Files a conversation whose work was ended to free memory as one that goes on by itself
+    /// (``runPickUps``). One that was ended every time it went on is pinned and left to the person
+    /// instead, who is told.
+    private func setAside(_ id: String, _ turn: CutTurn, for event: ReliefEvent) {
+        guard var session = sessions[id] else { return }
+        let now = Date()
+        let endings =
+            (session.memoryEndings ?? []).filter { now.timeIntervalSince($0) < PickUpJudge.remembered } + [now]
+        let picksUp = picksUpPending && endings.count <= PickUpJudge.attempts
+        let interruption = Interruption(
+            turnID: turn.turnID, prompt: turn.prompt, startedAt: turn.startedAt, detectedAt: now,
+            claudeSessionID: session.claudeSessionID, progress: TurnRecovery.progress(in: session.messages),
+            queued: (pendingPrompts[id] ?? []).map(\.displayPrompt), resumedAt: nil, cause: PendingWork.memory,
+            bytes: event.bytes, picksUp: picksUp, brief: Warden.brief(event))
+        session.interruption = interruption
+        session.memoryEndings = endings
+        session.updatedAt = now
+        sessions[id] = session
+        pendingPrompts[id] = nil
+        inFlight.remove(id)
+        clearJournal(id)
+        persist()
+        note(id, Warden.notice(event, picksUp ? .picksUp : .waits))
+        let caster = broadcaster(for: id)
+        caster.send(.interrupted(interruption))
+        caster.send(.status("idle"))
+        guard !picksUp else { return }
+        applyMarks(id, MarkChange(pinned: true), updatedAt: nil)
+        tellInterrupted(id, interruption, session: session)
+    }
+
+    /// The conversations waiting for memory that the server goes on with by itself.
+    func waitingForMemory(now: Date = Date()) -> [WaitingWork] {
+        order.compactMap { id in
+            guard let session = sessions.peek(id), let pending = session.interruption?.pending, pending.picksUp,
+                !inFlight.contains(id)
+            else { return nil }
+            return WaitingWork(
+                id: id, waited: now.timeIntervalSince(pending.since), bytes: pending.bytes ?? 0,
+                endings: session.memoryEndings?.count ?? 1)
+        }
+    }
+
+    /// Goes on with a conversation that waited for memory, unless somebody already carried it on in a
+    /// terminal, where two of it would write to one transcript.
+    func pickUp(_ id: String) async {
+        guard let interruption = sessions.peek(id)?.interruption, interruption.pending?.picksUp == true else { return }
+        if let claudeID = interruption.claudeSessionID, let path = await index?.path(for: claudeID),
+            let asked = TranscriptParser.messages(at: URL(fileURLWithPath: path)).last(where: \.isPrompt),
+            asked.createdAt > interruption.detectedAt
+        {
+            dismissInterruption(id)
+            return
+        }
+        guard isPending(id) else { return }
+        resumeInterrupted(id)
+    }
+
+    /// The person speaks in a conversation that was waiting for memory: it is theirs again, and its
+    /// model hears of the ending ahead of their words.
+    private func takeOver(_ id: String) {
+        guard let session = sessions.peek(id) else { return }
+        if session.memoryEndings != nil { sessions.edit(id) { $0.memoryEndings = nil } }
+        guard let interruption = session.interruption, interruption.pending != nil else { return }
+        reliefBriefs[id] = ResumeBrief.takenOver(interruption)
+        sessions.edit(id) { $0.interruption = nil }
+        persist()
+        broadcaster(for: id).send(.interrupted(nil))
     }
 
     /// `prompt` with what the server owes the model about this conversation ahead of it, once.
@@ -2482,6 +2597,7 @@ actor SessionStore {
     {
         guard sessions.contains(id) else { return .unknownSession }
         autoContinues[id] = 0
+        takeOver(id)
         if pausedQueues.remove(id) != nil { publishQueue(id) }
         let runner = quiet ? text + Self.quietNote : text
         if quiet { quietTurns.insert(id) }
@@ -4267,7 +4383,7 @@ actor SessionStore {
 
     /// Starts the head of the queue when nothing is running and nothing holds the queue back.
     private func drainQueueIfIdle(_ id: String) {
-        guard !holdsMessages(id), !pausedQueues.contains(id), sessions.contains(id),
+        guard !holdsMessages(id), !pausedQueues.contains(id), !isPending(id), sessions.contains(id),
             let head = popQueueHead(id)
         else { return }
         startQueued(id, head)
@@ -4296,6 +4412,7 @@ actor SessionStore {
         }
         autoContinues[id] = 0
         cooldowns[id] = nil
+        takeOver(id)
         let held = Self.held(
             id: itemID, text: request.text, kind: kind, model: request.model,
             effort: request.effort, stored: keepAttachments(attachments, sessionID: id))
@@ -4349,6 +4466,7 @@ actor SessionStore {
     /// Lets a held queue run again, starting its head when the session is idle.
     func resumeQueue(_ id: String) -> QueueChangeOutcome {
         guard sessions.contains(id) else { return .unknownSession }
+        takeOver(id)
         if pausedQueues.remove(id) != nil { publishQueue(id) }
         drainQueueIfIdle(id)
         return .changed(queueSnapshot(id))
@@ -4440,11 +4558,26 @@ actor SessionStore {
     /// The boundary record lands in the transcript around the time the turn ends, not before it.
     private static let compactionFillAttempts = 6
 
+    /// Gives the conversation to whoever is next in it: the model the answer hands to, or what waits
+    /// in its queue.
+    private func goOn(_ id: String, handsTo: String?) {
+        if let handsTo, pendingPrompts[id]?.isEmpty ?? true, let session = sessions.peek(id) {
+            passFloor(id, from: ownSpeaker(session), to: handsTo)
+        } else {
+            handovers[id] = nil
+            advanceQueue(id)
+        }
+    }
+
     private func finishTurn(
         _ id: String, outcome: ClaudeRunner.Outcome, turnClaudeID: String, startedAt: Date
     ) {
         let turnDuration = Date().timeIntervalSince(startedAt)
         turnProcessIDs[id] = nil
+        let freed = stoppedTurns.contains(id)
+            ? nil : ReliefMarks.shared.claim(WorkGroups.leafName(id), since: startedAt)
+        let record = journal.turns[id]
+        let resumed = sessions.peek(id)?.interruption
         clearJournal(id)
         liveTurns[id] = nil
         settledTurnMessageIDs[id] = outcome.messages.last { $0.role == .assistant }?.id
@@ -4459,12 +4592,17 @@ actor SessionStore {
             .joined(separator: "\n")
         var handsTo: String?
         defer {
-            queueBackgroundContinuation(id, answer: answer)
-            if let handsTo, pendingPrompts[id]?.isEmpty ?? true, let session = sessions.peek(id) {
-                passFloor(id, from: ownSpeaker(session), to: handsTo)
-            } else {
+            if let freed {
                 handovers[id] = nil
-                advanceQueue(id)
+                setAside(
+                    id,
+                    CutTurn(
+                        turnID: record?.turnID ?? UUID().uuidString, prompt: resumed?.prompt ?? record?.displayPrompt ?? "",
+                        startedAt: startedAt),
+                    for: freed)
+            } else {
+                queueBackgroundContinuation(id, answer: answer)
+                goOn(id, handsTo: handsTo)
             }
         }
         guard var session = sessions[id] else { return }
@@ -4502,9 +4640,10 @@ actor SessionStore {
         let failureText = failedMessages.removeValue(forKey: id)
         let wasStopped = stoppedTurns.contains(id)
         let wasFailed = failedTurns.contains(id)
-        let settled = CardDetail.settled(
+        let closed = CardDetail.settled(
             ending: ending, stopped: stoppedTurns.remove(id) != nil,
             failed: failedTurns.remove(id) != nil)
+        let settled = freed == nil ? closed : .interrupted
         let quiet = quietTurns.remove(id) != nil && !wasFailed && !wasStopped
             && Self.saysNothingNew(answer)
         if let observer = turnEndObserver {
@@ -4513,18 +4652,18 @@ actor SessionStore {
                 quiet: quiet)
             Task { await observer(id, note) }
         }
-        if !wasStopped, !wasFailed { handsTo = nextToSpeak(id, after: nil, answer: answer) }
+        if !wasStopped, !wasFailed, freed == nil { handsTo = nextToSpeak(id, after: nil, answer: answer) }
         guard handsTo == nil else { return }
         tellOfEnding(
             id, session: session, messages: outcome.messages, answer: answer, startedAt: startedAt, settled: settled,
-            failure: wasFailed ? (failureText ?? "") : nil, quiet: quiet)
+            failure: wasFailed ? (failureText ?? "") : nil, quiet: quiet, goesOn: freed != nil)
     }
 
     /// Says that a turn ended, wherever somebody waits to hear it: the devices, the Live Activity
     /// and the stretch of work the turn belongs to.
     private func tellOfEnding(
         _ id: String, session: Session, messages: [Message], answer: String, startedAt: Date,
-        settled: CardDetail, failure: String?, quiet: Bool
+        settled: CardDetail, failure: String?, quiet: Bool, goesOn: Bool = false
     ) {
         let now = Date()
         let turnDuration = now.timeIntervalSince(startedAt)
@@ -4546,6 +4685,12 @@ actor SessionStore {
         lastEndings[id] = LastTurnEnding(
             ending: waitEnding, title: title, toolCount: toolCount, duration: turnDuration,
             lastMessageID: messages.last?.id, endedAt: now)
+        guard !goesOn else {
+            toCard {
+                await $0.endTurn(sessionID: id, toolCount: toolCount, ending: .interrupted, title: title, now: now)
+            }
+            return
+        }
         let notice = NoticePush.additions(
             sessionID: id, messages: messages, settled: settled,
             duration: turnDuration, toolCount: toolCount,
@@ -4900,6 +5045,13 @@ actor SessionStore {
         caster.send(.interrupted(interruption))
         caster.send(.status("idle"))
         drainQueueIfIdle(id)
+        tellInterrupted(id, interruption, session: session)
+        guard session.autoResume ?? autoResumeDefault else { return }
+        resumeInterrupted(id)
+    }
+
+    /// Says that a turn was cut off and waits for the person, wherever somebody waits to hear it.
+    private func tellInterrupted(_ id: String, _ interruption: Interruption, session: Session) {
         let title = session.title
         let tools = interruption.progress.toolCount
         let duration = interruption.detectedAt.timeIntervalSince(interruption.startedAt)
@@ -4914,7 +5066,7 @@ actor SessionStore {
         noteEnding(
             id, began: interruption.startedAt, tools: tools,
             ending: PendingEnding(
-                title: title, claudeID: record.claudeSessionID ?? id, failed: true,
+                title: title, claudeID: interruption.claudeSessionID ?? id, failed: true,
                 ending: .interrupted, endedAt: now, lastMessageID: nil, notice: notice))
         toCard {
             await $0.endTurn(
@@ -4925,8 +5077,6 @@ actor SessionStore {
                 sessionID: id, title: title, toolCount: tools, failed: true,
                 duration: duration, goal: nil, notice: notice, occasion: .turnClosed)
         }
-        guard session.autoResume ?? autoResumeDefault else { return }
-        resumeInterrupted(id)
     }
 
     func interruption(_ id: String) -> Interruption? { sessions.peek(id)?.interruption }
@@ -4966,11 +5116,16 @@ actor SessionStore {
     @discardableResult
     func dismissInterruption(_ id: String) -> DismissOutcome {
         guard var session = sessions[id] else { return .unknownSession }
-        guard session.interruption != nil else { return .noInterruption }
+        guard let interruption = session.interruption else { return .noInterruption }
         session.interruption = nil
+        session.memoryEndings = nil
         sessions[id] = session
         persist()
         broadcaster(for: id).send(.interrupted(nil))
+        if interruption.pending != nil {
+            reliefBriefs[id] = ResumeBrief.takenOver(interruption)
+            drainQueueIfIdle(id)
+        }
         return .dismissed
     }
 

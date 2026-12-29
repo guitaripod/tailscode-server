@@ -359,9 +359,13 @@ struct ReliefJudgeTests {
         let event = ReliefEvent(
             at: Date(), kind: "ended", label: "CHAT", bytes: UInt64(14.2 * Double(1 << 30)), processes: 37,
             machineStall: 61.4, workStall: 12)
-        #expect(Warden.notice(event).contains("61% of the time"))
-        #expect(Warden.notice(event).contains("37 processes held 14.2 GB"))
-        #expect(Warden.notice(event).contains("pinned until you unpin it"))
+        for outlook in [Warden.Outlook.picksUp, .waits, .nothingLost] {
+            #expect(Warden.notice(event, outlook).contains("61% of the time"))
+            #expect(Warden.notice(event, outlook).contains("37 processes held 14.2 GB"))
+        }
+        #expect(Warden.notice(event, .picksUp).contains("goes on by itself"))
+        #expect(Warden.notice(event, .waits).contains("pinned until you unpin it"))
+        #expect(!Warden.notice(event, .nothingLost).contains("Send a message"))
         #expect(Warden.brief(event).contains("14.2 GB"))
         #expect(Warden.size(640 << 20) == "640 MB")
     }

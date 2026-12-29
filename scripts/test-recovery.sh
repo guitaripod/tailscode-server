@@ -183,8 +183,9 @@ stage_answers() {
 }
 
 stage_relief() {
-  say "relief: a chat whose work stalls on memory is ended, alone, and told why"
-  start relief Delegate=yes NotifyAccess=main MemoryMax=4G -- BRIDGE_WORK_MEMORY_HIGH=192M BRIDGE_WORK_SWAP_MAX=64M || return
+  say "relief: a chat whose work stalls on memory is ended, alone, and goes on by itself once it is quiet"
+  start relief Delegate=yes NotifyAccess=main MemoryMax=4G -- \
+    BRIDGE_WORK_MEMORY_HIGH=192M BRIDGE_WORK_SWAP_MAX=64M BRIDGE_PICK_UP=8 || return
   local hungry idle server before
   idle="$(new_chat)"; send "$idle" "hello"
   hungry="$(new_chat)"; send "$hungry" "hog 1024 0 600"
@@ -195,9 +196,12 @@ stage_relief() {
   check "the server is the same process" '[ "$(main_pid)" = "$server" ]'
   check "the other chat's CLI is still there" '[ "$(pids_named fake-claude | wc -l)" = $((before - 1)) ]'
   check "GET /recovery tells of it" 'api GET /recovery | grep -q "\"kind\":\"ended\""'
-  check "the chat says what was ended" 'await 15 "api GET /sessions/$hungry | grep -q \"Ended this chat\""'
-  send "$hungry" "carry on"
-  check "the model is told at its next message" 'await 15 "grep -q \"did not end by itself\" \"$STATE/prompts.log\""'
+  check "the chat says it was paused" 'await 15 "api GET /sessions/$hungry | grep -q \"Paused this chat\""'
+  check "it is pending in the list and goes on by itself" 'await 10 "api GET /sessions | grep -q \"\\\"picksUp\\\":true\""'
+  check "it is not pinned" '! api GET /sessions | grep -q "\"pinned\":true"'
+  check "it is picked up unasked, and its model told why it stopped" \
+    'await 180 "grep -q \"did not end by itself\" \"$STATE/prompts.log\""'
+  check "it is pending no more" 'await 15 "! api GET /sessions | grep -q \"\\\"pending\\\"\""'
   stop_unit
 }
 
@@ -208,10 +212,11 @@ stage_limit() {
   local chat server
   chat="$(new_chat)"; send "$chat" "hog 1024 0 600"
   server="$(main_pid)"
-  check "the chat says the machine ended it" 'await 40 "api GET /sessions/$chat | grep -q \"ended by the machine\""'
+  check "the chat says the machine ended it" 'await 40 "api GET /sessions/$chat | grep -q \"reached the limit on their memory\""'
+  check "it is pending in the list" 'await 15 "api GET /sessions | grep -q \"\\\"pending\\\"\""'
   check "the hog is gone" '[ -z "$(pids_named hog.py)" ]'
   check "the server is the same process" '[ "$(main_pid)" = "$server" ]'
-  check "GET /recovery tells of it" 'api GET /recovery | grep -q "\"kind\":\"out-of-memory\""'
+  check "GET /recovery tells of it" 'await 10 "api GET /recovery | grep -q \"\\\"kind\\\":\\\"out-of-memory\\\"\""'
   stop_unit
 }
 

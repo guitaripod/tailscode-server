@@ -353,6 +353,13 @@ final class WorkGroups: @unchecked Sendable {
         return kills
     }
 
+    /// The same for one group, nothing when it was never ended or is gone.
+    func memoryKills(of label: String) -> UInt64? {
+        guard let text = Self.read("\(path(of: label))/memory.events") else { return nil }
+        let events = Self.fields(text)
+        return (events["oom_group_kill"] ?? events["oom_kill"]).flatMap { $0 > 0 ? $0 : nil }
+    }
+
     /// The control group this process stands in, as a directory.
     static func ownGroup() -> String? {
         guard let text = ProcessProbe.readProcText("/proc/self/cgroup") else { return nil }

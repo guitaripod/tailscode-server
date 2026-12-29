@@ -317,6 +317,12 @@ interruption is a state, not silence: it records the progress the transcript pro
 files touched, commands issued, how far the answer got — and surfaces on the session
 (`Session.interruption`, `SessionSummary.interrupted`) until someone acts on it.
 
+A turn the server itself ended to free memory is an interruption too, and says so: `cause` is
+`"memory"`, `bytes` what its processes held, and `picksUp` whether the server goes on with it by
+itself. Its row in `GET /sessions` carries `pending: {since, reason, bytes?, picksUp}` until it goes
+on, is dismissed, or gets a message, which takes it back. With `picksUp` false it waits for the person
+like any other interruption. Absent `cause` means the machine went down ([docs/recovery.md](recovery.md)).
+
 `POST /sessions/:id/resume` continues the turn with a composed brief telling the model what its
 own transcript says it already did — never a blind re-send of the original prompt. `dismiss` sets
 it aside; `auto-resume` (per session, or `BRIDGE_AUTO_RESUME=1` machine-wide) does the resuming
