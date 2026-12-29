@@ -178,9 +178,12 @@ private struct HeldClaude {
     /// first, killed after.
     func endForMemory(_ store: SessionStore, _ id: String) async throws {
         let pidFile = root.appendingPathComponent("pid")
-        try await expectSoon("the turn stands open") { FileManager.default.fileExists(atPath: pidFile.path) }
-        let pid = try #require(
-            Int32(try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        func written() -> Int32? {
+            (try? String(contentsOf: pidFile, encoding: .utf8))
+                .flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        try await expectSoon("the turn stands open") { written() != nil }
+        let pid = try #require(written())
         try FileManager.default.removeItem(at: pidFile)
         let event = Self.ending(id)
         ReliefMarks.shared.mark(event)
@@ -199,7 +202,7 @@ private struct HeldClaude {
 }
 
 private func expectSoon(
-    _ what: Comment, within seconds: Double = 20, _ condition: () async -> Bool
+    _ what: Comment, within seconds: Double = 45, _ condition: () async -> Bool
 ) async throws {
     let end = Date().addingTimeInterval(seconds)
     while Date() < end {

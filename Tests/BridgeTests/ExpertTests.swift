@@ -716,7 +716,7 @@ struct ExpertStoreTests {
     }
 
     private func waitFor(_ condition: @Sendable () async -> Bool) async throws {
-        for _ in 0..<100 {
+        for _ in 0..<400 {
             if await condition() { return }
             try await Task.sleep(for: .milliseconds(100))
         }

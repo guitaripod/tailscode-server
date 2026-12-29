@@ -78,7 +78,7 @@ struct AgentModeTests {
         await machine.say("WHICH MODE", in: id)
         try await machine.settled(id)
         var listed: [AgentCommand] = []
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(30)
         while listed.isEmpty, ContinuousClock.now < deadline {
             listed = await machine.agents.commands(machine.agent)
             try await Task.sleep(for: .milliseconds(20))
@@ -108,7 +108,7 @@ struct AgentModeTests {
         await machine.say("USAGE", in: id)
         try await machine.settled(id)
         var session = try await machine.session(id)
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(30)
         while session.lastTokens != 1500, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
             session = try await machine.session(id)

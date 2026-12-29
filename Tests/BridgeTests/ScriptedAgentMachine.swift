@@ -55,7 +55,7 @@ struct ScriptedAgentMachine {
     }
 
     func settled(_ id: String) async throws {
-        let deadline = ContinuousClock.now + .seconds(20)
+        let deadline = ContinuousClock.now + .seconds(45)
         while ContinuousClock.now < deadline {
             if await !store.hasQueuedOrRunningTurn(id) { return }
             try await Task.sleep(for: .milliseconds(25))

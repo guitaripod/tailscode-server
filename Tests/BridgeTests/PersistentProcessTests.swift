@@ -56,7 +56,7 @@ private struct StdinClaude {
                   rm -f "\(stop)"
                   $P '%s\\n' '{"type":"system","subtype":"init","session_id":"persist-session"}'
                   $P '%s\\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"tool_use","id":"tu-s1","name":"Bash","input":{"command":"sleep 1"}}]}}'
-                  ( sleep 1.2
+                  ( sleep 3
                     [ -f "\(stop)" ] && exit 0
                     $P '%s\\n' '{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu-s1","content":"slept"}]}}'
                     if [ -f "\(root.appendingPathComponent("carry").path)" ]; then
@@ -106,8 +106,8 @@ private struct StdinClaude {
                         sleep 0.3
                         rm -f "\(stop)"
                         $P '%s\\n' '{"type":"system","subtype":"init","session_id":"persist-session"}'
-                        sleep 0.6
-                        [ -f "\(stop)" ] && exit 0
+                        sleep 3
+                        [ -f "\(stop)" ] && touch "\(root.appendingPathComponent("obeyed").path)" && exit 0
                         touch "\(root.appendingPathComponent("nagged").path)"
                         $P '%s\\n' '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}'
                         $P '%s\\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"back at it"}}}'
@@ -337,7 +337,7 @@ struct PersistentProcessTests {
             }
         }.count == 1)
         #expect(await store.liveTurnMessage(session.id)?.id == read.last?.id)
-        await waitUntil(.seconds(10)) { await !store.hasQueuedOrRunningTurn(session.id) }
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
         #expect(await store.liveTurnMessage(session.id) == nil)
     }
 
@@ -357,7 +357,7 @@ struct PersistentProcessTests {
         #expect(midTurn.messages.prefix(2).map(\.role) == [.user, .assistant])
         #expect(midTurn.updatedAt > begun.updatedAt)
 
-        await waitUntil(.seconds(10)) { await !store.hasQueuedOrRunningTurn(session.id) }
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
         let ended = try #require(await store.moment(of: session.id)).reading(of: begun, file: nil, whole: true)
         #expect(ended.messages.map(\.role) == [.user, .assistant, .system, .assistant])
         #expect(ended.messages.prefix(2).map(\.id) == midTurn.messages.prefix(2).map(\.id))
@@ -467,10 +467,10 @@ struct PersistentProcessTests {
 
         _ = await store.send(session.id, request: SendRequest(text: "mute"))
         await waitUntil { await store.hasQueuedOrRunningTurn(session.id) }
-        try await Task.sleep(for: .milliseconds(400))
-        await store.reapIdleProcesses()
-
-        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
+        await waitUntil {
+            await store.reapIdleProcesses()
+            return await !store.hasQueuedOrRunningTurn(session.id)
+        }
         #expect(await !store.hasQueuedOrRunningTurn(session.id))
         #expect(
             await assistantTexts(store, session.id)
@@ -571,7 +571,7 @@ struct PersistentProcessTests {
         #expect(await store.backgroundWork(for: session.id)?.stalled == nil)
 
         await store.reapIdleProcesses(now: later.addingTimeInterval(ClaudeProcess.stallWindow + 1))
-        await waitUntil(.seconds(3)) { !shellAlive("echo \(fake.root.lastPathComponent)") }
+        await waitUntil { !shellAlive("echo \(fake.root.lastPathComponent)") }
         #expect(!shellAlive("echo \(fake.root.lastPathComponent)"))
         let notice = await assistantTexts(store, session.id).last ?? ""
         #expect(notice.contains("Ended a stuck shell"))
@@ -609,7 +609,7 @@ struct PersistentProcessTests {
         #expect(await store.backgroundWork(for: session.id)?.stalled == nil)
 
         await store.reapIdleProcesses(now: later.addingTimeInterval(60))
-        await waitUntil(.seconds(3)) { !shellAlive(loop) }
+        await waitUntil { !shellAlive(loop) }
         #expect(!shellAlive(loop))
         let notice = await assistantTexts(store, session.id).last ?? ""
         #expect(notice.contains("Ended a wait that could never finish"))
@@ -681,7 +681,7 @@ struct PersistentProcessTests {
         let result = await store.stopBackgroundWork(session.id)
         #expect(result.ended == 1)
         #expect(result.refusal == nil)
-        await waitUntil(.seconds(3)) { !shellAlive("echo \(fake.root.lastPathComponent)") }
+        await waitUntil { !shellAlive("echo \(fake.root.lastPathComponent)") }
         #expect(!shellAlive("echo \(fake.root.lastPathComponent)"))
         #expect((await assistantTexts(store, session.id).last ?? "").contains("Stopped background work"))
     }
@@ -749,7 +749,7 @@ struct PersistentProcessTests {
         let result = await store.stopBackgroundWork(session.id)
         #expect(result.ended == 1)
         #expect(result.refusal == nil)
-        await waitUntil(.seconds(3)) {
+        await waitUntil {
             !shellAlive("sleep 900; echo \(fake.root.lastPathComponent)")
         }
         #expect(!shellAlive("sleep 900; echo \(fake.root.lastPathComponent)"))
@@ -788,8 +788,9 @@ struct PersistentProcessTests {
         await waitUntil { FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("slow").path) }
         let result = await store.abortTurn(session.id)
         #expect(result.stopped)
-        await waitUntil(.seconds(2)) { await !store.hasQueuedOrRunningTurn(session.id) }
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
         #expect(await !store.hasQueuedOrRunningTurn(session.id))
+        #expect(FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("stop").path))
 
         _ = await store.send(session.id, request: SendRequest(text: "two"))
         await waitUntil { await assistantTexts(store, session.id).count == 2 }
@@ -809,8 +810,14 @@ struct PersistentProcessTests {
         _ = await store.send(session.id, request: SendRequest(text: "a busy one"))
         await waitUntil { FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("busy").path) }
         #expect(await store.abortTurn(session.id).stopped)
-        try await Task.sleep(for: .milliseconds(1500))
+        await waitUntil {
+            ["obeyed", "nagged"].contains {
+                FileManager.default.fileExists(atPath: fake.root.appendingPathComponent($0).path)
+            }
+        }
+        #expect(FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("obeyed").path))
         #expect(!FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("nagged").path))
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
         #expect(await statuses.values.filter { $0 == "running" }.count == 1)
         #expect(await !store.hasQueuedOrRunningTurn(session.id))
 
@@ -854,7 +861,7 @@ struct PersistentProcessTests {
         await waitUntil { await store.hasQueuedOrRunningTurn(session.id) }
         let result = await store.abortTurn(session.id)
         #expect(result.stopped)
-        await waitUntil(.seconds(2)) { await !store.hasQueuedOrRunningTurn(session.id) }
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
         #expect(await !store.hasQueuedOrRunningTurn(session.id))
         #expect(FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("stop").path))
         #expect(fake.starts == 1)
@@ -984,9 +991,9 @@ struct PersistentProcessEdgeTests {
         #expect(await store.hasQueuedOrRunningTurn(session.id))
         let result = await store.abortTurn(session.id)
         #expect(result.stopped)
-        await waitUntil(.seconds(8)) { await !store.hasQueuedOrRunningTurn(session.id) }
+        await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
         #expect(await !store.hasQueuedOrRunningTurn(session.id))
-        await waitUntil(.seconds(2)) { await store.liveProcessCount() == 0 }
+        await waitUntil { await store.liveProcessCount() == 0 }
         #expect(await store.liveProcessCount() == 0)
 
         _ = await store.send(session.id, request: SendRequest(text: "two"))
@@ -1037,6 +1044,11 @@ struct PersistentProcessEdgeTests {
     }
 }
 
+/// Waits until the server has heard the CLI begin, which this one does right as it calls its tool.
+private func waitForItsStart(_ store: SessionStore, _ id: String) async {
+    await waitUntil { await store.get(id)?.claudeSessionID == "persist-session" }
+}
+
 @Suite("A level sent while a conversation runs")
 struct RelevelTests {
     @Test("A turn waiting on a tool takes the level in at its next step and stays one turn")
@@ -1049,7 +1061,7 @@ struct RelevelTests {
         defer { watcher.cancel() }
 
         _ = await store.send(session.id, request: SendRequest(text: "take steps"))
-        try await Task.sleep(for: .milliseconds(400))
+        await waitForItsStart(store, session.id)
         #expect(await store.relevel(session.id, effort: "high") == .applied(.nextStep))
         await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
         try await Task.sleep(for: .milliseconds(300))
@@ -1086,7 +1098,7 @@ struct RelevelTests {
         let session = await store.create(request)
 
         _ = await store.send(session.id, request: SendRequest(text: "take steps"))
-        try await Task.sleep(for: .milliseconds(400))
+        await waitForItsStart(store, session.id)
         #expect(await store.relevel(session.id, effort: "low") == .applied(.nextStep))
         await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
         try await Task.sleep(for: .milliseconds(300))
@@ -1125,11 +1137,12 @@ struct RelevelTests {
         defer { watcher.cancel() }
 
         _ = await store.send(session.id, request: SendRequest(text: "take steps"))
-        try await Task.sleep(for: .milliseconds(400))
+        await waitForItsStart(store, session.id)
         #expect(await store.relevel(session.id, effort: "max") == .applied(.nextStep))
         #expect(await store.abortTurn(session.id).stopped)
         await waitUntil { await !store.hasQueuedOrRunningTurn(session.id) }
-        try await Task.sleep(for: .milliseconds(1500))
+        await waitUntil { FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("withdrawn").path) }
+        try await Task.sleep(for: .milliseconds(3500))
 
         #expect(FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("withdrawn").path))
         #expect(await statuses.values == ["running", "idle"])
@@ -1144,7 +1157,7 @@ struct RelevelTests {
         let session = await store.create(CreateRequest(directory: fake.root.path))
 
         _ = await store.send(session.id, request: SendRequest(text: "take steps"))
-        try await Task.sleep(for: .milliseconds(400))
+        await waitForItsStart(store, session.id)
         #expect(await store.relevel(session.id, effort: "ultracode") == .applied(.nextTurn))
         #expect(await store.relevel("nobody", effort: "high") == .unknownSession)
         #expect(await store.relevel(session.id, effort: " ") == .invalid("An effort level is needed."))

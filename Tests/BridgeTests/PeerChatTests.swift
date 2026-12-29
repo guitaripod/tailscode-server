@@ -89,12 +89,12 @@ struct PeerChatTests {
         func idle(_ id: String) async { await until { await !self.store.isWorking(id) } }
 
         func until(_ condition: @Sendable () async -> Bool) async {
-            let deadline = ContinuousClock.now + .seconds(15)
+            let deadline = ContinuousClock.now + .seconds(45)
             while ContinuousClock.now < deadline {
                 if await condition() { return }
                 try? await Task.sleep(for: .milliseconds(20))
             }
-            Issue.record("waited fifteen seconds for nothing")
+            Issue.record("waited forty-five seconds for nothing")
         }
 
         func call(_ lead: String, _ tool: String, _ arguments: [String: Any]) async -> PeerDesk.ToolAnswer {

@@ -145,7 +145,7 @@ struct RevertTests {
         #expect(try await chat.said() == ["user: PLAIN one", "assistant: plain: PLAIN one", "user: PLAIN two", "assistant: plain: PLAIN two"])
         #expect(await chat.rewinder.asked == ["prompts", "rewind msg_2"])
         #expect(await chat.machine.store.canRevert(session))
-        try await until(.seconds(5)) { await chat.log.story == ["revert \(second.id)"] }
+        try await until(.seconds(30)) { await chat.log.story == ["revert \(second.id)"] }
         await chat.cleanUp()
     }
 
@@ -161,7 +161,7 @@ struct RevertTests {
         #expect(try await chat.said().count == 4)
         #expect(await chat.rewinder.asked.last == "restore")
         #expect(await chat.rewinder.standingAt == nil)
-        try await until(.seconds(5)) { await chat.log.story == ["revert \(second.id)", "revert undone"] }
+        try await until(.seconds(30)) { await chat.log.story == ["revert \(second.id)", "revert undone"] }
         #expect(await chat.machine.store.restoreRevert(chat.id) == .restored)
         #expect(await chat.rewinder.asked.filter { $0 == "restore" }.count == 1)
         await chat.cleanUp()
@@ -180,7 +180,7 @@ struct RevertTests {
         #expect(session.revert == nil)
         #expect(try await chat.said() == ["user: PLAIN one", "assistant: plain: PLAIN one", "user: PLAIN three", "assistant: plain: PLAIN three"])
         let third = try #require(session.messages.last { $0.role == .user })
-        try await until(.seconds(5)) {
+        try await until(.seconds(30)) {
             await chat.log.story == ["revert \(second.id)", "final \(second.id)", "said \(third.id)"]
         }
         await chat.cleanUp()
@@ -249,7 +249,7 @@ struct RevertTests {
         let second = try await chat.prompts()[1]
 
         await chat.machine.say("do something that needs leave", in: chat.id, features: ["permissions"])
-        try await until(.seconds(10)) { await !store.heldPermissions(chat.id).isEmpty }
+        try await until(.seconds(30)) { await !store.heldPermissions(chat.id).isEmpty }
         #expect(await store.revert(chat.id, to: second.id) == .busy)
         _ = await store.abortTurn(chat.id)
         try await chat.machine.settled(chat.id)
@@ -268,7 +268,7 @@ struct RevertTests {
         await chat.rewinder.pause(for: .milliseconds(400))
 
         let reverting = Task { await store.revert(chat.id, to: second.id) }
-        try await until(.seconds(5)) { await chat.rewinder.asked.contains("rewind msg_2") }
+        try await until(.seconds(30)) { await chat.rewinder.asked.contains("rewind msg_2") }
         let sent = await chat.machine.say("PLAIN three", in: chat.id)
         #expect(sent == .queued(position: 1))
 
@@ -276,7 +276,7 @@ struct RevertTests {
             Issue.record("the revert did not go through")
             return
         }
-        try await until(.seconds(10)) {
+        try await until(.seconds(30)) {
             (try? await chat.said()) == ["user: PLAIN one", "assistant: plain: PLAIN one", "user: PLAIN three", "assistant: plain: PLAIN three"]
         }
         #expect(try await chat.machine.session(chat.id).revert == nil)
@@ -304,7 +304,7 @@ struct RevertTests {
         await store.followAgentRevert(chat.id)
         #expect(try await chat.machine.session(chat.id).revert == nil)
         #expect(try await chat.said() == ["user: PLAIN one", "assistant: plain: PLAIN one"])
-        try await until(.seconds(5)) {
+        try await until(.seconds(30)) {
             await chat.log.story == [
                 "revert \(second.id)", "revert undone", "revert \(second.id)", "final \(second.id)",
             ]

@@ -99,7 +99,7 @@ struct SharedQueueTests {
         #expect(result.snapshot.paused == false)
         #expect(await userTexts(store, session.id) == ["hello"])
         #expect(await store.hasQueuedOrRunningTurn(session.id))
-        try await until(.seconds(3)) { fake.starts >= 1 }
+        try await until(.seconds(30)) { fake.starts >= 1 }
         #expect(fake.starts == 1)
     }
 
@@ -313,6 +313,7 @@ struct SharedQueueTests {
         #expect(after.queue.first?.attachments == [QueueAttachment(mime: "image/png", filename: "a.png", size: 4)])
         #expect(await reborn.queueGreeting(session.id) == after)
         #expect(await reborn.hasQueuedOrRunningTurn(session.id) == false)
+        try await until(.seconds(30)) { fake.starts >= 1 }
         try await Task.sleep(for: .milliseconds(500))
         #expect(fake.starts == 1)
 

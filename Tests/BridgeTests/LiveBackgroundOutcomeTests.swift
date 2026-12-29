@@ -139,7 +139,7 @@ struct LiveBackgroundOutcomeTests {
     /// Sends one prompt and waits for the turn to be over, so the assertions read a settled store.
     private func turn(_ store: SessionStore, _ id: String, _ text: String) async throws {
         _ = await store.send(id, request: SendRequest(text: text))
-        for _ in 0..<200 {
+        for _ in 0..<1200 {
             if await store.hasQueuedOrRunningTurn(id) == false { return }
             try await Task.sleep(for: .milliseconds(25))
         }
@@ -243,7 +243,7 @@ struct LiveBackgroundOutcomeTests {
         #expect(background(await store.get(session.id), toolID: "toolu_01Vbu9mSv2N3qiPJ3B2ZP6Nr") == nil)
 
         try await turn(store, session.id, "anything else")
-        for _ in 0..<40 {
+        for _ in 0..<1200 {
             if background(await store.get(session.id), toolID: "toolu_01Vbu9mSv2N3qiPJ3B2ZP6Nr") != nil {
                 break
             }

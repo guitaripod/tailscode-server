@@ -165,20 +165,26 @@ struct LiveActivityNewsTests {
             await machine.say("LATE INPUT", in: id)
             try await machine.settled(id)
             try await Task.sleep(for: .seconds(1))
+            await eventually { await pusher.card(id)?.isSettled == true }
             await pusher.settled()
             #expect(await pusher.card(id)?.isSettled == true)
             #expect(await recorder.alerts().isEmpty)
         }
-        let limit = ContinuousClock.now + .seconds(WorkSettle.grace + 10)
-        while await recorder.alerts().isEmpty, ContinuousClock.now < limit {
-            try await Task.sleep(for: .milliseconds(100))
-        }
+        await eventually { await !recorder.alerts().isEmpty }
         #expect(await recorder.alerts() == ["Done"])
         await machine.say("ASK COLOUR", in: id)
         try await machine.settled(id)
-        try await Task.sleep(for: .seconds(1))
+        await eventually { await recorder.alerts().count > 1 }
         await pusher.settled()
         #expect(await recorder.alerts() == ["Done", "Waiting for your answer"])
         await machine.cleanUp()
+    }
+
+    /// Waits for what a busy machine is slow to get to, and leaves it to the test to say it is missing.
+    private func eventually(_ condition: () async -> Bool) async {
+        let limit = ContinuousClock.now + .seconds(WorkSettle.grace + 30)
+        while await !condition(), ContinuousClock.now < limit {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 }

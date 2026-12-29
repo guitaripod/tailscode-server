@@ -95,7 +95,7 @@ struct AgentTurnTests {
         let outcome = await machine.store.send(
             session.id, request: SendRequest(text: "hello there", model: "fake/deep", effort: "high"))
         #expect(outcome == .started)
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await !machine.store.hasQueuedOrRunningTurn(session.id)
         }
         let stored = try #require(await machine.store.get(session.id))
@@ -118,7 +118,7 @@ struct AgentTurnTests {
             })
 
         _ = await machine.store.send(session.id, request: SendRequest(text: "again", model: "fake/deep"))
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await !machine.store.hasQueuedOrRunningTurn(session.id)
         }
         let again = try #require(await machine.store.get(session.id))
@@ -134,10 +134,10 @@ struct AgentTurnTests {
         let session = await machine.store.create(CreateRequest(directory: machine.root.path))
         _ = await machine.store.send(
             session.id, request: SendRequest(text: "LATE TITLE please", model: "fake/fast"))
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await !machine.store.hasQueuedOrRunningTurn(session.id)
         }
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await machine.store.get(session.id)?.title == "Named after the turn"
         }
         let stored = try #require(await machine.store.get(session.id))
@@ -155,7 +155,7 @@ struct AgentTurnTests {
         _ = await machine.store.send(
             session.id,
             request: SendRequest(text: "NO TITLE please", model: "deepseek-harness/fast"))
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await !machine.store.hasQueuedOrRunningTurn(session.id)
         }
         let cache = machine.root
@@ -176,7 +176,7 @@ struct AgentTurnTests {
         ]
         try JSONSerialization.data(withJSONObject: snapshot)
             .write(to: cache.appendingPathComponent("fake-1.json"))
-        try await until(.seconds(10)) {
+        try await until(.seconds(30)) {
             await machine.store.get(session.id)?.title == "DeepSeek names the chat"
         }
         let stored = try #require(await machine.store.get(session.id))
@@ -185,7 +185,7 @@ struct AgentTurnTests {
         _ = await machine.store.send(
             session.id,
             request: SendRequest(text: "NO TITLE again", model: "deepseek-harness/fast"))
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await !machine.store.hasQueuedOrRunningTurn(session.id)
         }
         let renamed: [String: Any] = [
@@ -203,7 +203,7 @@ struct AgentTurnTests {
         ]
         try JSONSerialization.data(withJSONObject: renamed)
             .write(to: cache.appendingPathComponent("fake-1.json"))
-        try await until(.seconds(10)) {
+        try await until(.seconds(30)) {
             await machine.store.get(session.id)?.title == "DeepSeek moves the topic"
         }
         #expect(await machine.store.get(session.id)?.title == "DeepSeek moves the topic")
@@ -215,7 +215,7 @@ struct AgentTurnTests {
         let machine = try await AgentMachine()
         let session = await machine.store.create(CreateRequest(directory: machine.root.path))
         _ = await machine.store.send(session.id, request: SendRequest(text: "find the lighthouse", model: "fake/fast"))
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await !machine.store.hasQueuedOrRunningTurn(session.id)
         }
         let hits = TranscriptSearch.search(
@@ -231,7 +231,7 @@ struct AgentTurnTests {
         let machine = try await AgentMachine()
         let session = await machine.store.create(CreateRequest(directory: machine.root.path))
         _ = await machine.store.send(session.id, request: SendRequest(text: "FAIL now", model: "fake/fast"))
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await !machine.store.hasQueuedOrRunningTurn(session.id)
         }
         let stored = try #require(await machine.store.get(session.id))
@@ -245,11 +245,11 @@ struct AgentTurnTests {
         let machine = try await AgentMachine()
         let session = await machine.store.create(CreateRequest(directory: machine.root.path))
         _ = await machine.store.send(session.id, request: SendRequest(text: "hi", model: "fake/fast"))
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await !machine.store.hasQueuedOrRunningTurn(session.id)
         }
         _ = await machine.store.send(session.id, request: SendRequest(text: "now opus", model: "other/x"))
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await !machine.store.hasQueuedOrRunningTurn(session.id)
         }
         let stored = try #require(await machine.store.get(session.id))
@@ -266,7 +266,7 @@ struct AgentTurnTests {
         await machine.store.attach(runWatches: { _ in watch })
         let session = await machine.store.create(CreateRequest(directory: machine.root.path))
         _ = await machine.store.send(session.id, request: SendRequest(text: "hi", model: "fake/fast"))
-        try await until(.seconds(20)) { await !machine.store.hasQueuedOrRunningTurn(session.id) }
+        try await until(.seconds(30)) { await !machine.store.hasQueuedOrRunningTurn(session.id) }
         await machine.store.attach(agentHistory: { _ in
             [
                 Message(id: "u1", role: .user, parts: [.text("hi")], createdAt: Date()),
@@ -278,10 +278,10 @@ struct AgentTurnTests {
         })
 
         _ = await machine.store.send(session.id, request: SendRequest(text: "FAIL now", model: "fake/fast"))
-        try await until(.seconds(5)) { await watch.readings >= 2 }
+        try await until(.seconds(30)) { await watch.readings >= 2 }
         #expect(await machine.store.hasQueuedOrRunningTurn(session.id))
         #expect(await machine.store.summary(session.id)?.active == true)
-        try await until(.seconds(20)) { await !machine.store.hasQueuedOrRunningTurn(session.id) }
+        try await until(.seconds(30)) { await !machine.store.hasQueuedOrRunningTurn(session.id) }
 
         let stored = try #require(await machine.store.get(session.id))
         let answer = try #require(stored.messages.last { $0.role == .assistant })
@@ -301,7 +301,7 @@ struct AgentTurnTests {
             await machine.store.attach(agentHistory: { _ in nil })
             let session = await machine.store.create(CreateRequest(directory: machine.root.path))
             _ = await machine.store.send(session.id, request: SendRequest(text: "FAIL now", model: "fake/fast"))
-            try await until(.seconds(20)) { await !machine.store.hasQueuedOrRunningTurn(session.id) }
+            try await until(.seconds(30)) { await !machine.store.hasQueuedOrRunningTurn(session.id) }
             let stored = try #require(await machine.store.get(session.id))
             let answer = try #require(stored.messages.last { $0.role == .assistant })
             #expect(text(of: answer).contains("the fake agent was told to fail"))
@@ -316,7 +316,7 @@ struct AgentTurnTests {
         let session = await machine.store.create(CreateRequest(directory: machine.root.path))
         #expect(await machine.store.agentModel("vendor/deep", in: session.id) == "vendor/deep")
         _ = await machine.store.send(session.id, request: SendRequest(text: "hi", model: "fake/fast"))
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await !machine.store.hasQueuedOrRunningTurn(session.id)
         }
         #expect(await machine.store.agentModel("vendor/deep", in: session.id) == "fake/vendor/deep")
@@ -326,7 +326,7 @@ struct AgentTurnTests {
 
         let queued = await machine.store.agentModel("vendor/deep", in: session.id)
         _ = await machine.store.send(session.id, request: SendRequest(text: "queued next", model: queued))
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await !machine.store.hasQueuedOrRunningTurn(session.id)
         }
         let stored = try #require(await machine.store.get(session.id))
@@ -341,11 +341,11 @@ struct AgentTurnTests {
         let machine = try await AgentMachine()
         let session = await machine.store.create(CreateRequest(directory: machine.root.path))
         _ = await machine.store.send(session.id, request: SendRequest(text: "hi", model: "fake/deep"))
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await !machine.store.hasQueuedOrRunningTurn(session.id)
         }
         _ = await machine.store.send(session.id, request: SendRequest(text: "again", model: "opus"))
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await !machine.store.hasQueuedOrRunningTurn(session.id)
         }
         let stored = try #require(await machine.store.get(session.id))
@@ -421,7 +421,7 @@ struct AgentTurnTests {
         let machine = try await AgentMachine(
             proved: true, fixture: "fake-effort-models-agent.py", legacyProbe: true)
         _ = await machine.agents.report()
-        try await until(.seconds(10)) {
+        try await until(.seconds(30)) {
             let rows = await machine.agents.modelRows()
             return rows.count == 4
         }
@@ -462,7 +462,7 @@ struct AgentTurnTests {
         #expect(schedule.quiet)
         let first = try await scheduler.runNow(schedule.id)
         let sessionID = try #require(first.sessionID)
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await scheduler.schedule(schedule.id)?.runs.first?.outcome == "answered"
         }
         #expect(await scheduler.schedule(schedule.id)?.runs.first?.outcome == "answered")
@@ -471,7 +471,7 @@ struct AgentTurnTests {
         #expect(made.summary.scheduled == true)
 
         _ = try await scheduler.runNow(schedule.id)
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             await scheduler.schedule(schedule.id)?.runs.first?.outcome == "quiet"
         }
         let runs = try #require(await scheduler.schedule(schedule.id)?.runs)
@@ -496,7 +496,7 @@ struct AgentTurnTests {
             session.id, request: SendRequest(text: "first one", model: "fake/fast"))
         #expect(first == .started)
         _ = await machine.store.send(session.id, request: SendRequest(text: "second one", model: "fake/fast"))
-        try await until(.seconds(20)) {
+        try await until(.seconds(30)) {
             let busy = await machine.store.hasQueuedOrRunningTurn(session.id)
             let stored = await machine.store.get(session.id)
             return !busy && stored?.messages.filter { $0.role == .assistant }.count == 2

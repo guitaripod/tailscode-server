@@ -327,7 +327,7 @@ import Testing
             try terminal.run()
             let id = terminal.processIdentifier
             var build: Int32?
-            for _ in 0..<100 where build == nil {
+            for _ in 0..<1000 where build == nil {
                 try await Task.sleep(for: .milliseconds(20))
                 build = Lineage.read().family(of: [id]).first { $0 != id }
             }

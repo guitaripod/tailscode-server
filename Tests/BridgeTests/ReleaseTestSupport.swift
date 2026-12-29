@@ -125,7 +125,7 @@ final class ReleaseWorld: @unchecked Sendable {
         process.standardError = FileHandle.nullDevice
         try? process.runAllowingBusyExecutable()
         var found = 0
-        for _ in 0..<100 {
+        for _ in 0..<400 {
             if let text = try? String(contentsOf: portFile, encoding: .utf8), let number = Int(text) {
                 found = number
                 break

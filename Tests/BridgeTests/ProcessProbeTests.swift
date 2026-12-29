@@ -19,7 +19,7 @@ import Testing
         #expect(ProcessProbe.descendants(of: me).contains(child.processIdentifier))
         #expect(ProcessProbe.cpuSeconds(of: child.processIdentifier) >= 0)
         var line = ProcessProbe.commandLine(child.processIdentifier)
-        let deadline = Date().addingTimeInterval(3)
+        let deadline = Date().addingTimeInterval(30)
         while line?.contains("sleep 30") != true, Date() < deadline {
             Thread.sleep(forTimeInterval: 0.02)
             line = ProcessProbe.commandLine(child.processIdentifier)

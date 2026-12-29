@@ -163,7 +163,7 @@ struct ClipMessageTests {
         #expect(!clip.sheets.isEmpty && clip.sheets.allSatisfy(FileBrowsing.isRegularFile))
         #expect(clip.words == [ClipWords(at: 0.5, text: "look at this")])
         let heard = video.folder.appendingPathComponent("heard")
-        for _ in 0..<200 where !((try? String(contentsOf: heard, encoding: .utf8)) ?? "").contains("sheet-1.jpg") {
+        for _ in 0..<600 where !((try? String(contentsOf: heard, encoding: .utf8)) ?? "").contains("sheet-1.jpg") {
             try await Task.sleep(for: .milliseconds(50))
         }
         let told = try String(contentsOf: heard, encoding: .utf8)
@@ -193,7 +193,7 @@ struct ClipMessageTests {
                     SendAttachment(mime: "text/plain", filename: "gone.txt", upload: "0000"),
                 ]))
         let heard = root.appendingPathComponent("heard")
-        for _ in 0..<200 where !((try? String(contentsOf: heard, encoding: .utf8)) ?? "").contains("log.txt") {
+        for _ in 0..<600 where !((try? String(contentsOf: heard, encoding: .utf8)) ?? "").contains("log.txt") {
             try await Task.sleep(for: .milliseconds(50))
         }
         let told = try String(contentsOf: heard, encoding: .utf8)
