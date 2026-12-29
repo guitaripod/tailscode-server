@@ -20,7 +20,7 @@ FIXTURES="$ROOT/scripts/fixtures/recovery"
 RIG="$(mktemp -d "${TMPDIR:-/tmp}/ts-recovery.XXXXXX")"
 TAG="ts-recovery-$$"
 PASSWORD="rig"
-PORT=4290
+PORT=
 FAILED=0
 UNITS=()
 
@@ -55,13 +55,16 @@ trap cleanup EXIT
 [ -x "$BIN" ] || { echo "no program at $BIN" >&2; exit 2; }
 systemctl --user show-environment >/dev/null 2>&1 || { say "no systemd user session here"; exit 2; }
 
+# A port nothing listens on, asked of the kernel, so stages of two runs can stand side by side.
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+
 # start <name> <systemd properties…> -- <NAME=value…>: the server as a service of its own.
 start() {
   local name="$TAG-$1" props=() envs=()
   shift
   while [ "$1" != "--" ]; do props+=(-p "$1"); shift; done
   shift
-  PORT=$((PORT + 1))
+  PORT="$(free_port)"
   STATE="$RIG/$name"
   mkdir -p "$STATE/home" "$STATE/projects" "$STATE/work"
   for pair in "$@"; do envs+=(--setenv="$pair"); done
@@ -245,7 +248,7 @@ stage_settings() {
   say "settings: a unit from an earlier installer is brought up to date by the server itself"
   local config="${XDG_CONFIG_HOME:-$HOME/.config}" name="$TAG-settings"
   local file="$config/systemd/user/$name.service"
-  PORT=$((PORT + 1)); STATE="$RIG/$name"; UNIT="$name"; URL="http://127.0.0.1:$PORT"
+  PORT="$(free_port)"; STATE="$RIG/$name"; UNIT="$name"; URL="http://127.0.0.1:$PORT"
   mkdir -p "$STATE/home" "$STATE/projects" "$STATE/work" "$config/systemd/user"
   printf '%s\n' '#!/usr/bin/env bash' \
     "export HOME='$STATE/home' XDG_CONFIG_HOME='$config' PATH=/usr/bin:/bin RECOVERY_RIG='$STATE'" \
