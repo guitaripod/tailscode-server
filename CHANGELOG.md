@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.105.1 — 2026-12-29
+
+- **A 3D model is shown even when the answer forgets to name it.** An agent makes a model by running a script, and the script knows the folder while the command and Blender's own words do not. The server now follows the command to the file it saved. Of 14 real runs of Claude asked for a model, it had found 4 by itself and now finds 14. This works for every agent you use, not only Claude Code.
+- A model your agent only opened is still not shown, and a copy exported beside the Blender file is not shown twice.
+
 ## 1.105.0 — 2026-12-29
 
 - **A 3D model your agent makes can be turned in the chat.** When an answer names a Blender file, or a USDZ, GLB, FBX, OBJ, STL or PLY, the server has the Blender on its computer take a picture of it and make a copy a phone can turn, lit as the scene is lit (`POST /files/model`). It is done once for each version and kept for two weeks, in at most 1 GB.
