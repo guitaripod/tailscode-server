@@ -82,6 +82,30 @@ private func quiet(_ service: UpdateService) async {
             world.requests(for: scenario).contains { $0.contains("tailscode-server-1.1.0-") && $0.contains(" 200 ") })
     }
 
+    @Test func anInstallerThatIsSlowToStartIsNotTakenForDead() async throws {
+        let (installed, _) = installedAndBehind("slow")
+        let kept = KeptInstaller(stateDirectory: installed.state)
+        var slow = try String(contentsOf: kept.script, encoding: .utf8)
+        slow.insert(contentsOf: "\nsleep 4", at: try #require(slow.range(of: "\nset -")).lowerBound)
+        try Data(slow.utf8).write(to: kept.script)
+        try "\(KeptInstaller.digest(Data(slow.utf8)))\n".write(
+            to: installed.state.appendingPathComponent("install.sh.sha256"), atomically: true, encoding: .utf8)
+        let terminations = Counter()
+        let service = installed.service(terminations: terminations)
+        await quiet(service)
+
+        _ = await service.status(fetchingNow: true)
+        #expect(await service.start().0)
+        let ended = await eventually {
+            if terminations.count > 0 { return true }
+            return await service.status(refreshing: false).job?.outcome == .failed
+        }
+        #expect(ended)
+        #expect(await service.status(refreshing: false).job?.outcome != .failed)
+        #expect(terminations.count == 1)
+        #expect(installed.contents("build.json")?.contains("\"version\":\"1.1.0\"") == true)
+    }
+
     @Test func aChecksumThatDoesNotMatchLeavesTheOldProgramRunning() async throws {
         let (installed, scenario) = installedAndBehind("badsum")
         world.spoilChecksum(scenario, version: "1.1.0")

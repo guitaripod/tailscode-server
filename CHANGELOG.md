@@ -7,6 +7,7 @@
 - A file on the chat's own computer always comes first. Only you are read to from your other computers, not somebody `BRIDGE_TAILNET_AUTH` lets in to one of them. No agent, command or change moves to another computer: it only gives you the file, and makes the small picture, playable copy or 3D view it would make for a chat of its own.
 - **A file is only called missing when every computer was asked.** While one of yours is asleep, a file that is not found says "couldn't load, try again", and opens once that computer is awake. The apps never ask twice for a file they were told is missing. A computer that is off costs one wait of a few seconds at most, then none for a while, and one that has not been up for a week no longer counts.
 - `BRIDGE_FUSION=0` turns it off.
+- **An update on a busy computer is not called failed while it is still starting.** The server looked at its installer two seconds after starting it, and one that had not said anything by then was taken for dead. It went on and put the new version in place, and nothing loaded it. It has two minutes now.
 
 ## 1.105.0 — 2026-12-29
 

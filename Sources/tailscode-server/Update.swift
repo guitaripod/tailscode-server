@@ -926,6 +926,23 @@ actor UpdateService {
         return kill(pid, 0) == 0
     }
 
+    /// Whether the installer that was watched has died in the middle of its work.
+    ///
+    /// Not one that ended in its own words between two looks, which the next look reads, and not one
+    /// that has yet to say its pid. The first look comes two seconds after the start, and a machine
+    /// busy enough to need longer called the update failed while it went on to put the new program
+    /// in place, with nobody left to load it.
+    private func installerIsGone() -> Bool {
+        guard let state = readState(), Self.installing.contains(state.phase) else { return false }
+        return !installerAlive() && !isStillToStart(state)
+    }
+
+    /// The window between accepting the job and the script stamping its own pid: nothing here is
+    /// dead, it simply has not started saying so yet.
+    private func isStillToStart(_ state: UpdateState) -> Bool {
+        state.pid == nil && !aged(state, over: 120)
+    }
+
     private static let installing: Set<String> = ["running", "building"]
 
     /// The phase to show. A job whose installer is gone is not running, whatever the file says.
@@ -939,10 +956,7 @@ actor UpdateService {
         // that never finishes, which is the one thing no state here may become.
         if state.phase == "restarting" { return aged(state) ? "succeeded" : state.phase }
         if installerAlive() { return state.phase }
-        // The window between accepting the job and the script stamping its own pid: nothing here is
-        // dead, it simply has not started saying so yet.
-        guard state.pid != nil || aged(state, over: 120) else { return state.phase }
-        return "failed"
+        return isStillToStart(state) ? state.phase : "failed"
     }
 
     /// Long enough that no build, however cold, is still honestly in it.
@@ -1159,7 +1173,7 @@ actor UpdateService {
                     return
                 }
                 if phase == "succeeded" || phase == nil { return }
-                if await self.installerAlive() == false {
+                if await self.installerIsGone() {
                     // A dead installer that got as far as writing the build is a restart owed, not a
                     // failure: the binary is on disk and only the loading of it is missing.
                     if await self.restartOwed() {
