@@ -43,12 +43,20 @@ struct ClaudeRunner: Sendable {
 
     /// Reads a file handle on a background thread, yielding complete newline-delimited lines.
     static func lineStream(from handle: FileHandle) -> AsyncStream<String> {
+        lineStream(reading: { handle.availableData }, closing: { try? handle.close() })
+    }
+
+    /// The lines in what `read` hands out, until it hands out nothing. Each read is let go of
+    /// before the next (``pooled(_:)``), since an agent's process is read for as long as it lives.
+    static func lineStream(
+        reading read: @escaping @Sendable () -> Data, closing close: @escaping @Sendable () -> Void
+    ) -> AsyncStream<String> {
         AsyncStream { continuation in
             Thread.detachNewThread {
                 var buffer = Data()
-                while true {
-                    let chunk = handle.availableData
-                    if chunk.isEmpty { break }
+                func takeOneRead() -> Bool {
+                    let chunk = read()
+                    if chunk.isEmpty { return false }
                     buffer.append(chunk)
                     while let newline = buffer.firstIndex(of: 0x0A) {
                         let lineData = buffer[buffer.startIndex..<newline]
@@ -57,8 +65,10 @@ struct ClaudeRunner: Sendable {
                             continuation.yield(line)
                         }
                     }
+                    return true
                 }
-                try? handle.close()
+                while pooled(takeOneRead) {}
+                close()
                 continuation.finish()
             }
         }

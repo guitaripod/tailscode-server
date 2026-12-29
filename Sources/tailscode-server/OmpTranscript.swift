@@ -94,15 +94,6 @@ enum OmpClock {
         }
     }
 
-    /// Lets go of what each row was read into before the next, which on a Mac waits for a pool.
-    private static func pooled(_ work: () -> Void) {
-        #if canImport(ObjectiveC)
-            autoreleasepool(invoking: work)
-        #else
-            work()
-        #endif
-    }
-
     private static func workEvent(of row: [String: Any]) -> WorkedTime.Event {
         guard let message = row.object("message") else {
             guard let open = leavesTurnOpen(row) else { return .note }

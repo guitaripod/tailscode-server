@@ -526,9 +526,12 @@ enum AgentChecksum {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         var hasher = SHA256()
-        while let chunk = try? handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+        func hashOneChunk() -> Bool {
+            guard let chunk = try? handle.read(upToCount: 1 << 20), !chunk.isEmpty else { return false }
             hasher.update(data: chunk)
+            return true
         }
+        while pooled(hashOneChunk) {}
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }

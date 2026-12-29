@@ -553,7 +553,8 @@ enum AnalyticsWalker {
         }
 
         var carry = Data()
-        while let chunk = try? handle.read(upToCount: readChunk), !chunk.isEmpty {
+        func walkOneChunk() -> Bool {
+            guard let chunk = try? handle.read(upToCount: readChunk), !chunk.isEmpty else { return false }
             var buffer = carry
             buffer.append(chunk)
             var start = buffer.startIndex
@@ -562,7 +563,9 @@ enum AnalyticsWalker {
                 start = buffer.index(after: mark)
             }
             carry = Data(buffer[start...])
+            return true
         }
+        while pooled(walkOneChunk) {}
         if !carry.isEmpty { walk(line: carry[...]) }
         close()
         return stats

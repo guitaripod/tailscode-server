@@ -89,7 +89,8 @@ enum SpendReader {
         guard (try? handle.seek(toOffset: scan.offset)) != nil else { return false }
 
         let dates = DateReader()
-        while let chunk = try? handle.read(upToCount: readChunk), !chunk.isEmpty {
+        func consumeOneChunk() -> Bool {
+            guard let chunk = try? handle.read(upToCount: readChunk), !chunk.isEmpty else { return false }
             scan.offset += UInt64(chunk.count)
             var buffer = scan.carry
             buffer.append(chunk)
@@ -99,7 +100,9 @@ enum SpendReader {
                 start = buffer.index(after: mark)
             }
             scan.carry = Data(buffer[start...])
+            return true
         }
+        while pooled(consumeOneChunk) {}
         scan.size = size
         scan.mtime = mtime
         return true
