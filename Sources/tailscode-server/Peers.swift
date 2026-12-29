@@ -251,6 +251,8 @@ struct PeerRunReport: Codable, Sendable, Equatable {
     var todosTotal: Int?
     var asks: [PeerAsk]?
     var answer: String?
+    /// What it said after its last step, which is what came of it.
+    var closing: String? = nil
     var files: PatchFiles?
     var spendUSD: Double?
     var tokens: Int?

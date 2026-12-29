@@ -120,7 +120,7 @@ actor PeerDesk {
                 run: run.id, handle: run.handle, name: run.name, role: run.role, model: run.model, level: run.level,
                 machine: run.server.address == nil ? machine : run.server.name, server: run.server.id,
                 local: run.local, sessionID: report?.sessionID, state: run.state, step: report?.step,
-                asks: report?.asks, headline: report?.answer.map(Self.headline), files: report?.files,
+                asks: report?.asks, headline: (report?.closing ?? report?.answer).map(Self.headline), files: report?.files,
                 applied: run.applied, checks: run.checks, checking: run.checking, spendUSD: report?.spendUSD,
                 ran: report?.ran, failure: run.failure ?? report?.failure,
                 refusal: run.state == .failed ? report?.refusal : nil, startedAt: run.startedAt,
@@ -136,14 +136,19 @@ actor PeerDesk {
         return flat.count > 240 ? String(flat.prefix(239)) + "…" : flat
     }
 
+    /// What came of a run in a line: its answer's first sentence, and the next where the first is only
+    /// a few words ("I changed nothing.").
     static func headline(_ answer: String) -> String {
-        let flat = answer.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-        if let stop = flat.range(of: ". "), flat.distance(from: flat.startIndex, to: stop.lowerBound) < 240 {
-            return String(flat[..<stop.lowerBound]) + "."
+        let flat = answer.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var from = flat.startIndex
+        while let stop = flat.range(of: ". ", range: from..<flat.endIndex) {
+            let length = flat.distance(from: flat.startIndex, to: stop.lowerBound)
+            if length >= 240 { break }
+            if length >= 40 { return String(flat[..<stop.lowerBound]) + "." }
+            from = stop.upperBound
         }
         return flat.count > 240 ? String(flat.prefix(239)) + "…" : flat
     }
-
 
     private func link(for run: PeerRun, session: String) async -> PeerLink? {
         await link(to: run.server, chat: run.chat, session: session)

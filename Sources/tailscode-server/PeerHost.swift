@@ -28,6 +28,8 @@ actor PeerHost {
         var directory: String
         var state: PeerRunState
         var answer: String?
+        /// What it said after its last step, where the answer also holds what it said on the way.
+        var closing: String? = nil
         var files: PatchFiles?
         var failure: String?
         var refusal: ModelRefusal? = nil
@@ -462,6 +464,7 @@ actor PeerHost {
             reading.ran = spent.last(where: { $0.model != nil })?.model
         }
         reading.answer = run.answer
+        reading.closing = run.closing
         reading.files = run.files
         reading.failure = run.failure
         reading.refusal = run.refusal
@@ -561,6 +564,7 @@ actor PeerHost {
         }
         run.state = .working
         run.answer = nil
+        run.closing = nil
         run.failure = nil
         run.settledAt = nil
         run.stopRequested = false
@@ -596,6 +600,14 @@ actor PeerHost {
         await settle(id, answer: note.answer, failure: note.failure)
     }
 
+    /// The words a run ended on. Its answer is everything it said in the turn, and that opens with
+    /// what it was about to look at next, which is no news once it has finished.
+    private func closing(of run: HostRun) async -> String? {
+        guard let session = await store.open(run.sessionID) else { return nil }
+        let words = PeerChatAsk.answer(in: session.messages.filter { $0.createdAt >= run.startedAt })
+        return words.isEmpty ? nil : words
+    }
+
     private func settle(_ id: String, answer: String?, failure: String?) async {
         guard var run = runs[id], !run.state.isSettled else { return }
         var files: PatchFiles?
@@ -618,6 +630,7 @@ actor PeerHost {
             text = session.messages.last(where: { $0.role == .assistant }).map(SessionStore.plainText) ?? ""
         }
         run.answer = text.isEmpty ? nil : text
+        run.closing = await closing(of: run)
         run.files = files
         if run.stopRequested {
             run.state = .stopped

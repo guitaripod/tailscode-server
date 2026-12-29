@@ -284,6 +284,23 @@ struct PeerTests {
         #expect(!plain.contains("--disallowedTools"))
     }
 
+    @Test("a card's line is what came of the run, never what it was about to look at")
+    func headlines() {
+        let said = Message(
+            id: "a", role: .assistant,
+            parts: [
+                .text("Groot is what crashes. Now the container's own output."),
+                .tool(ToolCall(id: "t", name: "Read", input: "{}", output: "ok", status: .completed)),
+                .text("I changed nothing. Both failures come from the config on arch. The rest is detail."),
+            ],
+            createdAt: Date())
+        let closing = PeerChatAsk.answer(in: [said])
+        #expect(PeerDesk.headline(closing) == "I changed nothing. Both failures come from the config on arch.")
+        #expect(PeerDesk.headline("Fixed.") == "Fixed.")
+        #expect(PeerDesk.headline("Read v1.2 of\nthe spec") == "Read v1.2 of the spec")
+        #expect(PeerDesk.headline(String(repeating: "a", count: 300)).count == 240)
+    }
+
     @Test("the progress line is read from the newest tool call")
     func progress() {
         let todo = ToolCall(
