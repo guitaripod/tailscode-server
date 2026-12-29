@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.99.0 — 2026-12-29
+
+- **A computer whose NVIDIA card has no driver running says so.** Setting up pictures used to answer "no NVIDIA card" whenever `nvidia-smi` was missing or failed, which is how a fresh Linux install looks with the right card in it. The server now also looks at the hardware itself, and says that the card is there and what it lacks is its driver.
+- The answer names the Linux the computer runs, so the app can say how a driver is put on there.
+
 ## 1.98.0 — 2026-12-28
 
 - **A job that Claude watches no longer fills the chat.** Every line such a job printed set Claude going again, and each short answer to it ("Step 3 is running.") got a line of its own that said "Background agent finished: work it had left running", although nothing had finished. A run of such sentences now stands behind one line, which names the job, and shows the newest; the earlier ones are in the account of the work above it. Chats that are already full of them are tidied when they are opened.
