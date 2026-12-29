@@ -9,13 +9,32 @@ import Foundation
 /// never expires under the person, and one nobody reads for `lifetime` is gone. They live in
 /// memory only, so a restart revokes them all and a client asks again.
 actor FileTickets {
+    /// What a ticket admits: a file here, or one on another of the person's servers (``Fusion``).
+    enum Admitted: Sendable, Equatable {
+        case here(String)
+        case elsewhere(FusedFile)
+
+        fileprivate enum Name: Hashable {
+            case here(String)
+            case elsewhere(FusedFile.Name)
+        }
+
+        /// What makes two asks the same file.
+        fileprivate var name: Name {
+            switch self {
+            case .here(let path): return .here(path)
+            case .elsewhere(let file): return .elsewhere(file.name)
+            }
+        }
+    }
+
     private struct Entry {
-        let path: String
+        var file: Admitted
         var expires: Date
     }
 
     private var byTicket: [String: Entry] = [:]
-    private var byPath: [String: String] = [:]
+    private var byName: [Admitted.Name: String] = [:]
     private let lifetime: TimeInterval
     private let capacity: Int
     private let clock: @Sendable () -> Date
@@ -31,9 +50,12 @@ actor FileTickets {
 
     /// A ticket for the file at `path`: the one already out for it while that one lives, so a
     /// transcript that names one clip ten times holds one ticket.
-    func issue(path: String) -> String {
+    func issue(path: String) -> String { issue(.here(path)) }
+
+    func issue(_ file: Admitted) -> String {
         let now = clock()
-        if let held = byPath[path], var entry = byTicket[held], entry.expires > now {
+        if let held = byName[file.name], var entry = byTicket[held], entry.expires > now {
+            entry.file = file
             entry.expires = now.addingTimeInterval(lifetime)
             byTicket[held] = entry
             return held
@@ -43,14 +65,20 @@ actor FileTickets {
             forget(oldest.key)
         }
         let ticket = Self.mint()
-        byTicket[ticket] = Entry(path: path, expires: now.addingTimeInterval(lifetime))
-        byPath[path] = ticket
+        byTicket[ticket] = Entry(file: file, expires: now.addingTimeInterval(lifetime))
+        byName[file.name] = ticket
         return ticket
+    }
+
+    /// The path of a file here that a ticket admits, or nil.
+    func path(for ticket: String) -> String? {
+        guard case .here(let path) = file(for: ticket) else { return nil }
+        return path
     }
 
     /// The file a ticket admits, with its life extended by this read, or nil for a ticket this
     /// process never issued or that has run out.
-    func path(for ticket: String) -> String? {
+    func file(for ticket: String) -> Admitted? {
         let now = clock()
         guard var entry = byTicket[ticket] else { return nil }
         guard entry.expires > now else {
@@ -59,7 +87,7 @@ actor FileTickets {
         }
         entry.expires = now.addingTimeInterval(lifetime)
         byTicket[ticket] = entry
-        return entry.path
+        return entry.file
     }
 
     var count: Int { byTicket.count }
@@ -70,7 +98,7 @@ actor FileTickets {
 
     private func forget(_ ticket: String) {
         guard let entry = byTicket.removeValue(forKey: ticket) else { return }
-        if byPath[entry.path] == ticket { byPath[entry.path] = nil }
+        if byName[entry.file.name] == ticket { byName[entry.file.name] = nil }
     }
 
     /// Thirty-two bytes from the system's secure generator, as hex: a URL that names a file has to

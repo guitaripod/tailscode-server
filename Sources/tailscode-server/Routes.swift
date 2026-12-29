@@ -308,6 +308,9 @@ struct BridgeStatus: Encodable {
     /// it in chunks and only named by it (`SendAttachment.upload`), and an agent is handed a video as
     /// pictures of its frames.
     var uploads = 1
+    /// Protocol version of fusion: a file that is not on this machine is read from another of the
+    /// person's servers, and `GET /fusion` says which those are. Absent where it is off.
+    var fusion: Int?
     /// Whether Claude Code is on this machine. Where it is not, `model` names what the first
     /// ready agent runs, and a client offers none of Claude's models and asks for no sign-in.
     /// A bridge that does not say is one that takes Claude Code to be there.
@@ -335,12 +338,42 @@ func registerRoutes(
     watcher: TranscriptWatcher, updater: UpdateService, auth: AuthService,
     permissions: MachinePermissionService, hub: Hub,
     observer: ObserverLoop, defaults: MachineDefaults, hasAuth: Bool, projectsDir: String,
-    tickets: FileTickets, uploads: UploadShelf? = nil, answers: AnswerLedger = AnswerLedger(), edits: EditLedger? = nil, conversations: AgentConversations? = nil,
+    tickets: FileTickets, fusion: Fusion? = nil, uploads: UploadShelf? = nil, answers: AnswerLedger = AnswerLedger(), edits: EditLedger? = nil, conversations: AgentConversations? = nil,
     agents: AgentService, waitMax: TimeInterval = 10800,
     peerCards: (@Sendable (String) async -> [SubagentSummary])? = nil,
     peerSteps: (@Sendable (String, String) async -> [Message]?)? = nil
 ) {
     let door = ConversationDoor(store: store, index: index, conversations: conversations)
+
+    /// The answer to a read of a file that could not be served from this machine. Another server is
+    /// asked only when there is nothing at the path here: a file that is here and cannot be read is
+    /// still this machine's to speak for.
+    @Sendable func fromElsewhere(
+        _ read: FusedRead?, path: String?, words: String = "not readable", _ request: Request,
+        _ context: BridgeRequestContext
+    ) async -> Response {
+        guard let fusion, let read, path.map(FileManager.default.fileExists(atPath:)) != true else {
+            return jsonResponse(["error": words], status: .notFound)
+        }
+        if let answer = await fusion.answer(read, request, access: context.access) { return answer }
+        return await fusion.missing(words, request, access: context.access)
+    }
+
+    /// The same for a request answered with tickets, each of which is put behind one of this
+    /// server's own.
+    @Sendable func ticketsFromElsewhere(
+        _ ask: FusedAsk, read: FusedRead, places: [String], path: String, _ request: Request,
+        _ context: BridgeRequestContext
+    ) async -> Response {
+        guard let fusion, !FileManager.default.fileExists(atPath: path) else {
+            return jsonResponse(["error": "not readable"], status: .notFound)
+        }
+        let answer = await fusion.tickets(ask, of: read, places: places, request, access: context.access) {
+            "/files/raw?ticket=\(await tickets.issue(.elsewhere($0)))"
+        }
+        if let answer { return answer }
+        return await fusion.missing("not readable", request, access: context.access)
+    }
 
     /// Whether the app asking shows the agents' own conversations. One that also reaches an
     /// agent directly already lists them from there, and is not shown each a second time.
@@ -363,6 +396,15 @@ func registerRoutes(
 
     router.get("health") { _, _ in "ok" }
 
+    if let fusion {
+        router.get("fusion") { _, _ in
+            struct Answer: Encodable {
+                let servers: [FusedServers.Entry]
+            }
+            return jsonResponse(Answer(servers: await fusion.servers.report()))
+        }
+    }
+
     router.get("status") { _, context in
         jsonResponse(
             BridgeStatus(
@@ -371,7 +413,8 @@ func registerRoutes(
                 authenticated: await auth.status().loggedIn,
                 access: context.access,
                 proto: 2, epoch: await hub.epoch, turnWait: 2, marks: 2, queue: 1, peers: 3,
-                claudeInstalled: await store.hasClaude, phones: await store.devicePusher.phoneCount()))
+                fusion: fusion == nil ? nil : 1, claudeInstalled: await store.hasClaude,
+                phones: await store.devicePusher.phoneCount()))
     }
 
     /// One sequenced stream of everything: session deltas, list rows, agents, statuses. Every
@@ -894,14 +937,14 @@ func registerRoutes(
         return jsonResponse(entries)
     }
 
-    router.get("files/content") { request, _ in
+    router.get("files/content") { request, context in
         guard let raw = request.uri.queryParameters.get("path") else {
             return jsonResponse(["error": "path required"], status: .badRequest)
         }
         let root = FileManager.default.homeDirectoryForCurrentUser.path
         let path = FileBrowsing.resolve(String(raw), home: root)
         guard let content = FileBrowsing.content(path) else {
-            return jsonResponse(["error": "not readable"], status: .notFound)
+            return await fromElsewhere(.content(path: String(raw)), path: path, request, context)
         }
         return jsonResponse(FileContent(path: path, content: content))
     }
@@ -922,15 +965,21 @@ func registerRoutes(
     /// file's size, a range at a time, because nothing holds more than a chunk of it. A plain read
     /// keeps the size cap, so a client that takes a whole body into memory is never handed a film,
     /// and a big picture falls back to the transcript's smaller copy.
-    router.get("files/raw") { request, _ in
+    ///
+    /// A file that is on none of these, and not at its path here either, is read from another of the
+    /// person's servers when one has it (``Fusion``).
+    router.get("files/raw") { request, context in
         let root = FileManager.default.homeDirectoryForCurrentUser.path
         let ticketed = request.uri.queryParameters.get("ticket").map { String($0) }
         let named: String
         if let ticketed {
-            guard let admitted = await tickets.path(for: ticketed) else {
-                return jsonResponse(["error": "ticket expired"], status: .notFound)
+            switch await tickets.file(for: ticketed) {
+            case .here(let path): named = path
+            case .elsewhere(let file):
+                let answer = await fusion?.stream(file, request) { _ = await tickets.issue(.elsewhere($0)) }
+                return answer ?? jsonResponse(["error": "not readable"], status: .notFound)
+            case nil: return jsonResponse(["error": "ticket expired"], status: .notFound)
             }
-            named = admitted
         } else if let raw = request.uri.queryParameters.get("path") {
             named = FileBrowsing.resolve(String(raw), home: root)
         } else {
@@ -970,7 +1019,8 @@ func registerRoutes(
                 range: ByteRange.parse(rangeHeader, size: size))
         }
         if let recovered { return rawResponse(recovered.data, mime: recovered.mime) }
-        return jsonResponse(["error": "not readable"], status: .notFound)
+        return await fromElsewhere(
+            ticketed == nil ? request.uri.query.map(FusedRead.raw) : nil, path: named, request, context)
     }
 
     @Sendable func ticketAnswer(_ path: String) async -> FileTicketAnswer? {
@@ -982,7 +1032,7 @@ func registerRoutes(
 
     /// A ticket for a player to read one file with (`FileTickets`): the URL to open, and what the
     /// file is, so a client can say how big a video is before anything plays.
-    router.post("files/ticket") { request, _ in
+    router.post("files/ticket") { request, context in
         guard let body = try? await decodeBody(FileTicketRequest.self, request), !body.path.isEmpty
         else {
             return jsonResponse(["error": "path required"], status: .badRequest)
@@ -990,7 +1040,9 @@ func registerRoutes(
         let root = FileManager.default.homeDirectoryForCurrentUser.path
         var path = FileBrowsing.resolve(body.path, home: root)
         guard let size = FileBrowsing.readableSize(path, cap: Int.max) else {
-            return jsonResponse(["error": "not readable"], status: .notFound)
+            return await ticketsFromElsewhere(
+                FusedAsk(route: "/files/ticket", fields: ["path": body.path, "playable": body.playable]),
+                read: .file(path: body.path), places: [FusedAsk.whole], path: path, request, context)
         }
         if body.playable == "apple", !MediaConvert.playsOnApple(path) {
             do {
@@ -1013,7 +1065,7 @@ func registerRoutes(
 
     /// A 3D model made ready to be turned (`ModelViews`), with tickets for what a viewer reads. An
     /// address that names its call or message is answered with the model as it stood then.
-    router.post("files/model") { request, _ in
+    router.post("files/model") { request, context in
         guard let body = try? await decodeBody(ModelViewRequest.self, request), !body.path.isEmpty,
             let format = ModelViews.Format(rawValue: body.format ?? "usdz")
         else {
@@ -1029,7 +1081,11 @@ func registerRoutes(
             path = PictureShelf.shared.copy(of: named, by: moment) ?? named
         }
         guard FileBrowsing.readableSize(path, cap: Int.max) != nil else {
-            return jsonResponse(["error": "not readable"], status: .notFound)
+            return await ticketsFromElsewhere(
+                FusedAsk(
+                    route: "/files/model", fields: ["path": body.path, "rev": body.rev, "format": body.format],
+                    again: body.again ?? false),
+                read: .file(path: body.path, rev: body.rev), places: ["model", "still"], path: path, request, context)
         }
         do {
             let home = path == named ? nil : (named as NSString).deletingLastPathComponent
@@ -1111,7 +1167,9 @@ func registerRoutes(
         guard let url = store.attachmentURL(session: session, name: name),
             let size = FileBrowsing.readableSize(url.path, cap: Int.max)
         else {
-            return jsonResponse(["error": "not found"], status: .notFound)
+            return await fromElsewhere(
+                .attachment(session: session, name: name),
+                path: store.attachmentURL(session: session, name: name)?.path, words: "not found", request, context)
         }
         SentClipKeep.touch(url.path)
         return fileResponse(

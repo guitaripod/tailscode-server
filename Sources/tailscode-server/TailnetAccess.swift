@@ -189,6 +189,12 @@ actor TailnetGate {
         return .tailnet(peer)
     }
 
+    /// The login this node is signed in with, or nil where there is no tailnet to say.
+    func ownLogin() async -> String? {
+        guard isActive, let cli else { return nil }
+        return await currentSelfLogin(cli: cli)
+    }
+
     private func lookup(_ ip: String, cli: String) async -> TailnetPeer? {
         if let hit = cache[ip] {
             let ttl = hit.peer == nil ? Self.missTTL : Self.hitTTL
@@ -303,7 +309,7 @@ struct AccessMiddleware: RouterMiddleware {
             context.access = .password
             return try await next(request, context)
         }
-        if let ticket = Self.ticket(request), let tickets, await tickets.path(for: ticket) != nil {
+        if let ticket = Self.ticket(request), let tickets, await tickets.file(for: ticket) != nil {
             context.access = .ticket
             return try await next(request, context)
         }

@@ -395,12 +395,32 @@ registerTerminalRoutes(router, hall: terminalHall) { id in
     if let directory = await store.record(id)?.directory { return directory }
     return await index.session(id)?.directory
 }
+let fusion: Fusion? = {
+    guard env("BRIDGE_FUSION", "1") != "0" else { return nil }
+    let client = Fusion.makeClient()
+    let linked = LinkedServers(stateDirectory: storeURL.deletingLastPathComponent())
+    let seen = SeenServers(stateDirectory: storeURL.deletingLastPathComponent())
+    let looksAround = tailnetPolicy != .off
+    return Fusion(
+        client: client,
+        servers: FusedServers(
+            port: port, linked: { linked.all() },
+            neighbours: {
+                guard looksAround, let tailscaleCLI else { return [] }
+                return await Task.detached(priority: .userInitiated) {
+                    TailnetNeighbour.own(statusJSON: Shell.data(tailscaleCLI, ["status", "--json"], timeout: 2))
+                }.value
+            },
+            greet: { await Fusion.greet($0, client: client, within: Fusion.Patience().greeting) },
+            seen: looksAround ? seen.all() : [], keep: { seen.write($0) }),
+        gate: tailnetGate)
+}()
 let editLedger = EditLedger(root: URL(fileURLWithPath: projectsDir))
 Task { await editLedger.warm() }
 registerRoutes(
     router, store: store, index: index, watcher: watcher, updater: updater, auth: auth,
     permissions: permissions, hub: hub, observer: observer, defaults: machineDefaults, hasAuth: !password.isEmpty || tailnetGate != nil,
-    projectsDir: projectsDir, tickets: fileTickets, uploads: uploadShelf, answers: answers, edits: editLedger,
+    projectsDir: projectsDir, tickets: fileTickets, fusion: fusion, uploads: uploadShelf, answers: answers, edits: editLedger,
     conversations: agentConversations, agents: agentService,
     waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800,
     peerCards: { session in await peerDesk.cards(session) },
