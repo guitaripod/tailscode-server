@@ -12,6 +12,7 @@ private final class ScriptedMachine: @unchecked Sendable {
     var card: String? = "NVIDIA GeForce RTX 4090, 24564\n"
     var tailnet = "100.64.0.1\n"
     var startWorks = true
+    var isCardOnBus = false
 
     func run(_ program: String, _ arguments: [String]) -> (status: Int32, output: String) {
         lock.withLock {
@@ -50,7 +51,7 @@ private final class ScriptedMachine: @unchecked Sendable {
     private func setup(free: Int64 = 900_000_000_000) -> PictureSetup {
         PictureSetup(
             place: PictureSetup.Place(root: root, port: 47_188, unit: "test-pictures"), tailscale: "tailscale",
-            run: { [machine] in machine.run($0, $1) }, free: { _ in free })
+            run: { [machine] in machine.run($0, $1) }, free: { _ in free }, holdsCard: { [machine] in machine.isCardOnBus })
     }
 
     private func write(_ word: String, _ name: String) throws {
@@ -62,6 +63,30 @@ private final class ScriptedMachine: @unchecked Sendable {
         #expect(card?.name == "NVIDIA RTX 4090")
         #expect(card?.memoryMB == 24_564)
         #expect(PictureMachine.card(in: "NVIDIA-SMI has failed") == nil)
+    }
+
+    @Test func aCardOnTheBusIsSeenWithNoDriver() throws {
+        let bus = root.appendingPathComponent("bus")
+        defer { try? FileManager.default.removeItem(at: root) }
+        func device(_ name: String, vendor: String, kind: String) throws {
+            let folder = bus.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("\(vendor)\n".utf8).write(to: folder.appendingPathComponent("vendor"))
+            try Data("\(kind)\n".utf8).write(to: folder.appendingPathComponent("class"))
+        }
+        #expect(!PictureMachine.hasNvidiaCard(on: bus))
+        try device("0000:00:02.0", vendor: "0x8086", kind: "0x030000")
+        try device("0000:01:00.1", vendor: "0x10de", kind: "0x040300")
+        #expect(!PictureMachine.hasNvidiaCard(on: bus), "the sound part of a card is not a card")
+        try device("0000:01:00.0", vendor: "0x10de", kind: "0x030000")
+        #expect(PictureMachine.hasNvidiaCard(on: bus))
+    }
+
+    @Test func theSystemIsNamedByWhatItIsMadeFrom() {
+        #expect(PictureMachine.system(in: "NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n") == "ubuntu")
+        #expect(PictureMachine.system(in: "ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n") == "ubuntu")
+        #expect(PictureMachine.system(in: "ID=arch\n") == "arch")
+        #expect(PictureMachine.system(in: "") == nil)
     }
 
     #if os(Linux) && arch(x86_64)
@@ -93,12 +118,13 @@ private final class ScriptedMachine: @unchecked Sendable {
                 change(other)
                 let setup = PictureSetup(
                     place: PictureSetup.Place(root: root, port: 47_188, unit: "test-pictures"),
-                    tailscale: "tailscale", run: { other.run($0, $1) })
+                    tailscale: "tailscale", run: { other.run($0, $1) }, holdsCard: { other.isCardOnBus })
                 let report = await setup.report()
                 #expect(!report.available)
                 return report.checks.first?.facts["reason"]
             }
             #expect(await reason { $0.card = nil } == "card")
+            #expect(await reason { ($0.card, $0.isCardOnBus) = (nil, true) } == "driver")
             #expect(await reason { $0.card = "NVIDIA T400, 2048\n" } == "smallCard")
             #expect(await reason { $0.tailnet = "" } == "tailnet")
         }

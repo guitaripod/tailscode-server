@@ -8,8 +8,10 @@ struct PictureMachine: Sendable, Equatable {
     enum Obstacle: String, Sendable {
         /// Not Linux on an Intel or AMD processor, which is what the install is made for.
         case system
-        /// No NVIDIA graphics card, or none its driver answers for.
+        /// No NVIDIA graphics card.
         case card
+        /// An NVIDIA graphics card is in the machine and no driver answers for it.
+        case driver
         /// The card has less memory than the model needs.
         case smallCard
         /// No systemd for this user to keep the renderer running with.
@@ -27,6 +29,32 @@ struct PictureMachine: Sendable, Equatable {
     var memoryMB: Int?
     var freeBytes: Int64
     var obstacle: Obstacle?
+    /// The Linux it runs, as `/etc/os-release` names it (`ubuntu`, `arch`): how a driver is put on differs.
+    var system: String?
+
+    /// Whether an NVIDIA graphics card sits on the bus, driver or none.
+    static func hasNvidiaCard(on bus: URL = URL(fileURLWithPath: "/sys/bus/pci/devices")) -> Bool {
+        let devices = (try? FileManager.default.contentsOfDirectory(at: bus, includingPropertiesForKeys: nil)) ?? []
+        return devices.contains { device in
+            func word(_ name: String) -> String {
+                ((try? String(contentsOf: device.appendingPathComponent(name), encoding: .utf8)) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            }
+            return word("vendor") == "0x10de" && word("class").hasPrefix("0x03")
+        }
+    }
+
+    /// What `/etc/os-release` calls the system, and what it is made from when that is Ubuntu or Debian.
+    static func system(in release: String) -> String? {
+        var words: [String: String] = [:]
+        for line in release.split(separator: "\n") {
+            let parts = line.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            words[String(parts[0])] = parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "\"' ")).lowercased()
+        }
+        let family = (words["ID_LIKE"] ?? "").split(separator: " ").map(String.init)
+        return family.contains("ubuntu") ? "ubuntu" : words["ID"].flatMap { $0.isEmpty ? nil : $0 }
+    }
 
     /// The card with the most memory of those `nvidia-smi` lists, one `name, megabytes` to a line.
     static func card(in listing: String) -> (name: String, memoryMB: Int)? {
@@ -73,6 +101,7 @@ actor PictureSetup {
     private let tailscale: String?
     private let run: @Sendable (String, [String]) async -> (status: Int32, output: String)
     private let free: @Sendable (URL) -> Int64
+    private let holdsCard: @Sendable () -> Bool
     private let finished: @Sendable (Bool) async -> Void
     private var measured: (bytes: Int64, at: Date)?
     private var machine: (reading: PictureMachine, at: Date)?
@@ -82,12 +111,14 @@ actor PictureSetup {
         place: Place, tailscale: String?,
         run: @escaping @Sendable (String, [String]) async -> (status: Int32, output: String) = PictureSetup.command,
         free: @escaping @Sendable (URL) -> Int64 = PictureSetup.freeBytes,
+        holdsCard: @escaping @Sendable () -> Bool = { PictureMachine.hasNvidiaCard() },
         finished: @escaping @Sendable (Bool) async -> Void = { _ in }
     ) {
         self.place = place
         self.tailscale = tailscale
         self.run = run
         self.free = free
+        self.holdsCard = holdsCard
         self.finished = finished
     }
 
@@ -106,6 +137,7 @@ actor PictureSetup {
         var facts = ["port": "\(place.port)", "freeMB": "\(reading.freeBytes / 1_048_576)"]
         facts["card"] = reading.card
         facts["memoryMB"] = reading.memoryMB.map(String.init)
+        facts["system"] = reading.system
         if let job = await job(), !job.state.isSettled {
             facts["job"] = job.id
             return SetupReport(
@@ -261,9 +293,10 @@ actor PictureSetup {
             reading.obstacle = .system
             return reading
         #else
+            reading.system = (try? String(contentsOfFile: "/etc/os-release", encoding: .utf8)).flatMap(PictureMachine.system)
             let listing = await run("nvidia-smi", ["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
             guard listing.status == 0, let card = PictureMachine.card(in: listing.output) else {
-                reading.obstacle = .card
+                reading.obstacle = holdsCard() ? .driver : .card
                 return reading
             }
             reading.card = card.name
