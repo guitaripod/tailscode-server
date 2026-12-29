@@ -281,6 +281,12 @@ struct SessionSummary: Codable, Sendable, Equatable {
     /// When the turn at work now began, whose time comes on top of ``workedSeconds``. Both stand
     /// still while it runs, so a clock runs in the client and the list says nothing new.
     var turnStartedAt: Date? = nil
+    /// The project a conversation started with no folder turned out to be about (see ``PlaceTally``).
+    /// ``directory`` stays as it was, because that is where the conversation is resumed.
+    var workedIn: WorkedPlace? = nil
+    /// The icon of the project the conversation is in, chosen or worked out: an id for
+    /// `GET /projects/icon/:id`. Absent for a project that ships none.
+    var projectIcon: String? = nil
 }
 
 /// A question an agent put to the person, by the call that asks it.

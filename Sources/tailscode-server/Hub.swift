@@ -179,6 +179,18 @@ actor ObserverLoop {
 
     func attach(hours: AgentHours) { self.hours = hours }
 
+    private var placing: PlaceStamp?
+
+    func attach(placing: PlaceStamp) { self.placing = placing }
+
+    /// Which project each conversation started with no folder worked in, by its own record's id.
+    func workedPlaces() -> [String: WorkedPlace] { placing?.ledger.places() ?? [:] }
+
+    /// The rows with the project each is in said on them.
+    func placed(_ summaries: [SessionSummary], in places: [String: WorkedPlace]) -> [SessionSummary] {
+        placing?.stamping(summaries, places: places) ?? summaries
+    }
+
     func run() async {
         while !Task.isCancelled {
             await sweep()
@@ -227,15 +239,16 @@ actor ObserverLoop {
         let words = await index.transcriptLastWords()
         let work = await countedWork()
         let agentDates = await conversations?.dates() ?? [:]
+        let places = workedPlaces()
         await store.noteAgentDates(agentDates)
         let stored = await store.list(
             activeClaudeIDs: active, transcriptDates: dates, agents: agents, settings: settings,
-            lastWords: words, agentDates: agentDates, work: work)
+            lastWords: words, agentDates: agentDates, work: work, places: places)
         let (claimed, hidden) = await store.excludedTranscriptIDs()
         let discovered = await index.list(excluding: claimed, hidden: hidden)
         let found = await conversations?.summaries(excluding: claimed, hidden: hidden, work: work) ?? []
         var byID: [String: SessionSummary] = [:]
-        for summary in await store.stampingMarks(stored + discovered + found) {
+        for summary in await store.stampingMarks(placed(stored + discovered + found, in: places)) {
             byID[summary.id] = summary
         }
         return byID

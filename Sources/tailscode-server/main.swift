@@ -294,6 +294,17 @@ await observer.attach(
         opencodeDatabase: OpencodeSpend.databasePath(home: home),
         ompSessions: OmpLibrary.sessionsDirectory(home: home, environment: ProcessInfo.processInfo.environment),
         stateDirectory: stateDirectory))
+let projectIcons = ProjectIcons(home: home)
+await observer.attach(
+    placing: PlaceStamp(
+        ledger: PlaceLedger(
+            sources: .init(
+                home: home, standing: [home, workdir, "\(home)/.omp-bridge/workdir"], claudeProjects: projectsDir,
+                ompSessions: OmpLibrary.sessionsDirectory(home: home, environment: ProcessInfo.processInfo.environment),
+                opencodeDatabase: OpencodeSpend.databasePath(home: home)),
+            file: stateDirectory.appendingPathComponent("worked-places.json")),
+        icons: projectIcons))
+registerProjectRoutes(router, icons: projectIcons)
 Task { await agentConversations.run() }
 let scheduler = Scheduler(
     url: stateDirectory.appendingPathComponent("schedules.json"), store: store)

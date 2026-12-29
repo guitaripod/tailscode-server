@@ -421,7 +421,7 @@ actor SessionStore {
         activeClaudeIDs: Set<String> = [], transcriptDates: [String: Date] = [:],
         agents: [String: AgentActivity] = [:], settings: [String: TranscriptSettings] = [:],
         lastWords: [String: String] = [:], agentDates: [String: Date] = [:],
-        work: [String: WorkedTime] = [:]
+        work: [String: WorkedTime] = [:], places: [String: WorkedPlace] = [:]
     ) -> [SessionSummary] {
         order.compactMap { id -> SessionSummary? in
             guard let session = sessions.peek(id) else { return nil }
@@ -466,9 +466,18 @@ actor SessionStore {
             }
             summary.lastWords = summary.active == true ? nil : lastWords[claudeID]
             tellWork(of: session, from: work, in: &summary)
+            summary.workedIn = Self.place(of: session, in: places)
             return summary
         }
         .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// Where the conversation worked, by the record it is in now, or by the last one that said when
+    /// it was carried on in a new one.
+    private static func place(of session: Session, in places: [String: WorkedPlace]) -> WorkedPlace? {
+        guard session.agent == nil else { return session.agentSessionID.flatMap { places[$0] } }
+        return places[session.claudeSessionID ?? session.id]
+            ?? (session.priorClaudeSessionIDs ?? []).reversed().lazy.compactMap { places[$0] }.first
     }
 
     /// How long the conversation has been worked in. A turn this bridge runs may have begun before
