@@ -329,13 +329,23 @@ actor CoreService {
     private let gameStillRunning: @Sendable (RunningGame) -> Bool
     private var game: RunningGame?
     private var gameWatching: Task<Void, Never>?
+    private let onScreen: @Sendable () -> Set<Int32>
+    /// The person's own programs and what those started, as of the last look; never confined.
+    private var apps: Set<Int32> = []
+    /// Scopes outside the service that hold agents' work, by control group.
+    private var adopted: Set<String> = []
+    /// Whether this service places the server's real work, rather than a test's own child.
+    private let ownsWork: Bool
+    /// How many looks for a game pass between two looks for the person's apps, which cost more.
+    private static let appLookEvery = 3
 
     /// `members` names the processes a choice moves; a test hands its own child so the switch
-    /// never reaches the test runner's other work.
+    /// never reaches the test runner's other work, nor the apps on the screen it runs beside.
     init(
         file: URL, sysfs: String = "/sys", members: (@Sendable () -> Set<Int32>)? = nil,
         findGame: @escaping @Sendable () -> RunningGame? = { SteamGames.running() },
-        gameStillRunning: @escaping @Sendable (RunningGame) -> Bool = { SteamGames.stillRunning($0) }
+        gameStillRunning: @escaping @Sendable (RunningGame) -> Bool = { SteamGames.stillRunning($0) },
+        onScreen: (@Sendable () -> Set<Int32>)? = nil
     ) {
         #if os(Linux)
             let cpus = CoreTopology.read(sysfs: sysfs)
@@ -345,6 +355,14 @@ actor CoreService {
         self.file = file
         self.cpus = cpus
         self.members = members ?? { Self.family() }
+        ownsWork = members == nil
+        if let onScreen {
+            self.onScreen = onScreen
+        } else if members == nil {
+            self.onScreen = { DeskApps.onScreen() }
+        } else {
+            self.onScreen = { [] }
+        }
         self.findGame = findGame
         self.gameStillRunning = gameStillRunning
         allowed = Affinity.get() ?? Set(cpus.map(\.id))
@@ -379,11 +397,62 @@ actor CoreService {
     private func watchForGames() {
         guard gameWatching == nil else { return }
         gameWatching = Task { [weak self] in
+            var looks = 0
             while !Task.isCancelled, let self {
                 await self.checkGame()
+                if looks % Self.appLookEvery == 0 { await self.checkApps() }
+                looks += 1
                 try? await Task.sleep(for: .seconds(3))
             }
         }
+    }
+
+    /// One look at what agents started since the last: a program that has since come up on the
+    /// person's screen gets every core back, and a build that stepped out into a scope of its own
+    /// is followed there. Nothing is read while no switch holds the agents to some of the cores.
+    func checkApps() async {
+        guard canYield, saved.yield || playing else { return }
+        let look = onScreen
+        let found = await Task.detached(priority: .utility) { look() }.value
+        let tree = await Task.detached(priority: .utility) { Lineage.read() }.value
+        noteApps(found, tree)
+        if ownsWork { await adoptScopes(tree) }
+    }
+
+    /// Remembers the person's programs and gives every core back to those that stand where this
+    /// server puts agents, with what they started. One in the server's own work may also have
+    /// narrowed itself further, as Steam does to the fast cores it was given, and is freed whole.
+    /// A program that stands elsewhere is left alone and so is everything it started: a build the
+    /// person confined in their own terminal is their choice.
+    ///
+    /// The server listens to the display itself, for whether the person is away, so it and what
+    /// only it started are never taken for one of their programs.
+    private func noteApps(_ found: Set<Int32>, _ tree: Lineage) {
+        let server: Set<Int32> = [getpid()]
+        apps = tree.family(of: found, excluding: server)
+        let confined: Set<Set<Int>> = Set([placed, shared, efficient]).subtracting([allowed])
+        guard !confined.isEmpty, !apps.isEmpty else { return }
+        let reach = confined.reduce(into: Set<Int>()) { $0.formUnion($1) }
+        let started = members()
+        let held = found.filter { pid in
+            started.contains(pid) || Affinity.get(pid).map(confined.contains) == true
+        }
+        for pid in tree.family(of: held, excluding: server) {
+            for tid in Affinity.threads(of: pid) {
+                guard let current = Affinity.get(tid), current != allowed else { continue }
+                if confined.contains(current) || (started.contains(pid) && current.isSubset(of: reach)) {
+                    Affinity.set(tid, allowed)
+                }
+            }
+        }
+    }
+
+    private func adoptScopes(_ tree: Lineage) async {
+        let known = self.adopted
+        let apps = self.apps
+        adopted = await Task.detached(priority: .utility) {
+            StrayScopes.follow(known: known, apps: apps, tree: tree)
+        }.value
     }
 
     /// One look: notes a game that started or ended and moves the work if that changed where it
@@ -598,12 +667,14 @@ actor CoreService {
 
     /// Every thread of this server and of the processes it started moves to where its work
     /// belongs now. A thread only moves from where this server last put things, from every core,
-    /// or from the efficient cores alone, so a choice somebody else made for one is kept.
+    /// or from the efficient cores alone, so a choice somebody else made for one is kept, and one
+    /// of the person's programs never moves with the work.
     private func place() {
         let target = self.target
         guard target != placed else { return }
         let movable: Set<Set<Int>> = [placed, allowed, efficient]
-        for pid in members() {
+        noteApps(onScreen(), .read())
+        for pid in members().union(adopted.flatMap(WorkGroups.pids(in:))).subtracting(apps) {
             for tid in Affinity.threads(of: pid) {
                 guard let current = Affinity.get(tid), movable.contains(current) else { continue }
                 Affinity.set(tid, target)
@@ -616,29 +687,10 @@ actor CoreService {
     /// which also holds work that was handed to init when its parent went.
     private static func family() -> Set<Int32> {
         #if os(Linux)
-            let me = getpid()
-            var parents: [Int32: [Int32]] = [:]
-            for entry in (try? FileManager.default.contentsOfDirectory(atPath: "/proc")) ?? [] {
-                guard let pid = Int32(entry), let parent = Self.parent(of: pid) else { continue }
-                parents[parent, default: []].append(pid)
-            }
-            var found: Set<Int32> = [me]
-            var queue = [me]
-            while let next = queue.popLast() {
-                for child in parents[next] ?? [] where found.insert(child).inserted { queue.append(child) }
-            }
-            return found.union(Self.serviceGroup())
+            return Lineage.read().family(of: [getpid()]).union(Self.serviceGroup())
         #else
             return []
         #endif
-    }
-
-    private static func parent(of pid: Int32) -> Int32? {
-        guard let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8),
-            let close = stat.lastIndex(of: ")")
-        else { return nil }
-        let fields = stat[stat.index(after: close)...].split(separator: " ")
-        return fields.count > 1 ? Int32(fields[1]) : nil
     }
 
     /// The processes in this server's own control group subtree: the service's groups the server
