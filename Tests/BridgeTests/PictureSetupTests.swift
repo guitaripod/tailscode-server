@@ -50,7 +50,7 @@ private final class ScriptedMachine: @unchecked Sendable {
 
     private func setup(free: Int64 = 900_000_000_000) -> PictureSetup {
         PictureSetup(
-            place: PictureSetup.Place(root: root, port: 47_188, unit: "test-pictures"), tailscale: "tailscale",
+            place: PictureSetup.Place(root: root, port: 17_188, unit: "test-pictures"), tailscale: "tailscale",
             run: { [machine] in machine.run($0, $1) }, free: { _ in free }, holdsCard: { [machine] in machine.isCardOnBus })
     }
 
@@ -117,7 +117,7 @@ private final class ScriptedMachine: @unchecked Sendable {
                 let other = ScriptedMachine()
                 change(other)
                 let setup = PictureSetup(
-                    place: PictureSetup.Place(root: root, port: 47_188, unit: "test-pictures"),
+                    place: PictureSetup.Place(root: root, port: 17_188, unit: "test-pictures"),
                     tailscale: "tailscale", run: { other.run($0, $1) }, holdsCard: { other.isCardOnBus })
                 let report = await setup.report()
                 #expect(!report.available)
@@ -134,7 +134,7 @@ private final class ScriptedMachine: @unchecked Sendable {
             let job = try #require(await setup.start())
             #expect(job.state == .running)
             #expect(job.id.hasPrefix("pictures-"))
-            #expect(machine.called("systemd-run")?.contains("PICTURES_PORT=47188") == true)
+            #expect(machine.called("systemd-run")?.contains("PICTURES_PORT=17188") == true)
             let script = try String(contentsOf: root.appendingPathComponent("install.sh"), encoding: .utf8)
             #expect(script.hasPrefix("#!/usr/bin/env bash"))
 
