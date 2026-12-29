@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.104.0 — 2026-12-29
+
+- **A chat stopped to free memory goes on by itself.** The server ends the chat that holds the most when the computer runs out of memory. Until now that chat was pinned and waited for you to write to it. Now its turn is set aside, and the server goes on with it once the computer has been quiet for a minute and has room for what the chat held: one chat at a time, the one that has waited longest first. Its model is told why it stopped and to use less memory at once.
+- The apps list such a chat under Pending (`pending` on a row of `GET /sessions`; `cause`, `bytes` and `picksUp` on its interruption). An app from before this shows it as a turn that was cut off.
+- A chat that is stopped again each time it goes on is tried three times, with a longer wait before each. Then it is pinned and left to you. A message from you takes a waiting chat back at once.
+- A chat with nothing under way is no longer pinned when something it had left running is ended.
+- `BRIDGE_PICK_UP` sets how many seconds the computer must have been quiet, and `0` leaves every such chat to you.
+
 ## 1.103.1 — 2026-12-29
 
 - **A finished run's line says what came of it.** The line on a model's card was the first sentence of everything it said, and that opens with what it was about to look at ("one last check on where the flag goes"). It is now read from its closing words, and takes the next sentence too where the first is only a few words ("I changed nothing.").
