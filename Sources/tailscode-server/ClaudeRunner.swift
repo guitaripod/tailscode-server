@@ -174,6 +174,9 @@ struct Assembler {
     /// relative paths against and the window a file it made was written in.
     private var toolStarted: [String: Date] = [:]
     private var workdir: String?
+    /// Where the agent's shell stands once a command has moved it: it keeps its folder from one
+    /// command to the next, so `cd car` in one call is where a later one builds.
+    private var shell: String?
     /// Task id to the id of the call that launched it, read out of launch banners. The fold keeps
     /// the same book for the same reason — see ``rememberLaunchedTask(in:of:)``.
     private var taskLaunches: [String: String] = [:]
@@ -183,8 +186,11 @@ struct Assembler {
     /// speaking, or the turn closing, is what calls it off.
     private var retrying = false
 
-    init(messageID: String) {
+    /// `workdir` is the conversation's folder. Claude Code says its own when a process starts; the
+    /// other agents never do.
+    init(messageID: String, workdir: String? = nil) {
         self.messageID = messageID
+        self.workdir = workdir
         chunkIDs = [messageID]
     }
 
@@ -620,7 +626,7 @@ struct Assembler {
                 call.made =
                     MadeMedia.files(
                         tool: call.name, input: call.input, output: outcome.result ?? call.output,
-                        cwd: workdir, toolID: toolID, from: started,
+                        cwd: workdir, shell: shell, toolID: toolID, from: started,
                         to: outcome.reportedAt ?? Date()) ?? call.made
             }
             tools[toolID] = call
@@ -664,12 +670,24 @@ struct Assembler {
             call.status = (block["is_error"] as? Bool == true) ? .error : .completed
             call.launchedAt = launched ? toolStarted[toolID] : nil
             call.made = MadeMedia.files(
-                tool: call.name, input: call.input, output: flattened, cwd: workdir,
+                tool: call.name, input: call.input, output: flattened, cwd: workdir, shell: shell,
                 toolID: toolID, from: toolStarted[toolID] ?? Date(), to: Date())
+            followShell(call, output: flattened)
             tools[toolID] = call
             emit(.toolUpserted(messageID: chunkID(holding: toolID), call))
             appendImage(
                 from: block, result: object["toolUseResult"], toolID: toolID, call: call)
+        }
+    }
+
+    /// Notes where a finished command left the shell. Claude Code puts it back by itself when it
+    /// strayed out of the conversation's folders, and says so under the command's output.
+    private mutating func followShell(_ call: ToolCall, output: String) {
+        guard call.name == "Bash" else { return }
+        if output.suffix(Self.launchBannerLimit).contains("Shell cwd was reset to") {
+            shell = nil
+        } else if let folder = MadeMedia.folder(after: call.input, in: shell ?? workdir) {
+            shell = folder
         }
     }
 
