@@ -114,9 +114,11 @@ struct SelfChaseTests {
         return process
     }
 
+    /// Kills the shell and its children and waits for it by looking, since `waitUntilExit` on a
+    /// Mac can miss the exit from a task's thread and hang the whole run.
     private func end(_ process: Process) {
         let pids = [process.processIdentifier] + ProcessProbe.descendants(of: process.processIdentifier)
         for pid in pids.reversed() { kill(pid, SIGKILL) }
-        process.waitUntilExit()
+        while process.isRunning { usleep(5_000) }
     }
 }
