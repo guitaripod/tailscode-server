@@ -1338,7 +1338,7 @@ actor SessionStore {
         failedTurns.remove(id)
         failedMessages[id] = nil
         openTurns[id] = OpenTurn(
-            assembler: Assembler(messageID: messageID), startedAt: Date(),
+            assembler: Assembler(messageID: messageID, workdir: session.directory), startedAt: Date(),
             turnClaudeID: turnClaudeID, resume: resume, reportedSessionID: resume)
         toCard { await $0.noteTurn(sessionID: id, ultracode: ultracode) }
         publish(id, .status("running"))
@@ -1635,7 +1635,7 @@ actor SessionStore {
         failedTurns.remove(id)
         failedMessages[id] = nil
         openTurns[id] = OpenTurn(
-            assembler: Assembler(messageID: messageID), startedAt: Date(),
+            assembler: Assembler(messageID: messageID, workdir: session.directory), startedAt: Date(),
             turnClaudeID: turnClaudeID, resume: session.claudeSessionID,
             reportedSessionID: session.claudeSessionID, unwanted: unwanted)
         let wake = reportedWork.removeValue(forKey: id)
@@ -3209,7 +3209,7 @@ actor SessionStore {
         failedMessages[id] = nil
         let began = Date()
         openTurns[id] = OpenTurn(
-            assembler: Assembler(messageID: messageID), startedAt: began,
+            assembler: Assembler(messageID: messageID, workdir: session.directory), startedAt: began,
             turnClaudeID: id, resume: nil, reportedSessionID: nil)
         let question = agentQuestions.removeValue(forKey: id)
         if let question {
@@ -3852,7 +3852,7 @@ actor SessionStore {
         journal.write(to: journalURL)
         let messageID = UUID().uuidString
         openTurns[id] = OpenTurn(
-            assembler: Assembler(messageID: messageID), startedAt: Date(),
+            assembler: Assembler(messageID: messageID, workdir: session.directory), startedAt: Date(),
             turnClaudeID: id, resume: nil, reportedSessionID: nil)
         publish(id, .status("running"))
         publish(
