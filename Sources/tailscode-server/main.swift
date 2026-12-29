@@ -83,11 +83,15 @@ if LaunchAgentSettingsCommand.isRequest(CommandLine.arguments) {
     exit(LaunchAgentSettingsCommand.run(arguments: CommandLine.arguments))
 }
 
+if LinkCommand.isRequest(CommandLine.arguments) {
+    exit(await LinkCommand.run(arguments: Array(CommandLine.arguments.dropFirst(2)), context: .live))
+}
+
 if PeersMCP.isRequest(CommandLine.arguments) { PeersMCP.run(arguments: CommandLine.arguments) }
 
 if let unknown = BridgeVersion.unknownCommand(CommandLine.arguments) {
     FileHandle.standardError.write(
-        Data("\(ServerIdentity.program): unknown command \"\(unknown)\". Started with no arguments it serves; --version prints the version; pair prints the link and code for the app; rename-install moves an install made as \(ServerIdentity.Former.program) to this name.\n".utf8))
+        Data("\(ServerIdentity.program): unknown command \"\(unknown)\". Started with no arguments it serves; --version prints the version; pair prints the link and code for the app; link lets this server read files from another of yours; rename-install moves an install made as \(ServerIdentity.Former.program) to this name.\n".utf8))
     exit(2)
 }
 

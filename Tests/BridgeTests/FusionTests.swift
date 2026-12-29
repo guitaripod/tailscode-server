@@ -222,6 +222,18 @@ struct LinkedServersTests {
         #expect(try linked.remove("Arch").count == 1)
         #expect(linked.all().isEmpty)
     }
+
+    @Test("the words after link")
+    func parses() {
+        #expect(LinkCommand.parse([]) == .list)
+        #expect(LinkCommand.parse(["-"]) == .addFromInput)
+        #expect(LinkCommand.parse(["--remove", "arch"]) == .remove("arch"))
+        #expect(LinkCommand.parse(["nonsense"]) == nil)
+        #expect(LinkCommand.parse(["a", "b"]) == nil)
+        let link = "tailscode://connect?v=1&host=arch&port=4098&agent=claude&name=Arch&key=pw"
+        #expect(LinkCommand.parse([link]) == .add(FusedServer(name: "Arch", host: "arch", port: 4098, key: "pw")))
+        #expect(BridgeVersion.unknownCommand(["tailscode-server", "link"]) == nil)
+    }
 }
 
 @Suite("Remembering who had a file")
