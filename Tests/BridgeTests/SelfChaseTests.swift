@@ -77,7 +77,7 @@ struct SelfChaseTests {
         #expect(words.filter(\.isBreak).map(\.text) == [";", "|"])
     }
 
-    @Test("A wait on a real process elsewhere is no chase, and one on only itself is")
+    @Test("A wait on a real process elsewhere is no chase, and one on only itself is", .enabled(if: TestMachine.pgrepFindsItsOwnShell))
     func judgesAgainstTheMachine() async throws {
         let tag = "selfchase-\(UUID().uuidString.prefix(8))"
         let loop = try launch("while pgrep -f \(tag) >/dev/null; do sleep 0.2; done")

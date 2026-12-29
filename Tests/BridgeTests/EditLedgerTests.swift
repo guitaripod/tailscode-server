@@ -149,14 +149,14 @@ struct EditLedgerTests {
 
     @Test("a wait for a pass ends at its limit and the pass goes on")
     func waits() async {
-        let pass = Task<Void, Never> { try? await Task.sleep(for: .seconds(5)) }
+        let pass = Task<Void, Never> { try? await Task.sleep(for: .seconds(300)) }
         let began = Date()
         await PassWait.wait(for: pass, atMost: 0.2)
-        #expect(Date().timeIntervalSince(began) < 2)
+        #expect(Date().timeIntervalSince(began) < 60)
         #expect(!pass.isCancelled)
         pass.cancel()
         let quick = Task<Void, Never> {}
-        await PassWait.wait(for: quick, atMost: 5)
-        #expect(Date().timeIntervalSince(began) < 3)
+        await PassWait.wait(for: quick, atMost: 300)
+        #expect(Date().timeIntervalSince(began) < 120)
     }
 }

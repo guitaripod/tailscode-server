@@ -221,7 +221,7 @@ struct WorkLedgerEndToEndTests {
         let projects = try scratch("projects")
         let repository = try scratch("repo")
         let state = try scratch("state").appendingPathComponent("work-ledger.json")
-        let root = repository.resolvingSymlinksInPath().path
+        let root = try TestMachine.realPath(repository.path)
         git(["init", "-q", "-b", "master"], in: repository)
         let first = Date(timeIntervalSince1970: 1_800_000_000)
         try "one".write(

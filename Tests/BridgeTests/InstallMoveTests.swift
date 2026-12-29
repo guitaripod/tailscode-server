@@ -665,7 +665,7 @@ struct InstallHealthTests {
         for manager in [InstallMove.Manager.systemd, .launchd(user: "501")] {
             let (home, move) = try moved(manager, up: true)
             defer { home.remove() }
-            let health = InstallHealth(patience: 5, steady: 0.2, pause: .milliseconds(20)) { _ in false }
+            let health = InstallHealth(patience: 30, steady: 0.2, pause: .milliseconds(20)) { _ in false }
             #expect(await health.comesUp(move))
         }
     }

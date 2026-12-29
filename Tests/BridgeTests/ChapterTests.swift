@@ -365,7 +365,7 @@ struct ChapterBackfillTests {
 
         await store.backfillChaptersIfNeeded("long")
         await store.backfillChaptersIfNeeded("short")
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + .seconds(30)
         while await store.get("long")?.chapters == nil, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }

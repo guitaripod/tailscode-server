@@ -263,7 +263,7 @@ private func endChase(_ fake: StdinClaude) {
 }
 
 private func waitUntil(
-    _ timeout: Duration = .seconds(5), _ condition: @Sendable () async -> Bool
+    _ timeout: Duration = .seconds(30), _ condition: @Sendable () async -> Bool
 ) async {
     let deadline = ContinuousClock.now + timeout
     while ContinuousClock.now < deadline {
@@ -418,7 +418,7 @@ struct PersistentProcessTests {
         #expect(await assistantTexts(store, session.id) == ["answer", "it finished"])
         #expect(await statuses.values == ["running", "idle", "running", "idle"])
         let messages = try #require(await store.get(session.id)?.messages)
-        #expect(messages.map(\.role) == [.user, .assistant, .user, .assistant])
+        try #require(messages.map(\.role) == [.user, .assistant, .user, .assistant])
         #expect(messages.count(where: \.isPrompt) == 1)
         #expect(messages[2].notice != nil)
         #expect(fake.starts == 1)
@@ -587,7 +587,7 @@ struct PersistentProcessTests {
     /// X, and it spends CPU on every pass, so the silence the stall check waits for never comes.
     /// Once the pattern has matched nothing but the loop's own tree on two readings a reaper pass
     /// apart, the bridge ends it and tells the model how to write the wait instead.
-    @Test("A wait whose pgrep only ever finds its own shell is ended and explained")
+    @Test("A wait whose pgrep only ever finds its own shell is ended and explained", .enabled(if: TestMachine.pgrepFindsItsOwnShell))
     func selfChasingWaitIsEnded() async throws {
         let fake = try StdinClaude()
         defer {

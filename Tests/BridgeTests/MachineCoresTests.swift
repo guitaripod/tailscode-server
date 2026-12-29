@@ -60,7 +60,7 @@ import Testing
         return try sysfs(online: list(allowed), core: list(fast), atom: list(efficient))
     }
 
-    @Test func theAwaySwitchKeepsItsChoiceAndSnapsTheTime() async throws {
+    @Test(.enabled(if: TestMachine.isLinux)) func theAwaySwitchKeepsItsChoiceAndSnapsTheTime() async throws {
         let root = try hybridWithinReach()
         let file = URL(fileURLWithPath: root).appendingPathComponent("cores.json")
         let service = CoreService(file: file, sysfs: root) { [] }
@@ -83,7 +83,7 @@ import Testing
                     canIgnoreHolds: false))
     }
 
-    @Test func theLockAndWakeHoldChoicesAreKept() async throws {
+    @Test(.enabled(if: TestMachine.isLinux)) func theLockAndWakeHoldChoicesAreKept() async throws {
         let root = try hybridWithinReach()
         let file = URL(fileURLWithPath: root).appendingPathComponent("cores.json")
         let service = CoreService(file: file, sysfs: root) { [] }
@@ -93,7 +93,7 @@ import Testing
         #expect(again.onLock == false && again.holds == false)
     }
 
-    @Test func lendingGivesAgentsTheLastFastCoresAndNeverTheFirst() async throws {
+    @Test(.enabled(if: TestMachine.isLinux)) func lendingGivesAgentsTheLastFastCoresAndNeverTheFirst() async throws {
         let allowed = (Affinity.get() ?? [0, 1, 2, 3]).sorted()
         guard allowed.count >= 4 else { return }
         let root = try hybridWithinReach()
@@ -128,7 +128,7 @@ import Testing
         }
     }
 
-    @Test func gameModeKeepsAgentsOnTheEfficientCoresWhileAGameRuns() async throws {
+    @Test(.enabled(if: TestMachine.isLinux)) func gameModeKeepsAgentsOnTheEfficientCoresWhileAGameRuns() async throws {
         let allowed = (Affinity.get() ?? [0, 1, 2, 3]).sorted()
         guard allowed.count >= 4 else { return }
         let root = try hybridWithinReach()
@@ -200,6 +200,9 @@ import Testing
         try "\"AppState\"\n{\n\t\"appid\"\t\t\"99\"\n\t\"name\"\t\t\"ELDEN RING\"\n}\n"
             .write(toFile: library + "/steamapps/appmanifest_99.acf", atomically: true, encoding: .utf8)
         #expect(SteamGames.title(appID: "99", args: proton, roots: [root]) == "ELDEN RING")
+    }
+
+    @Test(.enabled(if: TestMachine.isLinux)) func aGameIsAsOldAsItsProcess() throws {
         let mine = try #require(SteamGames.started(getpid()))
         #expect(mine <= Date() && mine > Date().addingTimeInterval(-3600))
     }
