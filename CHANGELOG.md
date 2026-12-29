@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.101.0 — 2026-12-29
+
+- **A chat started without a folder says which project it worked on.** A quick ask runs in a folder that belongs to no project, so the list could only name the computer. The server now looks at the files its agent changed, ran commands on and read, and sends the project they belong to (`workedIn`). No model is asked. A worktree counts as its repository, a folder of apps names the app, and a chat that touched two projects about as much says so. The chat still resumes where it started.
+- Chats from before this release get theirs too: the server reads through them once in the background, newest first.
+- A project that ships an app icon has it sent to the apps (`projectIcon`, `GET /projects/icon/:id`).
+
 ## 1.100.0 — 2026-12-29
 
 - **Your own apps no longer slow down while agents build.** With "Leave my fast cores free" on, an app that an agent had opened, updated or restarted for you stayed on the agents' cores for as long as it ran, beside every build. On a 14700K with 28 compilers at work such an app missed 99% of its frames at 120 Hz; the same app free to use every core missed none. The server now looks for the programs that have something on your screen and gives them every core, whoever started them, Steam and the games it starts among them.
