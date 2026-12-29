@@ -1,228 +1,82 @@
 # tailscode-server
 
-The server [Tailscode](https://github.com/guitaripod/Tailscode) connects to, one per computer. It
-runs the coding agents already on the machine ([Claude Code](https://docs.anthropic.com/en/docs/claude-code),
-[opencode](https://opencode.ai), [Oh My Pi](https://github.com/can1357/oh-my-pi), Hermes, Codex,
-Gemini CLI and any other [ACP](https://agentclientprotocol.com) agent) and serves them as HTTP
-sessions with live streams, on one port, behind one door. Each agent uses its own sign-in (for
-Claude Code, your subscription through the logged-in CLI), never an API key of this server's.
+The server that [Tailscode](https://github.com/guitaripod/Tailscode) connects to, one per computer. It
+runs the coding agents you already have ([Claude Code](https://docs.anthropic.com/en/docs/claude-code),
+[opencode](https://opencode.ai), [Oh My Pi](https://github.com/can1357/oh-my-pi), Codex, Gemini CLI,
+Hermes and any other [ACP](https://agentclientprotocol.com) agent) and serves their chats to your phone,
+tablet and other computers over Tailscale. Each agent keeps its own sign-in, so Claude Code runs on your
+subscription and the server never asks for an API key.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/guitaripod/tailscode-server/master/install.sh | bash
 ```
 
-Until 1.52.0 it was called claude-bridge. A machine installed under that name moves itself the
-first time it starts after updating: `~/.claude-bridge` becomes `~/.tailscode-server` (the old
-path stays as a link), and the settings, the password, the address and every chat stay as they
-are. The settings keep their `BRIDGE_` names, and "the bridge" in these pages is this server.
+Or `brew install guitaripod/tap/tailscode-server`.
 
 ## What it does
 
-- **Every chat on the machine, one list.** Chats started here, Claude Code chats from a terminal,
-  and the chats opencode and Oh My Pi hold themselves, each with its model, and each continued
-  from any client where it left off.
-- **Live turns.** Token-by-token text, reasoning, tool calls, subagents with their own
-  transcripts, compactions as a seam, the pictures an agent looked at.
-- **Videos, for agents that only read pictures.** An app sends a clip of up to 4 GB while you are
-  still writing, and the agent gets sheets of its frames with the time over each, the same frames at
-  full size and the words said in it, and can ask for any other moment. Reading
-  frames takes ffmpeg on Linux; a Mac needs nothing.
-- **Chats that work together.** Name one of your chats in a message and the agent there can read it
-  and ask it something, on this machine or another of yours. The answer comes back by itself, and
-  no chat you did not name is opened.
-- **One turn at a time, one shared queue.** A phone and a desktop can drive one chat; messages
-  sent meanwhile wait on the server, where every client can edit or cancel them.
-- **Work that outlives the app.** Schedules the machine asks itself, a wait a backgrounded phone
-  can hold, Live Activity and turn-end pushes with an APNs key, and a turn the machine cut off
-  recovered as a state with a resume.
-- **The machine, read.** What a chat and the month cost, plan quotas, the project's git tree and
-  which chat made which commit, full-transcript search. Nothing in a repository is ever changed.
-- **Looks after itself.** Signs an agent in from a phone, installs agents from the ACP registry,
-  updates itself when nothing is running, and turns off the `opencode serve` or omp-bridge it
-  replaced.
-
-Every route and event is in [docs/protocol.md](docs/protocol.md); self-update, releases and the
-installer's tests are in [docs/updates.md](docs/updates.md); each release is in
-[CHANGELOG.md](CHANGELOG.md). [CodingAgentKit](https://github.com/guitaripod/CodingAgentKit) is
-the Swift client for this protocol.
+- **Every chat in one list.** Chats started in Tailscode, in a terminal, in opencode or in Oh My Pi, each
+  continued from any device where it left off.
+- **Live turns.** Text, reasoning, tool calls and subagents as they happen, and the pictures an agent
+  looked at.
+- **One shared queue.** A phone and a desktop can drive the same chat. What you send during a turn waits
+  on the server, where any device can edit or cancel it.
+- **Work that outlives the app.** Schedules, Live Activities, a push when a turn ends, and a turn the
+  computer cut off can be resumed.
+- **Chats that work together.** Name a chat in a message and the agent can read it and ask it something,
+  on this computer or another of yours. Chats you did not name stay closed.
+- **Video for agents that only read pictures.** Send a clip of up to 4 GB and the agent gets its frames,
+  with the time on each, and the words said in it.
+- **The computer at a glance.** What a chat and the month cost, plan quotas, the git tree, which chat made
+  which commit, and search through every transcript. It never changes a repository.
+- **Little upkeep.** Sign an agent in or install a new one from your phone. The server updates itself when
+  nothing is running and [starts again if it stops answering](docs/recovery.md).
 
 ## Requirements
 
-- Linux (x86_64 or aarch64, glibc 2.35 or newer) or macOS 15+ on Apple silicon, and `curl`. The
-  installer downloads a prebuilt program; a Swift 6 toolchain and `git` are needed only where
-  that program does not fit, or with `--from-source`.
-- At least one agent installed and signed in for the user the server runs as: Claude Code,
-  opencode or Oh My Pi. More can be added from the app.
-- [Tailscale](https://tailscale.com) on the machine and on the devices that reach it.
+- Linux (x86_64 or aarch64, glibc 2.35 or newer) or macOS 15 or newer on Apple silicon.
+- One agent installed and signed in. You can add more from the app.
+- [Tailscale](https://tailscale.com) on this computer and on the devices that reach it.
+- On Linux, `ffmpeg` if you want to send video.
 
-## Install
+## Install, pair, update
 
-The command above downloads the latest release into `~/.tailscode-server/bin`, checks its
-SHA-256, generates a password and registers a service that survives a reboot (`systemctl --user`
-on Linux, a launch agent on macOS). Before installing it says what it found on the machine
-(Tailscale, each agent, whether Claude Code is signed in), and it ends with what is left to do
-and a pairing link and QR code for Tailscode.
-
-Settings live in `~/.tailscode-server/config.env`; edit it and restart the service. Running the
-command again updates in place and never overwrites an existing `config.env`. `--from-source`
-builds instead of downloading (also the fallback when no prebuilt program fits), `--no-service`
-skips the service, and `BRIDGE_PASSWORD=… bash` installs with a password a client already chose.
-
-Homebrew: `brew install guitaripod/tap/tailscode-server`.
-
-## Updating
-
-Tailscode shows an update on the server's card and installs it in one press; unattended updating
-is a switch there too. The server restarts only once nothing is running on the machine, so an
-update never takes a turn with it. Running the install command again does the same by hand.
-
-## Pairing a phone
+The installer checks the download's SHA-256, makes a password, registers a service that survives a reboot,
+and ends with a QR code to scan with your phone. To see the code again:
 
 ```sh
-tailscode-server pair                 # the link, a QR code, how to show it again
-tailscode-server pair --link-only     # just the link, for scripts
-tailscode-server pair --json          # everything, machine-readable
+tailscode-server pair
 ```
 
-prints the `tailscode://connect?v=1&host=…&port=…&agent=claude&name=…[&key=…]` link the Tailscode
-apps open, and a QR code of it for the phone's camera (colours on a terminal, plain blocks in a
-pipe; `--color always|never` decides). It reads the port and password from the environment, then
-from `config.env` in the state directory, so it works from a shell as well as from the installer.
+Updates are one press in Tailscode, or automatic if you turn that on there. The server restarts only when
+nothing is running, so an update never interrupts a turn. Running the install command again also updates.
 
-- **Host**: this computer's MagicDNS name from `tailscale status --json`, else its tailnet IPv4,
-  else IPv6. On a machine that is not on a tailnet (no Tailscale, signed out, turned off, not
-  answering) it is the hostname with a plain note saying so, and no code, because a phone away
-  from this network cannot use it; `--any-host` prints the code anyway, and `--link-only` refuses
-  (exit 3) without it.
-- **`key`** (the password) goes in the link only when the machine does not vouch for its tailnet:
-  `BRIDGE_TAILNET_AUTH=off`, or no tailscale CLI, or tailscaled not answering, with a password set
-  — the same three conditions under which the bridge's own door admits nobody without it. A
-  machine whose tailnet gate is up gets a link without a password. The key is shown only on the
-  terminal that asked, `PairingLink` redacts it everywhere it is printed by that type, and
-  `--json` carries `redacted` beside `link`.
-- **name** is the hostname, without its domain.
-
-The installer ends by running exactly this.
-
-
-## Running it by hand
-
-```sh
-git clone https://github.com/guitaripod/tailscode-server
-cd tailscode-server
-swift build -c release
-BRIDGE_PASSWORD=change-me .build/release/tailscode-server
-
-curl -u claude:change-me http://127.0.0.1:4098/status
-```
-
-As a service without the installer: [examples/tailscode-server.service](examples/tailscode-server.service)
-is a systemd user unit (`systemctl --user enable --now tailscode-server`, then
-`loginctl enable-linger "$USER"` so it runs without a login session); on macOS use a launch agent
-with the same environment and `ProcessType` `Interactive`, without which macOS keeps everything the
-agents run to a few of the cores.
-
-## Configuration
-
-Everything is environment variables. Empty values fall back to the default.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `BRIDGE_PORT` | `4098` | Listen port |
-| `BRIDGE_BIND` | `127.0.0.1` | Bind address. Set `BRIDGE_BIND=0.0.0.0` only when the machine sits behind Tailscale (or an equivalent private overlay) so tailnet clients can reach it |
-| `BRIDGE_PASSWORD` | empty | HTTP Basic auth password (username `claude`). One of two keys: a request carrying it is admitted whoever sent it. Required only when the tailnet gate is off or tailscaled is not running — see Security |
-| `BRIDGE_TAILNET_AUTH` | `same-user` | Who on the tailnet gets in without a password. `same-user` admits every node signed into the Tailscale account this machine is signed into; a comma-separated list of login names and `tag:` names admits exactly those; `off` disables the gate. Needs the `tailscale` CLI (found automatically; `BRIDGE_TAILSCALE` overrides the path) |
-| `BRIDGE_PERMISSION` | `bypassPermissions` | Claude `--permission-mode`. `bypassPermissions` also passes `--dangerously-skip-permissions` |
-| `BRIDGE_CLIENT_NOTE` | `1` | `0` stops appending the short note that tells Claude its replies are read in Tailscode (`--append-system-prompt`, text in `ClientNote.swift`). A conversation keeps the system prompt of its first request until it is compacted, so the switch reaches new chats |
-| `BRIDGE_WORKDIR` | `~/agentapi-workdir` | Working directory for sessions that didn't choose one (created if missing, also passed as `--add-dir`); a session created with `directory` runs in its own |
-| `BRIDGE_CLAUDE` | looked for | Path to the `claude` binary. Unset, the server takes the first it finds: `~/.local/bin`, where Claude Code installs itself, the place your terminal ran it from when the installer ran, then where Homebrew, npm (nvm, fnm, mise, asdf and Volta too), pnpm, Bun and Linux packages put it |
-| `BRIDGE_MODEL` | machine's | Default model for new sessions. Unset, it follows `~/.claude/settings.json` (`model`), falling back to `sonnet` |
-| `BRIDGE_EFFORT` | machine's | Default reasoning effort. Unset, it follows `~/.claude/settings.json` (`effortLevel`), falling back to `medium` |
-| `BRIDGE_AUTO_RESUME` | `0` | Resume interrupted turns automatically, machine-wide |
-| `BRIDGE_PROCESS_TTL` | `1800` | Seconds an idle conversation's process is kept with nothing running |
-| `BRIDGE_PROCESS_POOL` | `4` | Idle processes kept at once; past this the least recently used goes |
-| `BRIDGE_LAUNCH_TIMEOUT` | `300` | Seconds a process that has never written a line gets before its launch is called failed |
-| `BRIDGE_TURN_SILENCE_TTL` | `7200` | Seconds an open turn may go without a line from its process before it is ended |
-| `BRIDGE_STALL_WINDOW` | `600` | Seconds a background shell past its budget must show no CPU and no output before it is ended; `0` leaves it to the person |
-| `BRIDGE_WORK_MEMORY_HIGH` | 60% of memory | Linux under systemd: memory past which the work the server started is held back, apart from the server itself. With `BRIDGE_WORK_MEMORY_MAX` (80%), `BRIDGE_WORK_SWAP_MAX` (half the high limit) and `BRIDGE_WORK_CPU` (`100`, or `idle`), in [docs/recovery.md](docs/recovery.md) |
-| `BRIDGE_RELIEF` | `1` | `0` stops the server ending the one chat that holds the most memory when the machine stalls on it |
-| `BRIDGE_WATCHDOG` | `90` | Seconds the server may go without answering before it ends itself to be started again; `0` leaves it unwatched |
-| `BRIDGE_STORE` | `~/.tailscode-server/sessions.json` | Session persistence. From 1.19 this file is an index of every conversation without its messages; each conversation's messages live in `conversations/<id>.json` beside it |
-| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's own variable: the folder it keeps its chats, settings, skills and, without a Keychain, its sign-in in. A service reads no shell, so the installer copies it from the terminal it runs in, and every `claude` the server starts goes by it |
-| `BRIDGE_PROJECTS` | `projects` in that folder | Claude Code CLI transcript root scanned for discoverable sessions |
-| `BRIDGE_RELEASE_BASE` | the project's `releases/latest/download` | Installer only: where `latest.txt`, the archives and `CHANGELOG-<version>.md` are served from. A prebuilt install records the one it used in `install.json` and the bridge reads it from there |
-| `BRIDGE_SRC` | `~/.tailscode-server/src` | The checkout self-update operates on (set by the installer's generated runner) |
-| `BRIDGE_STATE_DIR` | `~/.tailscode-server` | Where the running binary's build stamp (`build.json`) is read from; update state always lives in `BRIDGE_STORE`'s directory |
-| `BRIDGE_APNS_KEY` | empty | Path to an APNs `.p8` auth key. Set all four `BRIDGE_APNS_*` values to enable Live Activity and turn-end pushes; leave them empty and the bridge simply never pushes |
-| `BRIDGE_APNS_KEY_ID` | empty | Key id of that `.p8` |
-| `BRIDGE_APNS_TEAM_ID` | empty | Apple developer team id |
-| `BRIDGE_APNS_TOPIC` | `com.guitaripod.tailscode.push-type.liveactivity` | Live Activity push topic; set it to your own bundle id + `.push-type.liveactivity` if you ship a different client |
-| `BRIDGE_PREDICTION_BASE` | `http://127.0.0.1:8081/v1` | OpenAI-compatible model server holding the warm prediction model for `POST /sessions/:id/prediction`; a model that is not already loaded is never asked |
-| `BRIDGE_PREDICTION_MODEL` | `unrager-4b-gguf` | The prediction model's id on that server (Unrager Live by default, shared with the unrager app) |
-| `BRIDGE_PREDICTION_API_KEY` | empty | Bearer token if the prediction server asks for one |
-| `BRIDGE_PREDICTION_TIMEOUT` | `8` | Seconds a prediction ask may take before it gives up and the client shows no ghost |
-
-
-## Staying up
-
-The server keeps itself apart from the work its agents start, ends the one chat whose work
-stalls the machine instead of leaving a person to restart everything, ends itself when it has
-stopped answering so the service manager starts it again, and stops in seconds when asked.
-[docs/recovery.md](docs/recovery.md) says how, what it needs of the machine, and how it is
-proved (`scripts/test-recovery.sh`).
-
-## Making pictures
-
-The Image Studio in the apps can have this computer set itself up to make pictures: Linux, an NVIDIA
-card with 8 GB or more, about 25 GB of disk. Nothing happens until somebody presses Set Up there. It
-installs ComfyUI and the Qwen Image 2.1 model (personal and research use only) into
-`~/.tailscode-server/picture-maker` and runs them as the user service `tailscode-pictures`, on 127.0.0.1
-and this computer's Tailscale address, port 8188. To take it away:
-
-```bash
-systemctl --user disable --now tailscode-pictures
-rm -r ~/.tailscode-server/picture-maker ~/.config/systemd/user/tailscode-pictures.service
-systemctl --user daemon-reload
-```
-
-`BRIDGE_PICTURES_DIR`, `BRIDGE_PICTURES_PORT` and `BRIDGE_PICTURES_UNIT` move it.
+Settings are in `~/.tailscode-server/config.env`, and [docs/configuration.md](docs/configuration.md) lists
+them all.
 
 ## Security
 
-Read this before deploying.
+**Anyone who can send this server a message can run commands as you.** By default Claude Code runs with
+`bypassPermissions`: shell commands, file changes and network access all happen without asking, because
+nobody is at the computer to answer. Treat access to the server as you would treat SSH access.
 
-**What `bypassPermissions` means.** By default the bridge runs Claude with
-`--permission-mode bypassPermissions --dangerously-skip-permissions`. Claude executes any tool
-call — shell commands, file reads and writes, network access — without asking. Anyone who can
-send a message to this server can run arbitrary commands as the user the bridge runs as. That
-is the point of the tool (an unattended agent has nobody to answer permission prompts), but it
-makes the HTTP surface equivalent to remote shell access.
+- **Never put it on the public internet.** No port forwarding, no public reverse proxy, no cloud machine
+  with an open firewall. Its password travels over plain HTTP and is not enough on its own. Tailscale is
+  what keeps it private.
+- **Your own devices need no password.** The server asks Tailscale who is calling and admits devices signed
+  in to the same Tailscale account as this computer. Shared devices, guests, tagged servers and anything on
+  your local network are refused unless they have the password. `BRIDGE_TAILNET_AUTH` changes who gets in.
+- **It will not start unguarded.** With no password, no Tailscale and `bypassPermissions` on, the server
+  refuses to run. To run Claude Code under its normal permission rules, set `BRIDGE_PERMISSION=default`.
 
-**The tailnet is a credential.** Tailscale already authenticated every node with a device key
-and an account, so the bridge asks tailscaled who is on the other end of each connection
-(`tailscale whois`) and admits a node signed into the same Tailscale account as this machine
-without a password (`BRIDGE_TAILNET_AUTH=same-user`, the default). A LAN neighbour, a Docker
-bridge, a local browser tab, a shared node, a guest and a tagged server are not that account and
-are refused. The password stays a second key for anything that is not on the tailnet, and a
-client is told which door let it in (`/status` → `access`) or, on refusal, that only the tailnet
-would (`401` with `{"error":"tailnet-only"}`), so it never asks for a password that does not
-exist. Every other node on the tailnet is somebody's device: list them by login or tag to admit
-them, or leave the default and hand them the password.
+## Documentation
 
-**Fail-closed startup.** The server refuses to start when nothing guards the door:
-`BRIDGE_PASSWORD` empty, tailscaled not answering (or the gate `off`), and `BRIDGE_PERMISSION`
-still `bypassPermissions`. Either set a password, run on a tailnet, or set
-`BRIDGE_PERMISSION=default`.
-
-**Deploy behind Tailscale only.** The default bind is `127.0.0.1`, which is only useful for
-local experiments. The intended deployment is a machine on a
-[Tailscale](https://tailscale.com) tailnet with `BRIDGE_BIND=0.0.0.0`, so that reachability is
-gated by tailnet membership (WireGuard) and Basic auth is the second layer, not the only one.
-
-**Never expose this server to the public internet.** Do not port-forward it, do not put it
-behind a public reverse proxy, do not run it on a cloud box with an open firewall. Basic auth
-over plain HTTP is not a sufficient boundary for something that executes shell commands.
-
+- [Configuration](docs/configuration.md): every setting, running it by hand, the picture maker
+- [Protocol](docs/protocol.md): every route and event, for writing a client.
+  [CodingAgentKit](https://github.com/guitaripod/CodingAgentKit) is one in Swift
+- [Staying up](docs/recovery.md): memory limits, stalls and the watchdog
+- [Updates and releases](docs/updates.md)
+- [Changelog](CHANGELOG.md)
 
 ## License
 

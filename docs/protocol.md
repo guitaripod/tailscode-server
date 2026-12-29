@@ -1,6 +1,6 @@
 # The protocol
 
-Every route, event and rule tailscode-server answers by. "The bridge" is this server; the settings and the security model are in the [README](../README.md).
+Every route, event and rule tailscode-server answers by. "The bridge" is this server; the settings are in [configuration.md](configuration.md) and the security model is in the [README](../README.md#security).
 
 ## Endpoints
 
