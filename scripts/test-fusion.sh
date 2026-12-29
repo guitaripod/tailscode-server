@@ -140,6 +140,8 @@ for place in "${PLACES[@]}"; do
   want="$(python3 -c 'import sys; f=open(sys.argv[1],"rb"); f.seek(12345678); sys.stdout.buffer.write(f.read(5000001))' "$FILM" | sha)"
   same "a range of the film" "$want" "$(a -r 12345678-17345678 "$url" | sha)"
   same "the film whole, a range from its start" "$WHOLE" "$(a -r 0- "$url" | sha)"
+  version="$(a -r 0-0 -D - -o /dev/null "$url" | tr -d '\r' | awk 'tolower($1) == "x-file-version:" { print $2 }')"
+  same "a fused read names the file's version" "$((MEGABYTES << 20))" "${version%%-*}"
   ticket="$(a -X POST -H 'Content-Type: application/json' -d "$(python3 -c 'import json,sys; print(json.dumps({"path": sys.argv[1]}))' "$place")" "$A/files/ticket")"
   same "a ticket knows its size" "$((MEGABYTES << 20))" "$(json '["size"]' <<<"$ticket")"
   PLAY="$A$(json '["url"]' <<<"$ticket")"

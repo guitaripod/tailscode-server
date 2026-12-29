@@ -44,6 +44,14 @@ struct FusedReadTests {
         #expect(content.probe == "/files/raw?path=%2Fhome%2Fme%2F%C3%A9.mp4")
     }
 
+    @Test("bytes relayed from another server are counted from where they sit in the file")
+    func countedFrom() {
+        #expect(Fusion.start(of: "bytes 12345678-17345678/67108864") == 12_345_678)
+        #expect(Fusion.start(of: "bytes 0-0/1") == 0)
+        #expect(Fusion.start(of: nil) == 0)
+        #expect(Fusion.start(of: "bytes */0") == 0)
+    }
+
     @Test("a path cannot add to the query it is put in")
     func pathStaysAPath() {
         #expect(FusedRead.content(path: "/a&ticket=1#x").target == "/files/content?path=%2Fa%26ticket%3D1%23x")

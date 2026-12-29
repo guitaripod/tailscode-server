@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A phone's download shows the truth on its Lock Screen.** The server counts the bytes it sends for each download and puts the phone's card right while the phone sleeps (`POST /files/downloads/card`). A file read from another of your computers is counted the same way.
 - **A file on one of your computers opens in a chat on another.** An agent often names a file that is on your other computer. The app asked only the server the chat is on, and showed "not found on the server" for a video that was there all along. A server that has no such file now asks your other servers and passes the file through as it arrives: pictures, videos with seeking, songs, 3D models, text files, and what was attached to a chat there. The apps need no update, and the other computer's server needs none either.
 - There is nothing to set up between computers on one Tailscale account, since their servers already let each other in. `GET /fusion` lists the ones that were found. For any other two, run `tailscode-server pair --link-only` on one and `tailscode-server link '<that link>'` on the other, once.
 - A file on the chat's own computer always comes first. Only you are read to from your other computers, not somebody `BRIDGE_TAILNET_AUTH` lets in to one of them. No agent, command or change moves to another computer: it only gives you the file, and makes the small picture, playable copy or 3D view it would make for a chat of its own.

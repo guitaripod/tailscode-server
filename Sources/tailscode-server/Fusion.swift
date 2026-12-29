@@ -230,19 +230,22 @@ final class Fusion: Sendable {
 
     /// The answer of the server that has the file, or nil when no server that answers has it. Call
     /// it only for a file that is not here.
-    func answer(_ read: FusedRead, _ request: Request, access: AccessGrant?) async -> Response? {
+    func answer(
+        _ read: FusedRead, _ request: Request, access: AccessGrant?,
+        onSent: (@Sendable (_ lower: Int, _ sent: Int) -> Void)? = nil
+    ) async -> Response? {
         guard await mayAsk(request, access: access) else { return nil }
         let range = request.headers[.range]
         let before = await holders.holder(of: read.key)
         if let before, let server = await servers.ready(before) {
             if case .response(let answer) = await send(.GET, read.target, to: server, range: range, within: patience.answer) {
-                if answer.status != .notFound { return await relayed(answer, from: server) }
+                if answer.status != .notFound { return await relayed(answer, from: server, onSent: onSent) }
                 await holders.forget(read.key)
             }
         }
         guard let server = await holder(of: read) else { return await unreachable(before) }
         switch await send(.GET, read.target, to: server, range: range, within: patience.answer) {
-        case .response(let answer): return await relayed(answer, from: server)
+        case .response(let answer): return await relayed(answer, from: server, onSent: onSent)
         case .silent: return Self.unavailable(server.name)
         }
     }
@@ -361,7 +364,8 @@ final class Fusion: Sendable {
     /// The bytes behind a ticket. The other server forgets its tickets when it starts again, so one
     /// it no longer knows is asked for anew, once, and handed to `renewed` to be kept.
     func stream(
-        _ file: FusedFile, _ request: Request, renewed: @Sendable (FusedFile) async -> Void
+        _ file: FusedFile, _ request: Request, onSent: (@Sendable (_ lower: Int, _ sent: Int) -> Void)? = nil,
+        renewed: @Sendable (FusedFile) async -> Void
     ) async -> Response? {
         guard request.headers[Self.marker] == nil else { return nil }
         guard let server = await servers.ready(file.name.server) else {
@@ -370,7 +374,7 @@ final class Fusion: Sendable {
         let range = request.headers[.range]
         guard case .response(let answer) = await send(.GET, file.address, to: server, range: range, within: patience.answer)
         else { return Self.unavailable(server.name) }
-        guard answer.status == .notFound else { return await relayed(answer, from: server) }
+        guard answer.status == .notFound else { return await relayed(answer, from: server, onSent: onSent) }
         guard case .response(let made) = await send(
             .POST, file.name.ask.route, to: server, body: file.name.ask.body, within: patience.ticket)
         else { return Self.unavailable(server.name) }
@@ -381,7 +385,7 @@ final class Fusion: Sendable {
         await renewed(fresh)
         guard case .response(let again) = await send(.GET, fresh.address, to: server, range: range, within: patience.answer)
         else { return Self.unavailable(server.name) }
-        return await relayed(again, from: server)
+        return await relayed(again, from: server, onSent: onSent)
     }
 
     // MARK: The road
@@ -438,12 +442,22 @@ final class Fusion: Sendable {
         return .silent
     }
 
-    private static let passedOn = ["content-type", "content-length", "content-range", "accept-ranges", "cache-control"]
+    /// Where in the file an answer's bytes begin: what `Content-Range` says, or the start of a whole one.
+    static func start(of contentRange: String?) -> Int {
+        contentRange?.split(separator: " ").last?.split(separator: "-").first.flatMap { Int($0) } ?? 0
+    }
+
+    private static let passedOn = [
+        "content-type", "content-length", "content-range", "accept-ranges", "cache-control", "x-file-version",
+    ]
 
     /// The other server's answer as this one gives it: its status, the headers that describe the
     /// file, and the bytes as they arrive. A refusal between the two servers is theirs and not the
     /// client's, which would take a 401 for its own password having gone wrong.
-    private func relayed(_ answer: HTTPClientResponse, from server: FusedServer) async -> Response {
+    private func relayed(
+        _ answer: HTTPClientResponse, from server: FusedServer,
+        onSent: (@Sendable (_ lower: Int, _ sent: Int) -> Void)? = nil
+    ) async -> Response {
         if [401, 403].contains(answer.status.code) { return Self.unavailable(server.name) }
         var headers = HTTPFields()
         for name in Self.passedOn {
@@ -453,11 +467,17 @@ final class Fusion: Sendable {
         }
         let patience = patience.piece
         let source = answer.body
+        let lower = Self.start(of: answer.headers.first(name: "content-range"))
         return Response(
             status: .init(code: Int(answer.status.code)), headers: headers,
             body: ResponseBody { writer in
                 let pieces = FusedPieces(source)
-                while let piece = try await pieces.next(within: patience) { try await writer.write(piece) }
+                var sent = 0
+                while let piece = try await pieces.next(within: patience) {
+                    try await writer.write(piece)
+                    sent += piece.readableBytes
+                    onSent?(lower, sent)
+                }
                 try await writer.finish(nil)
             })
     }

@@ -177,10 +177,11 @@ private func rawResponse(
 /// the write took; this costs one chunk.
 private func fileResponse(
     path: String, size: Int, mime: String?, cacheControl: String = "private, max-age=60",
-    range: ByteRange = .whole
+    range: ByteRange = .whole, onSent: (@Sendable (_ lower: Int, _ sent: Int) -> Void)? = nil
 ) -> Response {
     var headers = HTTPFields()
     headers[.contentType] = mime
+    headers[.init(FileVersion.header)!] = FileVersion.of(path)
     headers[.cacheControl] = cacheControl
     headers[.acceptRanges] = "bytes"
     let lower: Int
@@ -212,6 +213,7 @@ private func fileResponse(
             buffer.writeBytes(chunk)
             try await writer.write(buffer)
             remaining -= chunk.count
+            onSent?(lower, length - remaining)
         }
         try await writer.finish(nil)
     }
@@ -338,7 +340,7 @@ func registerRoutes(
     watcher: TranscriptWatcher, updater: UpdateService, auth: AuthService,
     permissions: MachinePermissionService, hub: Hub,
     observer: ObserverLoop, defaults: MachineDefaults, hasAuth: Bool, projectsDir: String,
-    tickets: FileTickets, fusion: Fusion? = nil, uploads: UploadShelf? = nil, answers: AnswerLedger = AnswerLedger(), edits: EditLedger? = nil, conversations: AgentConversations? = nil,
+    tickets: FileTickets, fusion: Fusion? = nil, served: ServedBytes = ServedBytes(), downloads: DownloadCards? = nil, uploads: UploadShelf? = nil, answers: AnswerLedger = AnswerLedger(), edits: EditLedger? = nil, conversations: AgentConversations? = nil,
     agents: AgentService, waitMax: TimeInterval = 10800,
     peerCards: (@Sendable (String) async -> [SubagentSummary])? = nil,
     peerSteps: (@Sendable (String, String) async -> [Message]?)? = nil
@@ -350,12 +352,12 @@ func registerRoutes(
     /// still this machine's to speak for.
     @Sendable func fromElsewhere(
         _ read: FusedRead?, path: String?, words: String = "not readable", _ request: Request,
-        _ context: BridgeRequestContext
+        _ context: BridgeRequestContext, onSent: (@Sendable (_ lower: Int, _ sent: Int) -> Void)? = nil
     ) async -> Response {
         guard let fusion, let read, path.map(FileManager.default.fileExists(atPath:)) != true else {
             return jsonResponse(["error": words], status: .notFound)
         }
-        if let answer = await fusion.answer(read, request, access: context.access) { return answer }
+        if let answer = await fusion.answer(read, request, access: context.access, onSent: onSent) { return answer }
         return await fusion.missing(words, request, access: context.access)
     }
 
@@ -976,7 +978,9 @@ func registerRoutes(
             switch await tickets.file(for: ticketed) {
             case .here(let path): named = path
             case .elsewhere(let file):
-                let answer = await fusion?.stream(file, request) { _ = await tickets.issue(.elsewhere($0)) }
+                let answer = await fusion?.stream(
+                    file, request, onSent: served.counter(for: request.headers[.init(ServedBytes.header)!])
+                ) { _ = await tickets.issue(.elsewhere($0)) }
                 return answer ?? jsonResponse(["error": "not readable"], status: .notFound)
             case nil: return jsonResponse(["error": "ticket expired"], status: .notFound)
             }
@@ -1016,11 +1020,13 @@ func registerRoutes(
             return fileResponse(
                 path: path, size: size,
                 mime: mimeType(forExtension: (path as NSString).pathExtension),
-                range: ByteRange.parse(rangeHeader, size: size))
+                range: ByteRange.parse(rangeHeader, size: size),
+                onSent: served.counter(for: request.headers[.init(ServedBytes.header)!]))
         }
         if let recovered { return rawResponse(recovered.data, mime: recovered.mime) }
         return await fromElsewhere(
-            ticketed == nil ? request.uri.query.map(FusedRead.raw) : nil, path: named, request, context)
+            ticketed == nil ? request.uri.query.map(FusedRead.raw) : nil, path: named, request, context,
+            onSent: served.counter(for: request.headers[.init(ServedBytes.header)!]))
     }
 
     @Sendable func ticketAnswer(_ path: String) async -> FileTicketAnswer? {
@@ -1104,6 +1110,24 @@ func registerRoutes(
             let reason = (error as? ModelViews.Failure) ?? .unreadable
             return jsonResponse(["error": "cannot show", "reason": reason.rawValue], status: .unprocessableContent)
         }
+    }
+
+    /// The card of a phone's downloads, kept true from here while the phone sleeps (`DownloadCards`).
+    /// `delivers` is false on a server that cannot push, whose phones' cards go on by themselves.
+    router.post("files/downloads/card") { request, _ in
+        guard let buffer = try? await request.body.collect(upTo: 64 * 1024),
+            let registration = DownloadCardRegistration(body: Data(buffer.readableBytesView))
+        else { return jsonResponse(["error": "bad request"], status: .badRequest) }
+        await downloads?.register(registration)
+        await downloads?.keepClock()
+        return jsonResponse(["ok": true, "delivers": await downloads?.delivers ?? false])
+    }
+
+    router.delete("files/downloads/card") { request, _ in
+        guard let token = request.uri.queryParameters.get("token").map({ String($0) }), !token.isEmpty
+        else { return jsonResponse(["error": "token required"], status: .badRequest) }
+        await downloads?.forget(token: token)
+        return jsonResponse(["ok": true])
     }
 
     /// Where a git question is asked from: a path the client already knows, or the working

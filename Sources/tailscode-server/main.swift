@@ -215,6 +215,7 @@ let tailnetGate: TailnetGate? =
     tailnetPolicy == .off || tailscaleCLI == nil
     ? nil : TailnetGate(policy: tailnetPolicy, cli: tailscaleCLI)
 let fileTickets = FileTickets()
+let servedBytes = ServedBytes()
 if !password.isEmpty || tailnetGate != nil {
     router.middlewares.add(
         AccessMiddleware(password: password, gate: tailnetGate, tickets: fileTickets))
@@ -424,7 +425,8 @@ Task { await editLedger.warm() }
 registerRoutes(
     router, store: store, index: index, watcher: watcher, updater: updater, auth: auth,
     permissions: permissions, hub: hub, observer: observer, defaults: machineDefaults, hasAuth: !password.isEmpty || tailnetGate != nil,
-    projectsDir: projectsDir, tickets: fileTickets, fusion: fusion, uploads: uploadShelf, answers: answers, edits: editLedger,
+    projectsDir: projectsDir, tickets: fileTickets, fusion: fusion, served: servedBytes,
+    downloads: DownloadCards(transport: apnsClient, served: servedBytes), uploads: uploadShelf, answers: answers, edits: editLedger,
     conversations: agentConversations, agents: agentService,
     waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800,
     peerCards: { session in await peerDesk.cards(session) },
