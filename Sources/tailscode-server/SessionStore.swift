@@ -4904,7 +4904,22 @@ actor SessionStore {
     /// interactive human input — so the bridge honours it instead: a prompt that says the word
     /// opts that one turn into workflow orchestration, exactly as it would in a terminal.
     static func invokesUltracode(_ prompt: String) -> Bool {
-        prompt.range(of: #"(?i)\bultracode\b"#, options: .regularExpression) != nil
+        guard spellsUltracode(prompt) else { return false }
+        return prompt.range(of: #"(?i)\bultracode\b"#, options: .regularExpression) != nil
+    }
+
+    /// Whether the word's letters are in the prompt at all, by its bytes. The list asks this of
+    /// every open chat once a second, and a search by pattern costs far more than the answer,
+    /// which is nearly always no.
+    private static func spellsUltracode(_ prompt: String) -> Bool {
+        let word = Array("ultracode".utf8)
+        var prompt = prompt
+        return prompt.withUTF8 { bytes in
+            guard bytes.count >= word.count else { return false }
+            return (0...(bytes.count - word.count)).contains { start in
+                word.indices.allSatisfy { bytes[start + $0] | 0x20 == word[$0] }
+            }
+        }
     }
 
     /// The effort a session is reported at, given what it is recorded as and what its transcript
