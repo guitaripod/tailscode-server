@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.103.1 — 2026-12-29
+
+- **A finished run's line says what came of it.** The line on a model's card was the first sentence of everything it said, and that opens with what it was about to look at ("one last check on where the flag goes"). It is now read from its closing words, and takes the next sentence too where the first is only a few words ("I changed nothing.").
+
 ## 1.103.0 — 2026-12-29
 
 - **A model called by name answers you in the chat itself.** A message that opens with `@opus` used to be handed to the chat's own model, which was then asked to lead Opus; with a small local model in the chair that went nowhere. Now Opus joins the chat as a guest, reads what was said so far and answers you under its own name (`speaks` on a sent peer, `speaker` and `addressed` on a message, `peers: 3` on `/status`). A model named further into the sentence is still one the chat's own model hands work to.
