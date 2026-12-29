@@ -18,6 +18,11 @@ struct UsageGauge: Codable, Sendable {
     /// (``RateLimitOverlay``). A refusal reads `fraction` 1 like a whole 100 % does; this tells the
     /// two apart for a client folding several machines' readings.
     var refused: Bool?
+    /// What the turns in this machine's transcripts would have cost at list prices since the window
+    /// opened (``PlanSpend``). One machine's part of the account's spend, never the account's.
+    var spentUSD: Double?
+    /// The moment `spentUSD` is counted from: where the window opened, or where it was reset early.
+    var spentSince: String?
 
     init(
         key: String, label: String, fraction: Double, resetsAt: String?, trustedReset: Bool,
@@ -50,6 +55,11 @@ struct UsageSnapshot: Codable, Sendable {
     var errorCode: String?
     var accountID: String?
     var schema: Int?
+    /// Which machine's transcripts the money was counted from (``PlanSpend/machine``).
+    var spentBy: String?
+    /// What this machine spent and when, where it could not read the plan just now and so cannot say
+    /// what falls in which window: another machine on the account can.
+    var spend: [UsageSpend]?
 
     init(
         providerName: String, subtitle: String, source: String, live: Bool,
@@ -67,6 +77,13 @@ struct UsageSnapshot: Codable, Sendable {
         self.accountID = accountID
         self.schema = schema
     }
+}
+
+/// One model's spend as the apps are handed it: when, in seconds since 1970, and how much.
+struct UsageSpend: Codable, Sendable, Equatable {
+    var model: String
+    var at: [Int]
+    var usd: [Double]
 }
 
 extension UsageSnapshot {
@@ -180,7 +197,7 @@ enum ClaudeUsage {
             if let stale = await cache.held(within: staleWindow) {
                 return await sharpened(cached(stale.snapshot), readAt: stale.at)
             }
-            return unavailable("rate limited — retrying later")
+            return await priced(unavailable("rate limited — retrying later"))
         }
         await cache.noteAttempt(at: now)
         do {
@@ -193,7 +210,7 @@ enum ClaudeUsage {
             if let stale = await cache.held(within: staleWindow) {
                 return await sharpened(cached(stale.snapshot), readAt: stale.at)
             }
-            return isSignedIn ? unavailable("\(error)") : .noSignIn(provider: "Claude")
+            return await priced(isSignedIn ? unavailable("\(error)") : .noSignIn(provider: "Claude"))
         }
     }
 
@@ -220,12 +237,25 @@ enum ClaudeUsage {
     }
 
     /// The endpoint's reading with the last turn's limiter reading laid over it
-    /// (``RateLimitOverlay``).
+    /// (``RateLimitOverlay``), and what this machine spent.
     private static func sharpened(_ snapshot: UsageSnapshot, readAt: Date) async -> UsageSnapshot {
         var served = snapshot
         served.gauges = RateLimitOverlay.apply(
             snapshot.gauges, readAt: readAt, reading: await RateLimitLedger.shared.latest,
             now: Date())
+        return await priced(served)
+    }
+
+    /// Lays the money beside a live reading's windows, and beside any other the table it can be read
+    /// from.
+    private static func priced(_ snapshot: UsageSnapshot) async -> UsageSnapshot {
+        var served = snapshot
+        if served.live {
+            served.gauges = await PlanSpend.shared.counted(served.gauges)
+        } else {
+            served.spend = await PlanSpend.shared.table()
+        }
+        served.spentBy = await PlanSpend.shared.machine
         return served
     }
 

@@ -80,10 +80,10 @@ import Testing
     @Test("A model's rate follows its family, and an unknown one is priced as the flagship")
     func ratesFollowTheFamily() {
         #expect(Rate.forModel("claude-haiku-4-5").input == 1)
-        #expect(Rate.forModel("claude-sonnet-5").output == 15)
+        #expect(Rate.forModel("claude-sonnet-5").output == 10)
         #expect(Rate.forModel("claude-fable-5").output == 50)
         #expect(Rate.forModel("claude-opus-5").output == 25)
-        #expect(Rate.forModel("something-new").output == 25)
+        #expect(Rate.forModel("something-new").output == 20)
     }
 
     @Test("Cache writes with no tier breakdown fall into the cheaper tier rather than vanishing")

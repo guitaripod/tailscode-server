@@ -409,6 +409,7 @@ registerComposerPredictionRoutes(
     router, store: store, index: index, conversations: agentConversations,
     desk: ComposerPredictionDesk.fromEnvironment())
 Task { await workLedger.warm() }
+Task { await PlanSpend.shared.warm() }
 let pullLedger = PullLedger(
     root: URL(fileURLWithPath: projectsDir),
     stateURL: storeURL.deletingLastPathComponent().appendingPathComponent("pull-requests.json"),

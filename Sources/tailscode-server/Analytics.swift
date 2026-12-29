@@ -352,7 +352,7 @@ actor AnalyticsLedger {
                 }
                 let rate = Rate.forModel(turn.model ?? "")
                 cacheSaved += Double(turnTokens.cacheRead) / 1_000_000 * rate.input
-                    * (1 - Rate.cacheRead)
+                    * (1 - rate.cacheRead)
                 let modelKey = turn.model ?? "unknown"
                 var share = models[modelKey]
                     ?? SpendModel(model: modelKey, turns: 0, tokens: TokenCounts(), costUSD: 0)
