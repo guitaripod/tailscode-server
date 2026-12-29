@@ -29,6 +29,17 @@ enum ClientNote {
         \(screen) Write a picture, video or audio file's bare absolute path to show it, and \(draft)
         """
 
+    /// For an app that also shows a 3D model (`models-by-path`). Without it an agent asked for one
+    /// answers with a picture of it, or with a format nobody can turn.
+    static let modelText = """
+        \(screen) Write a picture, video, audio or 3D model file's bare absolute path to show it (a \
+        .blend can be turned and its objects picked by name), and \(draft)
+        """
+
+    static func shown(mediaByPath: Bool, modelsByPath: Bool) -> String? {
+        mediaByPath ? (modelsByPath ? modelText : mediaText) : nil
+    }
+
     /// For an app from before that, which shows a picture only once Claude has read it and named it.
     static let text = """
         \(screen) To show an image, open it with your Read tool and name its file in your reply. \
@@ -43,15 +54,17 @@ enum ClientNote {
 
     /// What an agent that takes text at the end of its system prompt is handed as a conversation
     /// begins: the same facts Claude Code is given, in the form the app that began it can show.
-    static func forAgent(enabled: Bool, mediaByPath: Bool) -> String? {
+    static func forAgent(enabled: Bool, mediaByPath: Bool, modelsByPath: Bool = false) -> String? {
         guard enabled else { return nil }
-        return mediaByPath ? mediaText : agentText
+        return shown(mediaByPath: mediaByPath, modelsByPath: modelsByPath) ?? agentText
     }
 
     /// The one `--append-system-prompt` a launch carries: the note, then an expert's brief when the
     /// conversation is a task of one. The CLI keeps one appended prompt, so both ride in it.
-    static func arguments(enabled: Bool, appendix: String? = nil, mediaByPath: Bool = false) -> [String] {
-        let note = mediaByPath ? mediaText : text
+    static func arguments(enabled: Bool, appendix: String? = nil, mediaByPath: Bool = false, modelsByPath: Bool = false)
+        -> [String]
+    {
+        let note = shown(mediaByPath: mediaByPath, modelsByPath: modelsByPath) ?? text
         let parts = [enabled ? note : nil, appendix?.isEmpty == false ? appendix : nil].compactMap { $0 }
         return parts.isEmpty ? [] : ["--append-system-prompt", parts.joined(separator: "\n\n")]
     }

@@ -64,4 +64,18 @@ struct PictureShelfTests {
         try FileManager.default.removeItem(atPath: "\(dir)/v1.png")
         #expect(read(shelf.copy(of: "\(dir)/latest.png", by: "c")) == "v1")
     }
+
+    @Test("a model is kept as each call left it, one that leans on files beside it is not")
+    func models() throws {
+        let (shelf, dir) = try room()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        for version in 1...2 {
+            try write("v\(version)", "\(dir)/pot.blend")
+            shelf.keep("\(dir)/pot.blend", by: "call-\(version)", at: Date())
+        }
+        #expect((1...2).map { read(shelf.copy(of: "\(dir)/pot.blend", by: "call-\($0)")) } == ["v1", "v2"])
+        try write("o", "\(dir)/pot.obj")
+        shelf.keep("\(dir)/pot.obj", by: "c", at: Date())
+        #expect(!shelf.holds("\(dir)/pot.obj", by: "c"))
+    }
 }

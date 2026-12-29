@@ -33,13 +33,14 @@ enum CommandRunner {
 
     static func run(
         _ executable: String, _ arguments: [String], directory: String?, timeout: TimeInterval,
-        environment: [String: String] = [:]
+        environment: [String: String] = [:], seat: String = "experts"
     ) async -> CommandResult {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 continuation.resume(
                     returning: runBlocking(
-                        executable, arguments, directory: directory, timeout: timeout, environment: environment))
+                        executable, arguments, directory: directory, timeout: timeout, environment: environment,
+                        seat: seat))
             }
         }
     }
@@ -52,7 +53,7 @@ enum CommandRunner {
     /// is stopped once it ends, so a guard never leaves processes on the machine.
     private static func runBlocking(
         _ executable: String, _ arguments: [String], directory: String?, timeout: TimeInterval,
-        environment: [String: String]
+        environment: [String: String], seat: String
     ) -> CommandResult {
         if let directory, !FileManager.default.fileExists(atPath: directory) {
             return CommandResult(
@@ -63,7 +64,7 @@ enum CommandRunner {
         defer { try? FileManager.default.removeItem(at: capture) }
         var merged = ProcessInfo.processInfo.environment
         for (key, value) in environment { merged[key] = value }
-        let entered = WorkSeat.take("experts", executable: executable, arguments: arguments)
+        let entered = WorkSeat.take(seat, executable: executable, arguments: arguments)
         defer { entered.seat.leave() }
         var program = entered.executable
         var words = [entered.executable] + entered.arguments

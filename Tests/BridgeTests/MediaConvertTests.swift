@@ -56,6 +56,9 @@ struct MediaConvertTests {
         let flag = arguments.firstIndex(of: "--append-system-prompt")
         #expect(flag.map { arguments[$0 + 1] } == ClientNote.mediaText)
         #expect(ClientNote.arguments(enabled: true).last == ClientNote.text)
+        #expect(ClientNote.arguments(enabled: true, mediaByPath: true, modelsByPath: true).last == ClientNote.modelText)
+        #expect(ClientNote.arguments(enabled: true, modelsByPath: true).last == ClientNote.text)
+        #expect(ClientNote.forAgent(enabled: true, mediaByPath: true, modelsByPath: true) == ClientNote.modelText)
     }
 
     @Test("a session keeps what the app that began it can show")
@@ -67,5 +70,8 @@ struct MediaConvertTests {
         #expect(!SessionStore.showsMediaByPath(session))
         session.clientFeatures = ["media-by-path"]
         #expect(SessionStore.showsMediaByPath(session))
+        #expect(!SessionStore.showsModelsByPath(session))
+        session.clientFeatures = ["media-by-path", "models-by-path"]
+        #expect(SessionStore.showsModelsByPath(session))
     }
 }

@@ -38,6 +38,7 @@ Or `brew install guitaripod/tap/tailscode-server`.
 - One agent installed and signed in. You can add more from the app.
 - [Tailscale](https://tailscale.com) on this computer and on the devices that reach it.
 - On Linux, `ffmpeg` if you want to send video.
+- [Blender](https://www.blender.org) if you want to see the 3D models your agent makes.
 
 ## Install, pair, update
 

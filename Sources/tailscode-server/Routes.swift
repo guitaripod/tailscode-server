@@ -32,7 +32,7 @@ private func mimeType(forExtension ext: String) -> String {
     case "pdf": return "application/pdf"
     case "txt", "log", "md": return "text/plain; charset=utf-8"
     case "json": return "application/json"
-    default: return "application/octet-stream"
+    default: return MadeMedia.mime(of: "file.\(ext)") ?? "application/octet-stream"
     }
 }
 
@@ -973,6 +973,13 @@ func registerRoutes(
         return jsonResponse(["error": "not readable"], status: .notFound)
     }
 
+    @Sendable func ticketAnswer(_ path: String) async -> FileTicketAnswer? {
+        guard let size = FileBrowsing.readableSize(path, cap: Int.max) else { return nil }
+        return FileTicketAnswer(
+            url: "/files/raw?ticket=\(await tickets.issue(path: path))", size: size,
+            mime: mimeType(forExtension: (path as NSString).pathExtension))
+    }
+
     /// A ticket for a player to read one file with (`FileTickets`): the URL to open, and what the
     /// file is, so a client can say how big a video is before anything plays.
     router.post("files/ticket") { request, _ in
@@ -982,13 +989,12 @@ func registerRoutes(
         }
         let root = FileManager.default.homeDirectoryForCurrentUser.path
         var path = FileBrowsing.resolve(body.path, home: root)
-        guard var size = FileBrowsing.readableSize(path, cap: Int.max) else {
+        guard let size = FileBrowsing.readableSize(path, cap: Int.max) else {
             return jsonResponse(["error": "not readable"], status: .notFound)
         }
         if body.playable == "apple", !MediaConvert.playsOnApple(path) {
             do {
                 path = try await MediaConvert.shared.playableCopy(of: path, size: size)
-                size = FileBrowsing.readableSize(path, cap: Int.max) ?? size
             } catch MediaConvert.Failure.noConverter {
                 return jsonResponse(
                     ["error": "cannot convert", "reason": "ffmpeg is not installed on this machine"],
@@ -999,11 +1005,49 @@ func registerRoutes(
             }
         }
         SentClipKeep.touch(path)
-        let ticket = await tickets.issue(path: path)
-        return jsonResponse(
-            FileTicketAnswer(
-                url: "/files/raw?ticket=\(ticket)", size: size,
-                mime: mimeType(forExtension: (path as NSString).pathExtension)))
+        guard let answer = await ticketAnswer(path) else {
+            return jsonResponse(["error": "not readable"], status: .notFound)
+        }
+        return jsonResponse(answer)
+    }
+
+    /// A 3D model made ready to be turned (`ModelViews`), with tickets for what a viewer reads. An
+    /// address that names its call or message is answered with the model as it stood then.
+    router.post("files/model") { request, _ in
+        guard let body = try? await decodeBody(ModelViewRequest.self, request), !body.path.isEmpty,
+            let format = ModelViews.Format(rawValue: body.format ?? "usdz")
+        else {
+            return jsonResponse(["error": "path and format required"], status: .badRequest)
+        }
+        let named = FileBrowsing.resolve(body.path, home: FileManager.default.homeDirectoryForCurrentUser.path)
+        guard ModelViews.kinds.contains(ModelViews.ending(named)) else {
+            return jsonResponse(["error": "cannot show", "reason": "unreadable"], status: .unprocessableContent)
+        }
+        var path = named
+        if let moment = body.rev {
+            if !PictureShelf.shared.holds(named, by: moment) { PictureShelf.shared.keep(named, by: moment, at: Date()) }
+            path = PictureShelf.shared.copy(of: named, by: moment) ?? named
+        }
+        guard FileBrowsing.readableSize(path, cap: Int.max) != nil else {
+            return jsonResponse(["error": "not readable"], status: .notFound)
+        }
+        do {
+            let home = path == named ? nil : (named as NSString).deletingLastPathComponent
+            let made = try await ModelViews.shared.made(of: path, home: home, format: format, again: body.again ?? false)
+            guard let model = await ticketAnswer(made.model) else { throw ModelViews.Failure.unreadable }
+            var still: FileTicketAnswer?
+            if let picture = made.still { still = await ticketAnswer(picture) }
+            let info = made.info
+            return jsonResponse(
+                ModelViewAnswer(
+                    model: model, still: still, clear: info.clear, camera: info.camera, light: info.light,
+                    size: info.size, middle: info.middle, parts: info.parts, triangles: info.triangles,
+                    thinned: info.thinned, whole: info.whole, seconds: info.seconds, moment: info.moment, backdrop: info.backdrop,
+                    names: info.names))
+        } catch {
+            let reason = (error as? ModelViews.Failure) ?? .unreadable
+            return jsonResponse(["error": "cannot show", "reason": reason.rawValue], status: .unprocessableContent)
+        }
     }
 
     /// Where a git question is asked from: a path the client already knows, or the working

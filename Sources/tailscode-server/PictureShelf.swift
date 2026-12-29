@@ -11,7 +11,8 @@ import TranscriptKit
 /// (`/files/raw?path=…&rev=…`) answers with from then on, whatever became of the file.
 ///
 /// A copy nobody was shown for `keep` goes, then the least recently shown until the folder holds at
-/// most `cap`. Only pictures are kept: a film is too large to hold twice.
+/// most `cap`. A 3D model that carries all it needs inside its one file is kept the same way, since an
+/// agent makes one over and over at one path too. A film is not: it is too large to hold twice.
 final class PictureShelf: PictureKeeper, @unchecked Sendable {
     static let shared = PictureShelf(
         directory: MediaConvert.directory.deletingLastPathComponent()
@@ -25,6 +26,7 @@ final class PictureShelf: PictureKeeper, @unchecked Sendable {
     static let recent: TimeInterval = 86400
     static let kinds: Set<String> = [
         "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "bmp", "tif", "tiff",
+        "blend", "usdz", "usdc", "glb", "stl", "ply",
     ]
 
     let directory: URL

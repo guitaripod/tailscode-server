@@ -27,7 +27,7 @@ let package = Package(
                 "CIdleWatch",
                 "CSQLite",
             ],
-            resources: [.embedInCode("Scripts/pictures-install.sh")],
+            resources: [.embedInCode("Scripts/pictures-install.sh"), .embedInCode("Scripts/model-view.py")],
             linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))]
         ),
         .target(name: "CIdleWatch"),
@@ -51,7 +51,7 @@ let package = Package(
 /// sets so it can never be made from an unpublished working copy.
 enum Kit {
     static let remote = "https://github.com/guitaripod/CodingAgentKit.git"
-    static let version = Version(0, 122, 0)
+    static let version = Version(0, 124, 0)
 
     static var dependency: Package.Dependency {
         let forced = ProcessInfo.processInfo.environment["TAILSCODE_SERVER_KIT_REMOTE"] ?? ""

@@ -84,6 +84,7 @@ server.
 | `BRIDGE_STATE_DIR` | `~/.tailscode-server` | Where the running binary's build stamp (`build.json`) is read from; update state always lives in `BRIDGE_STORE`'s directory |
 | `BRIDGE_SRC` | `~/.tailscode-server/src` | The checkout self-update operates on (set by the installer's generated runner) |
 | `BRIDGE_RELEASE_BASE` | the project's `releases/latest/download` | Installer only: where `latest.txt`, the archives and `CHANGELOG-<version>.md` are served from. A prebuilt install records the one it used in `install.json` and the bridge reads it from there |
+| `BRIDGE_BLENDER` | looked for | Path to the `blender` binary that makes 3D models ready to be turned in a chat. Unset, the server looks on the `PATH`, in Applications, and in Snap, Steam and Flathub |
 
 ## The installer
 

@@ -14,6 +14,7 @@ struct ClaudeLaunch: Equatable, Sendable {
     /// is what the note tells Claude to do to show one. Never a reason to replace a process: the
     /// note is fixed at a conversation's first request.
     var mediaByPath = false
+    var modelsByPath = false
     /// The peer tools, when the conversation leads peers.
     var peerTools: PeersMCP.Launch? = nil
     /// A peer run that may only read.
@@ -634,7 +635,8 @@ actor ClaudeProcess {
             arguments += ["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"]
         }
         arguments += ClientNote.arguments(
-            enabled: clientNote, appendix: launch.appendix, mediaByPath: launch.mediaByPath)
+            enabled: clientNote, appendix: launch.appendix, mediaByPath: launch.mediaByPath,
+            modelsByPath: launch.modelsByPath)
         if let resume = launch.resume {
             arguments += ["--resume", resume]
             if launch.fork { arguments.append("--fork-session") }

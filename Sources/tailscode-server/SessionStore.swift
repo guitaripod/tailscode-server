@@ -1327,6 +1327,7 @@ actor SessionStore {
         let launch = ClaudeLaunch(
             resume: resume, fork: fork, directory: directory ?? runner.workdir,
             ultracode: ultracode, mediaByPath: Self.showsMediaByPath(session),
+            modelsByPath: Self.showsModelsByPath(session),
             readOnly: session.peerReadOnly == true)
         // The turn is open from here, before anything is awaited: the row is live and the empty
         // answer is on the wire before the CLI has said a word, exactly as the one-process-per-
@@ -1408,7 +1409,12 @@ actor SessionStore {
         session.clientFeatures?.contains(clientFeatureMediaByPath) == true
     }
 
+    static func showsModelsByPath(_ session: Session) -> Bool {
+        session.clientFeatures?.contains(clientFeatureModelsByPath) == true
+    }
+
     static let clientFeatureMediaByPath = "media-by-path"
+    static let clientFeatureModelsByPath = "models-by-path"
     /// What an app says when it draws a card for an agent asking leave to run a tool and can
     /// answer it. A turn sent by an app that does not is given that leave by the bridge, as
     /// every turn was before there were cards.
@@ -1715,7 +1721,7 @@ actor SessionStore {
                 ClaudeLaunch(
                     resume: resume, fork: false, directory: session.directory ?? runner.workdir,
                     ultracode: requested == Self.ultracodeEffort,
-                    mediaByPath: Self.showsMediaByPath(session)),
+                    mediaByPath: Self.showsMediaByPath(session), modelsByPath: Self.showsModelsByPath(session)),
                 for: id)
             guard let started = try? await self.process(for: id, launch: launch, model: model, effort: effort)
             else { return nil }
@@ -3537,7 +3543,8 @@ actor SessionStore {
             needsBrief.insert(id)
         }
         let note = sessions[id].flatMap {
-            ClientNote.forAgent(enabled: runner.appendsClientNote, mediaByPath: Self.showsMediaByPath($0))
+            ClientNote.forAgent(enabled: runner.appendsClientNote, mediaByPath: Self.showsMediaByPath($0),
+                modelsByPath: Self.showsModelsByPath($0))
         }
         let facts = try await connection.newSession(
             directory: directory, signingInWith: method, note: note, tools: await peerToolLaunch(id))

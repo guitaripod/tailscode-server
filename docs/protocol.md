@@ -77,6 +77,7 @@ identity when the gate is on — see Security.
 | GET | `/files` | `?path=` | `[FileNode]` — directory listing for the project picker |
 | GET | `/files/content` | `?path=` | `{path, content}` |
 | GET | `/files/raw` | `?path=`, `?tool=`, `?session=` | the file's bytes with its MIME type — what an image part points at; a deleted file falls back to the copy that session's transcript kept for that tool call |
+| POST | `/files/model` | `{path, format?, rev?, again?}` | a 3D model made ready to be turned, by the Blender on this machine: `model` and `still`, each `{url, size, mime}` with a ticket in its `url`, and what is in it. `format` is `usdz` (the default) or `glb`; `rev` names the tool call or message that spoke of the file, so an older answer keeps the model as it stood then; `again` tries one that failed. See [3D models](#3d-models) |
 | POST | `/uploads` | `{name, mime, size}` | begins a file too large to ride inside a message: `{id, size, chunk, missing}`, `chunk` the bytes in each piece and `missing` the numbers of those still to come. `507` with `reason: "no_room"` when the disk cannot hold it |
 | PUT | `/uploads/:id/:chunk` | the bytes of one piece | `{left}`, how many are still missing; pieces may come in any order and several at once, and the same one twice changes nothing |
 | GET | `/uploads/:id` | — | the same as `POST /uploads` answered, for a client that lost its connection |
@@ -148,6 +149,31 @@ one, docked at the tool call that read it, with `url` pointing at `/files/raw` s
 the same picture without the base64 the transcript keeps. The picture outlives the file: agents
 write screenshots to `/tmp` and clean them up, so `/files/raw` falls back to the transcript's own
 copy when the path is gone.
+
+## 3D models
+
+A `.blend`, `.usdz`, `.usd`, `.usda`, `.usdc`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file an
+agent speaks of is shown with `POST /files/model`. The server runs Blender on it once, with no window
+and with the scripts inside it switched off, and keeps what comes of it. The file itself is only read.
+
+Beside `model` and `still` the answer carries what the client needs to stand the live model exactly
+where Blender's picture has it. Every field is left out when it is not known, and lengths are metres
+with Y up:
+
+| Field | What it says |
+|---|---|
+| `camera` | `{from, at, up, angle}`: where the picture was taken from, `angle` the vertical field of view in degrees |
+| `light` | `{lamps, room, film, exposure}`: what lights the scene. A lamp has `at`, `light` (its colour times its strength), `width`, and for a spot `facing` and `cone`; `shadow` marks the one that casts. `room` is the light from all around, `film` Blender's view transform |
+| `backdrop`, `clear` | the colour behind the model; `clear` when the scene had no light of its own, so it was lit for the picture and stands on nothing |
+| `size`, `middle` | how large the model is in the world, and where its middle stands |
+| `parts`, `names` | how many objects it has, and Blender's own name for each by its path in the USDZ, where a name can hold no space or accent. A GLB's nodes carry the names themselves |
+| `triangles`, `thinned` | how many triangles there are, and that there were more in the original |
+| `seconds`, `moment` | how long its animation is, and the moment the picture shows |
+| `whole` | whether every material Blender works out as it renders was painted onto pictures in time |
+
+`422` with a `reason` says why there is nothing to show: `no-blender`, `empty`, `too-slow` or
+`unreadable`. Without Blender, a file already in the `format` asked for is answered as it is, with no
+`still`.
 
 ## Other agents
 
