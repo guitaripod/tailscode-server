@@ -49,6 +49,8 @@ struct PeerEntry: Codable, Sendable, Equatable {
     /// The entry is this conversation rather than a model: the lead may read it and ask it, and
     /// nothing is started for it.
     var chat: PeerChatRef? = nil
+    /// The message is spoken to this model, which answers in the conversation itself (``Floor``).
+    var speaks: Bool? = nil
 }
 
 /// The roster as the lead works with it: every copy its own handle.
@@ -290,6 +292,9 @@ struct PeerHostStart: Codable, Sendable {
     var run: String
     /// The conversation here the task is a question to. No other is opened for it.
     var chat: String? = nil
+    /// The run is a guest that answers in the lead's conversation, so its task is already written
+    /// to it and its folder, on the lead's own machine, is the conversation's.
+    var speaks: Bool? = nil
 }
 
 /// `POST /peers/grant`: what the person's client asks a peer's server for before a lead on
@@ -336,6 +341,8 @@ struct PeerRun: Codable, Sendable, Equatable {
     var awaySince: Date? = nil
     /// The conversation asked, when the run is a question to one.
     var chat: PeerChatRef? = nil
+    /// A guest that answers in the conversation itself. The lead is handed nothing for it.
+    var speaks: Bool? = nil
 }
 
 /// What a client draws for a run, riding on ``SubagentSummary`` as `peer`. Added to, never renamed.
@@ -369,6 +376,8 @@ struct PeerCard: Codable, Sendable, Equatable {
     var chat: PeerChatRef? = nil
     /// The first words of what it was asked.
     var question: String? = nil
+    /// The run answers in the conversation itself, so its words are messages there.
+    var speaks: Bool? = nil
 }
 
 /// What this machine is called where peers are named: its tailnet name, as the person's apps show

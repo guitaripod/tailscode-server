@@ -356,7 +356,9 @@ await store.attach(
     sent: { session in await peerDesk.personSent(session) },
     carry: { session in await peerDesk.carried(session) },
     stopped: { session in _ = await peerDesk.leadStopped(session) },
-    gone: { session in await peerDesk.leadDeleted(session, keys: peerKeys) })
+    gone: { session in await peerDesk.leadDeleted(session, keys: peerKeys) },
+    speak: { session, handle, prompt in await peerDesk.speak(session, handle: handle, prompt: prompt) },
+    hush: { session, handle in await peerDesk.stopGuest(session, handle: handle) })
 await peerDesk.onCards { session, peers in
     let claudeID = (await store.record(session))?.claudeSessionID ?? session
     let native = await index.subagents(for: claudeID).filter { $0.peer == nil }

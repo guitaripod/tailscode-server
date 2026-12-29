@@ -49,12 +49,15 @@ actor PeerDesk {
 
     /// Picks up every run that was live when the bridge last stopped, and clears the changes that
     /// settled more than thirty days ago.
-    func resume() {
+    func resume() async {
         let cutoff = Date().addingTimeInterval(-Self.patchLife)
         for (session, runs) in ledgers {
             for run in runs where run.patchBytes != nil && (run.settledAt ?? Date()) < cutoff {
                 try? FileManager.default.removeItem(at: patchURL(session, run.id))
                 update(session, run.id) { $0.patchBytes = nil }
+            }
+            for run in runs where !run.state.isSettled && run.speaks == true {
+                await resumeGuest(session, run)
             }
             for run in runs where !run.state.isSettled && run.report?.id != nil {
                 follow(session, run.id)
@@ -122,7 +125,7 @@ actor PeerDesk {
                 ran: report?.ran, failure: run.failure ?? report?.failure,
                 refusal: run.state == .failed ? report?.refusal : nil, startedAt: run.startedAt,
                 settledAt: run.settledAt, awaySince: run.awaySince, chat: run.chat,
-                question: run.chat == nil ? nil : Self.opening(run.task))
+                question: run.chat == nil ? nil : Self.opening(run.task), speaks: run.speaks)
             return summary
         }
     }
@@ -216,6 +219,112 @@ actor PeerDesk {
         }
     }
 
+
+    /// Gives a guest the floor in a conversation: in the conversation of its own it already has from
+    /// the last time it spoke there, or in a new one that opens with what was said before it came.
+    func speak(_ session: String, handle: String, prompt: GuestPrompt) async {
+        guard let entry = await store.peerRoster(session).first(where: { $0.handle == handle && $0.chat == nil }),
+            let lead = await store.record(session)
+        else {
+            await store.guestFinished(session, handle: handle, messages: [], failure: "It is not in this chat any more.", stopped: false)
+            return
+        }
+        let turn = await store.userTurnCount(session)
+        if await goOn(session, entry, turn: turn, saying: prompt.continuing) { return }
+        let remote = entry.server.address != nil
+        let role: PeerRole = remote || entry.role != .work ? .ask : .work
+        let count = (ledgers[session] ?? []).filter { $0.handle == entry.handle }.count
+        let id = "\(entry.handle)#\(count + 1)"
+        let run = PeerRun(
+            id: id, handle: entry.handle, name: entry.name, role: role, model: entry.model, level: entry.level,
+            server: entry.server, local: entry.local, task: prompt.opening, title: lead.title, turn: turn,
+            startedAt: Date(), state: .starting, delivered: true, speaks: true)
+        ledgers[session, default: []].append(run)
+        persist(session)
+        var asked = entry
+        asked.role = role
+        let scratch = folder.appendingPathComponent("scratch")
+        let snapshot: TreeSnapshot? = await {
+            guard remote, let directory = lead.directory else { return nil }
+            return try? await PeerHost.detached { PeerTree.snapshot(of: directory, scratch: scratch) }.get()
+        }()
+        let carried = await hostRequest(session: session, lead: lead, entry: asked, run: run, snapshot: snapshot, extra: [])
+        var request: PeerHostStart
+        switch carried {
+        case .success(let whole): request = whole
+        case .failure:
+            guard case .success(let bare) = await hostRequest(
+                session: session, lead: lead, entry: asked, run: run, snapshot: nil, extra: [])
+            else { return fail(session, id, "It could not be reached.") }
+            request = bare
+        }
+        request.speaks = true
+        _ = await begin(session, id, request)
+        guard let begun = self.run(session, id), begun.state != .failed else { return }
+        await store.guestSpeaks(session, handle: handle, run: id, conversation: remote ? nil : begun.report?.sessionID)
+    }
+
+    /// Hands the floor to a guest that spoke here before, in the conversation it already has. False
+    /// when there is none, or its machine no longer holds it.
+    private func goOn(_ session: String, _ entry: PeerEntry, turn: Int, saying words: String) async -> Bool {
+        guard let held = ledgers[session]?.last(where: { $0.speaks == true && $0.handle == entry.handle }),
+            held.state.isSettled, held.model == entry.model, held.level == entry.level, held.server.id == entry.server.id,
+            let hostID = held.report?.id, let link = await link(for: held, session: session)
+        else { return false }
+        await store.guestSpeaks(
+            session, handle: entry.handle, run: held.id,
+            conversation: entry.server.address == nil ? held.report?.sessionID : nil)
+        guard case .success(let report) = await link.message(hostID, text: words) else { return false }
+        update(session, held.id) {
+            $0.report = report
+            $0.state = report.state
+            $0.settledAt = nil
+            $0.failure = nil
+            $0.turn = turn
+        }
+        follow(session, held.id)
+        return true
+    }
+
+    /// A guest was speaking when the bridge stopped: the floor is still its own, or, when it never
+    /// began, it says so and gives the floor back.
+    private func resumeGuest(_ session: String, _ run: PeerRun) async {
+        await store.resumeFloor(session, handle: run.handle)
+        guard run.report?.id != nil else { return fail(session, run.id, "The server restarted before it began.") }
+        await store.guestSpeaks(
+            session, handle: run.handle, run: run.id, conversation: run.server.address == nil ? run.report?.sessionID : nil)
+    }
+
+    /// What a guest on another machine has said so far, put into the conversation it speaks in.
+    private func relay(_ session: String, _ run: PeerRun, over link: PeerLink) async {
+        guard let hostID = run.report?.id, case .success(let messages) = await link.messages(hostID) else { return }
+        await store.guestSaid(session, handle: run.handle, messages: messages)
+    }
+
+    /// A guest is done speaking: its answer stands in the conversation and the floor goes on.
+    private func guestSettled(_ session: String, _ id: String) async {
+        guard let run = run(session, id) else { return }
+        var messages: [Message] = []
+        if let hostID = run.report?.id, let link = await link(for: run, session: session),
+            case .success(let said) = await link.messages(hostID)
+        {
+            messages = said
+        }
+        await store.guestFinished(
+            session, handle: run.handle, messages: messages,
+            failure: run.state == .failed ? run.failure ?? run.report?.failure ?? "It could not answer." : nil,
+            stopped: run.state == .stopped)
+    }
+
+    /// The person pressed Stop while a guest spoke. A machine that does not confirm it in a few
+    /// seconds keeps the floor no longer than that.
+    func stopGuest(_ session: String, handle: String) async {
+        for run in ledgers[session] ?? [] where run.speaks == true && run.handle == handle && !run.state.isSettled {
+            await stop(session, run.id)
+        }
+        try? await Task.sleep(for: .seconds(5))
+        await store.guestFinished(session, handle: handle, messages: [], failure: nil, stopped: true, unlessGoneOn: true)
+    }
 
     struct ToolAnswer: Codable, Sendable {
         var text: String
@@ -545,7 +654,9 @@ actor PeerDesk {
             $0.failure = words
             $0.settledAt = Date()
         }
-        if run(session, id)?.checking != nil {
+        if run(session, id)?.speaks == true {
+            Task { await guestSettled(session, id) }
+        } else if run(session, id)?.checking != nil {
             finishCheck(session, id)
         } else {
             scheduleWake(session)
@@ -564,8 +675,10 @@ actor PeerDesk {
                 guard let self, let run = await self.run(session, id), let hostID = run.report?.id else { return }
                 if run.state.isSettled || run.state == .checking { return }
                 guard let link = await self.link(for: run, session: session) else { return }
-                switch await link.report(hostID, after: run.report?.version ?? 0, wait: 25) {
+                let wait: TimeInterval = run.speaks == true && run.server.address != nil ? 1 : 25
+                switch await link.report(hostID, after: run.report?.version ?? 0, wait: wait) {
                 case .success(let report):
+                    if run.speaks == true, run.server.address != nil { await self.relay(session, run, over: link) }
                     if awaySince != nil { await self.update(session, id) { $0.awaySince = nil } }
                     awaySince = nil
                     await self.take(session, id, report)
@@ -641,7 +754,9 @@ actor PeerDesk {
             $0.settledAt = report.settledAt ?? Date()
             if report.state == .failed || $0.chat != nil { $0.failure = report.failure ?? $0.failure }
         }
-        if run.checking != nil {
+        if run.speaks == true {
+            await guestSettled(session, id)
+        } else if run.checking != nil {
             finishCheck(session, id)
         } else {
             scheduleWake(session)

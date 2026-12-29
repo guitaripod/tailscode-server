@@ -370,7 +370,7 @@ func registerRoutes(
                 version: BridgeVersion.describe(source: BridgeVersion.sourceDirectory()),
                 authenticated: await auth.status().loggedIn,
                 access: context.access,
-                proto: 2, epoch: await hub.epoch, turnWait: 2, marks: 2, queue: 1, peers: 2,
+                proto: 2, epoch: await hub.epoch, turnWait: 2, marks: 2, queue: 1, peers: 3,
                 claudeInstalled: await store.hasClaude, phones: await store.devicePusher.phoneCount()))
     }
 

@@ -1022,6 +1022,8 @@ actor SessionStore {
     func delete(_ id: String) {
         if let peerGone { Task { await peerGone(id) } }
         pendingPrompts[id] = nil
+        if let conversation = floors.removeValue(forKey: id)?.conversation { guestIn[conversation] = nil }
+        handovers[id] = nil
         ownTitleSeen[id] = nil
         discardQueue(id)
         namesOwed[id] = nil
@@ -1164,8 +1166,15 @@ actor SessionStore {
         }
         chooseMode(id, request)
         var request = request
+        handovers[id] = nil
+        var guests: [String] = []
         if let peers = request.peers, !peers.isEmpty {
-            request.text = adoptPeers(id, peers, text: request.text)
+            guests = guestHandles(peers)
+            if guests.isEmpty {
+                request.text = adoptPeers(id, peers, text: request.text)
+            } else {
+                keepRoster(id, peers)
+            }
         }
         if let peerSent { Task { await peerSent(id) } }
         if case .some(let style) = ReplyStyle.stored(request.replyStyle) {
@@ -1174,16 +1183,21 @@ actor SessionStore {
         if pausedQueues.remove(id) != nil { publishQueue(id) }
         guard holdsMessages(id) else {
             let upload = storeAttachments(for: request, sessionID: id)
+            guard guests.isEmpty else {
+                return openFloor(id, to: guests, display: request.text, prompt: upload.prompt, files: upload.files)
+                    ? .started : .unknownSession
+            }
             return accept(
                 id, display: request.text, runnerPrompt: upload.prompt, files: upload.files,
                 model: request.model, effort: request.effort)
         }
         let stored = keepAttachments(request.attachments ?? [], sessionID: id)
-        sharedQueues[id, default: []].append(
-            Self.held(
-                id: UUID().uuidString, text: request.text,
-                kind: request.text.hasPrefix("/") ? QueuedItem.commandKind : QueuedItem.promptKind,
-                model: request.model, effort: request.effort, stored: stored))
+        var waiting = Self.held(
+            id: UUID().uuidString, text: request.text,
+            kind: request.text.hasPrefix("/") ? QueuedItem.commandKind : QueuedItem.promptKind,
+            model: request.model, effort: request.effort, stored: stored)
+        waiting.item.to = guests.isEmpty ? nil : guests
+        sharedQueues[id, default: []].append(waiting)
         publishQueue(id)
         return .queued(position: (pendingPrompts[id]?.count ?? 0) + (sharedQueues[id]?.count ?? 0))
     }
@@ -1227,13 +1241,15 @@ actor SessionStore {
     /// Puts the user's words in the conversation and on the wire. A client drops its optimistic
     /// echo by user-message count, so the message exists the moment its turn is accepted or, for
     /// a queued one, the moment it starts.
-    private func recordUserMessage(_ id: String, display: String, files: [FileRef]) -> Bool {
+    private func recordUserMessage(
+        _ id: String, display: String, files: [FileRef], addressed: [Speaker]? = nil
+    ) -> Bool {
         stoppedAt[id] = nil
         commitRevert(id)
         guard var session = sessions[id] else { return false }
         let userMessage = Message(
             id: UUID().uuidString, role: .user,
-            parts: files.map { Part.file($0) } + [.text(display)], createdAt: Date())
+            parts: files.map { Part.file($0) } + [.text(display)], createdAt: Date(), addressed: addressed)
         session.messages.append(userMessage)
         let prior = session.title
         if session.title == "New chat"
@@ -1442,6 +1458,7 @@ actor SessionStore {
         if case .retry(let wait) = event { retryWaits[id] = wait }
         broadcaster(for: id).send(event)
         mirrorLiveTurn(id, event)
+        if let conversation = guestIn[id] { relayGuest(conversation, event) }
         let now = Date()
         let title: String? = if case .status("running") = event { sessions.peek(id)?.title } else { nil }
         toCard { await $0.noteEvent(event, sessionID: id, now: now, title: title) }
@@ -2513,8 +2530,12 @@ actor SessionStore {
         sent: @escaping @Sendable (String) async -> Void,
         carry: @escaping @Sendable (String) async -> String?,
         stopped: @escaping @Sendable (String) async -> Void,
-        gone: @escaping @Sendable (String) async -> Void
+        gone: @escaping @Sendable (String) async -> Void,
+        speak: (@Sendable (String, String, GuestPrompt) async -> Void)? = nil,
+        hush: (@Sendable (String, String) async -> Void)? = nil
     ) {
+        guestSpeak = speak
+        guestHush = hush
         peerCarry = carry
         peerStopped = stopped
         peerGone = gone
@@ -2535,10 +2556,296 @@ actor SessionStore {
     /// The prompt with the peer results no turn has been handed yet set before it, for a
     /// conversation that leads peers.
     private func withPeerResults(_ id: String, _ prompt: String) async -> String {
+        let prompt = withFloor(id, prompt)
         guard sessions.peek(id)?.peers?.isEmpty == false, let peerCarry, let results = await peerCarry(id) else {
             return prompt
         }
         return "\(results)\n\n\(prompt)"
+    }
+
+    /// Who has the floor while it is not the conversation's own model: the guest, what it has said
+    /// so far, and who speaks after it.
+    private struct OpenFloor {
+        var speaker: Speaker
+        var startedAt: Date
+        var waiting: [String]
+        var words: String
+        /// The answer as it is drawn from the first moment, before the guest's own first message.
+        var placeholder: String
+        /// The guest's first message, which is drawn as the placeholder.
+        var first: String?
+        var conversation: String?
+    }
+
+    private var floors: [String: OpenFloor] = [:]
+    /// How often the floor has passed between models since the person last spoke, in a conversation
+    /// where they spoke to a guest. Absent anywhere else, where nobody hands anything over.
+    private var handovers: [String: Int] = [:]
+    /// The conversation each speaking guest's own conversation is heard in.
+    private var guestIn: [String: String] = [:]
+    private var guestSpeak: (@Sendable (String, String, GuestPrompt) async -> Void)?
+    private var guestHush: (@Sendable (String, String) async -> Void)?
+
+    /// The models a message is spoken to, by handle, in the order they were named.
+    private func guestHandles(_ peers: [PeerEntry]) -> [String] {
+        guard guestSpeak != nil else { return [] }
+        var seen: Set<String> = []
+        return peers.filter { $0.speaks == true && $0.chat == nil }.map { PeerRoster.handle($0.handle) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    private func guest(_ handle: String, in session: Session) -> Speaker? {
+        guard let entry = session.peers?.first(where: { $0.handle == handle && $0.chat == nil }) else { return nil }
+        return Speaker(
+            handle: handle, name: entry.name, model: entry.model, level: entry.level,
+            machine: entry.server.address == nil ? peerMachine : entry.server.name, server: entry.server.id,
+            local: entry.local)
+    }
+
+    private static func guestHandles(in session: Session) -> [String] {
+        (session.peers ?? []).filter { $0.chat == nil }.map(\.handle)
+    }
+
+    /// The prompt with what the conversation's own model has not heard set before it: the person's
+    /// words to a guest and what the guest said. A command is left as it is, since it is read by its
+    /// first letter, and the turn after it catches up instead.
+    private func withFloor(_ id: String, _ prompt: String) -> String {
+        guard !prompt.hasPrefix("/"), !prompt.contains("<\(Floor.tag) floor="), let session = sessions[id],
+            session.messages.contains(where: Floor.isAside),
+            let heard = Floor.unheard(
+                by: nil, in: session.messages,
+                own: ownHandle(session))
+        else { return prompt }
+        return Floor.caughtUp(heard) + "\n\n" + prompt
+    }
+
+    /// Puts the person's words to one or more guests in the conversation and gives the first of them
+    /// the floor. The conversation's own model takes no turn.
+    private func openFloor(
+        _ id: String, to handles: [String], display: String, prompt: String, files: [FileRef]
+    ) -> Bool {
+        guard let session = sessions.peek(id) else { return false }
+        let spokenTo = handles.compactMap { guest($0, in: session) }
+        guard let first = spokenTo.first,
+            recordUserMessage(id, display: display, files: files, addressed: spokenTo)
+        else { return false }
+        inFlight.insert(id)
+        handovers[id] = 0
+        giveFloor(id, to: first.handle, waiting: spokenTo.dropFirst().map(\.handle), words: prompt)
+        return true
+    }
+
+    /// Gives a guest the floor. `words` are what it is to answer: the person's, or nothing when
+    /// another model handed over and what it said is in the conversation.
+    private func giveFloor(_ id: String, to handle: String, waiting: [String] = [], words: String, from: String? = nil) {
+        guard let session = sessions[id], let speaker = guest(handle, in: session), let guestSpeak else {
+            advanceQueue(id)
+            return
+        }
+        let own = ownHandle(session)
+        var before = session.messages
+        if from == nil, let asked = before.lastIndex(where: \.isPrompt) { before.remove(at: asked) }
+        let heard = Floor.unheard(by: handle, in: before, own: own)
+        let mayChange = session.peers?.first { $0.handle == handle }.map { $0.role == .work && $0.server.address == nil }
+        let ask = from.map { Floor.handover(from: $0, heard: nil, to: handle) } ?? words
+        let opening = Floor.welcome(
+            guest: handle, own: own, others: Self.guestHandles(in: session), chat: session.title, machine: peerMachine,
+            folder: mayChange == true ? session.directory : nil, changes: mayChange == true,
+            heard: Floor.brief(before, own: own))
+        let continuing = from.map { Floor.handover(from: $0, heard: heard, to: handle) }
+            ?? (heard.map { Floor.caughtUp($0) + "\n\n" } ?? "") + words
+        let placeholder = UUID().uuidString
+        floors[id] = OpenFloor(
+            speaker: speaker, startedAt: Date(), waiting: waiting, words: words, placeholder: placeholder)
+        stoppedTurns.remove(id)
+        failedTurns.remove(id)
+        failedMessages[id] = nil
+        toCard { await $0.noteTurn(sessionID: id, ultracode: false) }
+        publish(id, .status("running"))
+        publish(
+            id,
+            .messageUpserted(
+                Message(
+                    id: placeholder, role: .assistant, parts: [.text("")], createdAt: Date(), model: speaker.model,
+                    speaker: speaker)))
+        Task { await guestSpeak(id, handle, GuestPrompt(opening: opening + "\n\n" + ask, continuing: continuing)) }
+    }
+
+    /// The floor of a guest that was speaking when the bridge stopped, held for it again.
+    func resumeFloor(_ id: String, handle: String) {
+        guard floors[id] == nil, !inFlight.contains(id), let session = sessions[id], let speaker = guest(handle, in: session)
+        else { return }
+        inFlight.insert(id)
+        handovers[id] = 0
+        floors[id] = OpenFloor(
+            speaker: speaker, startedAt: Date(), waiting: [], words: "", placeholder: UUID().uuidString)
+        publish(id, .status("running"))
+    }
+
+    /// The guest's run has begun. One on this machine is heard as it writes, from the conversation it
+    /// writes in; what it wrote before anybody listened is taken over in the same step.
+    func guestSpeaks(_ id: String, handle: String, run: String, conversation: String?) {
+        guard floors[id]?.speaker.handle == handle else { return }
+        floors[id]?.speaker.run = run
+        guard let conversation else { return }
+        floors[id]?.conversation = conversation
+        guestIn[conversation] = id
+        for message in liveTurns[conversation] ?? [] { relayGuest(id, .messageUpserted(message)) }
+    }
+
+    /// One event of a guest's own conversation, told in the conversation it speaks in.
+    private func relayGuest(_ id: String, _ event: BridgeEvent) {
+        switch event {
+        case .messageUpserted(let message):
+            guard message.role == .assistant, let heard = asGuest(id, message) else { return }
+            publish(id, .messageUpserted(heard))
+        case .partTextDelta(let messageID, let delta):
+            guard let name = guestMessageID(id, messageID) else { return }
+            publish(id, .partTextDelta(messageID: name, delta: delta))
+        case .toolUpserted(let messageID, let tool):
+            guard let name = guestMessageID(id, messageID) else { return }
+            publish(id, .toolUpserted(messageID: name, tool))
+        default:
+            return
+        }
+    }
+
+    /// The name a guest's message has in the conversation: its first is the answer already drawn.
+    private func guestMessageID(_ id: String, _ messageID: String) -> String? {
+        guard let floor = floors[id] else { return nil }
+        guard let first = floor.first else {
+            floors[id]?.first = messageID
+            return floor.placeholder
+        }
+        return first == messageID ? floor.placeholder : messageID
+    }
+
+    private func asGuest(_ id: String, _ message: Message) -> Message? {
+        guard let name = guestMessageID(id, message.id), let speaker = floors[id]?.speaker else { return nil }
+        var heard = message
+        heard.id = name
+        heard.speaker = speaker
+        if heard.model == nil { heard.model = speaker.model }
+        return heard
+    }
+
+    /// The answer a guest is giving, out of its whole conversation: everything it said after the last
+    /// words put to it.
+    private static func guestAnswer(in messages: [Message]) -> [Message] {
+        let asked = messages.lastIndex { $0.isPrompt }
+        return (asked.map { Array(messages[($0 + 1)...]) } ?? messages).filter { $0.role == .assistant }
+    }
+
+    /// What a guest on another machine has said so far.
+    func guestSaid(_ id: String, handle: String, messages: [Message]) {
+        guard floors[id]?.speaker.handle == handle else { return }
+        for message in Self.guestAnswer(in: messages) {
+            guard let heard = asGuest(id, message), liveTurns[id]?.first(where: { $0.id == heard.id }) != heard else { continue }
+            publish(id, .messageUpserted(heard))
+        }
+    }
+
+    /// A guest is done. What it said is kept as the conversation's, and the floor goes to whoever was
+    /// also spoken to, to the model it put something to, or back to the person.
+    func guestFinished(
+        _ id: String, handle: String, messages: [Message], failure: String?, stopped: Bool, unlessGoneOn: Bool = false
+    ) {
+        guard let floor = floors[id], floor.speaker.handle == handle, !unlessGoneOn || stoppedTurns.contains(id) else { return }
+        var said = Self.guestAnswer(in: messages).compactMap { asGuest(id, $0) }
+        if said.isEmpty { said = (liveTurns[id] ?? []).filter { $0.speaker != nil } }
+        floors[id] = nil
+        if let conversation = floor.conversation { guestIn[conversation] = nil }
+        let wasStopped = stoppedTurns.remove(id) != nil || stopped
+        failedTurns.remove(id)
+        liveTurns[id] = nil
+        if said.isEmpty {
+            said = [
+                Message(
+                    id: floor.placeholder, role: .assistant, parts: [.text("")], createdAt: floor.startedAt,
+                    model: floor.speaker.model, speaker: floor.speaker)
+            ]
+        }
+        if let failure { said[said.count - 1].error = failure }
+        settledTurnMessageIDs[id] = said.last?.id
+        guard var session = sessions[id] else {
+            inFlight.remove(id)
+            return
+        }
+        for message in said {
+            if let index = session.messages.firstIndex(where: { $0.id == message.id }) {
+                session.messages[index] = message
+            } else {
+                session.messages.append(message)
+            }
+        }
+        session.updatedAt = Date()
+        sessions[id] = session
+        moveToFront(id)
+        persist()
+        for message in said { broadcaster(for: id).send(.messageUpserted(message)) }
+        let answer = said.map(Self.plainText).joined(separator: "\n\n")
+        if !wasStopped, let next = floor.waiting.first {
+            giveFloor(id, to: next, waiting: Array(floor.waiting.dropFirst()), words: floor.words)
+            return
+        }
+        if failure == nil, !wasStopped, let next = nextToSpeak(id, after: handle, answer: answer) {
+            passFloor(id, from: floor.speaker, to: next)
+            return
+        }
+        handovers[id] = nil
+        tellOfEnding(
+            id, session: session, messages: said, answer: answer, startedAt: floor.startedAt,
+            settled: CardDetail.settled(ending: Self.ending(of: said), stopped: wasStopped, failed: failure != nil),
+            failure: failure, quiet: false)
+        advanceQueue(id)
+    }
+
+    /// Who an answer hands the floor to: nil for nobody, for a person's message already waiting,
+    /// which goes first, and once the models have had their turns.
+    private func nextToSpeak(_ id: String, after handle: String?, answer: String) -> String? {
+        guard let passed = handovers[id], passed < Floor.handoverLimit, let session = sessions.peek(id),
+            pendingPrompts[id]?.isEmpty ?? true, sharedQueues[id]?.isEmpty ?? true
+        else { return nil }
+        let own = ownHandle(session)
+        return Floor.handedTo(answer, among: ([own] + Self.guestHandles(in: session)).filter { $0 != (handle ?? own) })
+    }
+
+    /// Marks where the floor passed and gives it to `handle`, a guest's or the conversation's own.
+    private func passFloor(_ id: String, from speaker: Speaker, to handle: String) {
+        guard let session = sessions[id] else { return }
+        handovers[id, default: 0] += 1
+        let message = Message(
+            id: UUID().uuidString, role: .user, parts: [.text("\(speaker.name) answered")], createdAt: Date(),
+            notice: Notice(work: .agent, outcome: .completed, title: speaker.name), speaker: speaker)
+        sessions[id]?.messages.append(message)
+        broadcaster(for: id).send(.messageUpserted(message))
+        persist()
+        let own = ownHandle(session)
+        guard handle == own else {
+            giveFloor(id, to: handle, words: "", from: speaker.handle)
+            return
+        }
+        let prompt = Floor.handover(
+            from: speaker.handle, heard: Floor.unheard(by: nil, in: session.messages, own: own), to: own)
+        startTurn(
+            id,
+            QueuedPrompt(
+                prompt: prompt, displayPrompt: "\(speaker.name) answered", model: nil, effort: nil, fromHarness: true))
+    }
+
+    /// The conversation's own model as one who hands the floor over.
+    private func ownSpeaker(_ session: Session) -> Speaker {
+        let handle = ownHandle(session)
+        return Speaker(
+            handle: handle, name: handle.capitalized, model: ownModel(session), machine: peerMachine, server: "")
+    }
+
+    private func ownModel(_ session: Session) -> String {
+        session.model.isEmpty ? defaults.model() : session.model
+    }
+
+    private func ownHandle(_ session: Session) -> String {
+        Floor.ownHandle(model: ownModel(session), guests: Self.guestHandles(in: session))
     }
 
     private func withPeerTools(_ launch: ClaudeLaunch, for id: String) async -> ClaudeLaunch {
@@ -2551,11 +2858,8 @@ actor SessionStore {
     /// person's words. A conversation is never on its own roster.
     private func adoptPeers(_ id: String, _ peers: [PeerEntry], text: String) -> String {
         guard let session = sessions.peek(id) else { return text }
-        let before = session.peers ?? []
-        let roster = PeerRoster.merged(before, with: peers.filter { $0.chat?.sessionID != id })
+        let roster = keepRoster(id, peers)
         guard !roster.isEmpty else { return text }
-        sessions.edit(id) { $0.peers = roster }
-        persist()
         var folders: [String: String] = [:]
         for entry in PeerRoster.expanded(roster) where entry.server.address == nil {
             folders[entry.handle] = entry.chat.map { sessions.peek($0.sessionID)?.directory } ?? session.directory
@@ -2563,6 +2867,17 @@ actor SessionStore {
         let block = PeerRoster.block(
             lead: PeerDesk.modelWords(session.model), machine: peerMachine, entries: roster, folders: folders)
         return text + "\n\n" + block
+    }
+
+    /// Keeps the models and chats a message names on the conversation, and answers all it has.
+    @discardableResult
+    private func keepRoster(_ id: String, _ peers: [PeerEntry]) -> [PeerEntry] {
+        guard let session = sessions.peek(id) else { return [] }
+        let roster = PeerRoster.merged(session.peers ?? [], with: peers.filter { $0.chat?.sessionID != id })
+        guard !roster.isEmpty else { return [] }
+        sessions.edit(id) { $0.peers = roster }
+        persist()
+        return roster
     }
 
     func peerRoster(_ id: String) -> [PeerEntry] { sessions.peek(id)?.peers ?? [] }
@@ -3627,9 +3942,13 @@ actor SessionStore {
             reading.updatedAt = updatedAt
             guard let file, turn.isEmpty, file.said > updatedAt.addingTimeInterval(SessionStore.fileSlack)
             else { return reading }
-            reading.messages = SessionStore.named(
-                session.agent == nil ? Progress.read(file.messages) : file.messages,
-                asPublishedIn: whole ? settled : Array(settled.suffix(file.messages.count)))
+            let asides = settled.contains(where: Floor.isAside)
+            let read = session.agent == nil ? Progress.read(file.messages) : file.messages
+            let stored = whole ? settled : Array(settled.suffix(file.messages.count))
+            reading.messages = asides
+                ? Floor.woven(
+                    SessionStore.named(Floor.cleaned(read), asPublishedIn: stored.filter { !Floor.isAside($0) }), with: stored)
+                : SessionStore.named(read, asPublishedIn: stored)
             reading.updatedAt = file.said
             return reading
         }
@@ -3787,7 +4106,7 @@ actor SessionStore {
             Task { await peerStopped(id) }
         }
         let discarded = pendingPrompts.removeValue(forKey: id)?.count ?? 0
-        let stopping = openTurns[id] != nil || isAdoptedTurn(id)
+        let stopping = openTurns[id] != nil || isAdoptedTurn(id) || floors[id] != nil
         let paused = (stopping || !(sharedQueues[id] ?? []).isEmpty) && pauseQueue(id)
         if journal.turns[id] != nil {
             journal.turns[id]?.queued = []
@@ -3800,6 +4119,10 @@ actor SessionStore {
         let now = Date()
         if !followsAStop(id) { stoppedAt[id] = now }
         toCard { await $0.noteStopped(sessionID: id, now: now) }
+        if let floor = floors[id] {
+            if let guestHush { Task { await guestHush(id, floor.speaker.handle) } }
+            return (true, discarded, paused)
+        }
         if let connection = agentConnections[id] {
             agentTranslators[id]?.stopping = true
             let grace = abortGrace
@@ -3923,6 +4246,12 @@ actor SessionStore {
     /// exists: the transcript only ever holds what has been sent to the model.
     private func startQueued(_ id: String, _ held: HeldQueueItem) {
         rememberStarted(id, held.item.id)
+        handovers[id] = nil
+        if let guests = held.item.to, !guests.isEmpty {
+            let prompt = Self.prompt(held.item.text, files: held.files).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !openFloor(id, to: guests, display: held.item.text, prompt: prompt, files: held.files) { inFlight.remove(id) }
+            return
+        }
         guard recordUserMessage(id, display: held.item.text, files: held.files) else {
             inFlight.remove(id)
             return
@@ -4128,9 +4457,15 @@ actor SessionStore {
         }
         let answer = outcome.messages.filter { $0.role == .assistant }.map(Self.plainText)
             .joined(separator: "\n")
+        var handsTo: String?
         defer {
             queueBackgroundContinuation(id, answer: answer)
-            advanceQueue(id)
+            if let handsTo, pendingPrompts[id]?.isEmpty ?? true, let session = sessions.peek(id) {
+                passFloor(id, from: ownSpeaker(session), to: handsTo)
+            } else {
+                handovers[id] = nil
+                advanceQueue(id)
+            }
         }
         guard var session = sessions[id] else { return }
         for message in outcome.messages {
@@ -4163,15 +4498,7 @@ actor SessionStore {
             let claudeID = session.claudeSessionID
             Task { await self.fillCompaction(id, messageID: seam.id, claudeSessionID: claudeID) }
         }
-        let toolCount = outcome.messages.flatMap(\.parts).count { part in
-            if case .tool = part { return true }
-            return false
-        }
-        let title = session.title
-        let claudeID = session.claudeSessionID ?? id
-        let index = self.index
         let ending = Self.ending(of: outcome.messages)
-        let now = Date()
         let failureText = failedMessages.removeValue(forKey: id)
         let wasStopped = stoppedTurns.contains(id)
         let wasFailed = failedTurns.contains(id)
@@ -4186,8 +4513,31 @@ actor SessionStore {
                 quiet: quiet)
             Task { await observer(id, note) }
         }
+        if !wasStopped, !wasFailed { handsTo = nextToSpeak(id, after: nil, answer: answer) }
+        guard handsTo == nil else { return }
+        tellOfEnding(
+            id, session: session, messages: outcome.messages, answer: answer, startedAt: startedAt, settled: settled,
+            failure: wasFailed ? (failureText ?? "") : nil, quiet: quiet)
+    }
+
+    /// Says that a turn ended, wherever somebody waits to hear it: the devices, the Live Activity
+    /// and the stretch of work the turn belongs to.
+    private func tellOfEnding(
+        _ id: String, session: Session, messages: [Message], answer: String, startedAt: Date,
+        settled: CardDetail, failure: String?, quiet: Bool
+    ) {
+        let now = Date()
+        let turnDuration = now.timeIntervalSince(startedAt)
+        let toolCount = messages.flatMap(\.parts).count { part in
+            if case .tool = part { return true }
+            return false
+        }
+        let title = session.title
+        let claudeID = session.claudeSessionID ?? id
+        let index = self.index
+        let ending = Self.ending(of: messages)
         if quiet {
-            settleQuietly(id, messages: outcome.messages)
+            settleQuietly(id, messages: messages)
             work.workStopped(id, at: now)
             scheduleSettleCheck(id)
             return
@@ -4195,17 +4545,17 @@ actor SessionStore {
         let waitEnding = TurnWaitEnding(settled: settled)
         lastEndings[id] = LastTurnEnding(
             ending: waitEnding, title: title, toolCount: toolCount, duration: turnDuration,
-            lastMessageID: outcome.messages.last?.id, endedAt: now)
+            lastMessageID: messages.last?.id, endedAt: now)
         let notice = NoticePush.additions(
-            sessionID: id, messages: outcome.messages, settled: settled,
+            sessionID: id, messages: messages, settled: settled,
             duration: turnDuration, toolCount: toolCount,
             prompt: NoticePush.lastUserPrompt(in: session.messages),
-            server: NoticePush.serverName, errorText: failureText)
+            server: NoticePush.serverName, errorText: failure)
         noteEnding(
             id, began: startedAt, tools: toolCount,
             ending: PendingEnding(
                 title: title, claudeID: claudeID, failed: notice.kind == .failed,
-                ending: waitEnding, endedAt: now, lastMessageID: outcome.messages.last?.id,
+                ending: waitEnding, endedAt: now, lastMessageID: messages.last?.id,
                 notice: notice))
         toCard {
             await $0.endTurn(
@@ -4215,7 +4565,7 @@ actor SessionStore {
         Task {
             let goal = await index?.goal(for: claudeID)
             await devicePusher.pushTurnEnd(
-                sessionID: id, title: title, toolCount: toolCount, failed: wasFailed,
+                sessionID: id, title: title, toolCount: toolCount, failed: failure != nil,
                 duration: turnDuration, goal: goal, notice: notice, occasion: .turnClosed)
         }
     }
@@ -4430,8 +4780,10 @@ actor SessionStore {
         if let fresh = await index?.session(claudeID), !fresh.messages.isEmpty,
             var session = sessions[id]
         {
-            session.messages = Self.named(
-                session.agent == nil ? Progress.read(fresh.messages) : fresh.messages, asPublishedIn: session.messages)
+            let read = session.agent == nil ? Progress.read(fresh.messages) : fresh.messages
+            let stored = session.messages
+            session.messages = Floor.woven(
+                Self.named(Floor.cleaned(read), asPublishedIn: stored.filter { !Floor.isAside($0) }), with: stored)
             if session.claudeSessionID == nil { session.claudeSessionID = claudeID }
             session.pendingFork = nil
             session.updatedAt = Date()

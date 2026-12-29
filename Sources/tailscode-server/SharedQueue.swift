@@ -13,6 +13,8 @@ struct QueuedItem: Codable, Sendable, Equatable {
     var effort: String?
     var attachments: [QueueAttachment]
     var createdAt: Date
+    /// The handles of the models the message is spoken to instead of the conversation's own.
+    var to: [String]? = nil
 }
 
 /// What a queued item's attachment is, without its bytes.

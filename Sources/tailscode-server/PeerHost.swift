@@ -172,7 +172,9 @@ actor PeerHost {
         runs[id] = run
         bySession[sessionID] = id
         persist()
-        let text = Self.header(request, folder: directory, carried: worktree != nil && base != nil) + "\n\n" + request.task
+        let text = request.speaks == true
+            ? request.task
+            : Self.header(request, folder: directory, carried: worktree != nil && base != nil) + "\n\n" + request.task
         switch await store.send(
             sessionID, request: SendRequest(text: text, model: request.model, effort: request.level),
             features: Self.features)
@@ -553,6 +555,9 @@ actor PeerHost {
             case .failure(let failure): return .failure(failure)
             case .success(let base): run.base = base
             }
+        }
+        if run.root == nil, let path = run.worktree {
+            try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
         }
         run.state = .working
         run.answer = nil
