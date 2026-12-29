@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.102.0 — 2026-12-29
+
+- **Your plan's limits have a price.** Anthropic says how many percent of a week are gone, never of what. That percent follows what the same work would cost at API prices, to within its own rounding, so the server now counts what the chats on its computer cost since each window opened and sends that beside the percent. An app that hears every computer on the account adds the parts up and knows what a full week is worth, which is what lets it show your limits and each chat's cost in a unit you make up.
+- The count is read from Claude Code's own transcripts, only what they gained since the last look, and never leaves for anywhere but your apps. The first look at a busy week takes some seconds and runs behind everything else.
+- A computer that cannot read the plan itself, a Mac whose sign-in is in the Keychain for one, sends what it spent and when, so its part is counted too.
+- **Costs follow today's prices.** Every model of a family had one price, left from older models, so a chat with Opus 5.6, Sonnet 5.6 or Haiku 5.5 read far too high. Each version now has its own, with its own price for what is read from the cache.
+
 ## 1.101.0 — 2026-12-29
 
 - **A chat started without a folder says which project it worked on.** A quick ask runs in a folder that belongs to no project, so the list could only name the computer. The server now looks at the files its agent changed, ran commands on and read, and sends the project they belong to (`workedIn`). No model is asked. A worktree counts as its repository, a folder of apps names the app, and a chat that touched two projects about as much says so. The chat still resumes where it started.
