@@ -18,6 +18,38 @@ server.
 | `BRIDGE_TAILSCALE` | looked for | Path to the `tailscale` binary |
 | `BRIDGE_PERMISSION` | `bypassPermissions` | Claude `--permission-mode`. `bypassPermissions` also passes `--dangerously-skip-permissions` |
 
+## More than one computer
+
+A file that is not on this computer is read from another of yours that has it
+([how](protocol.md#files-on-another-computer)).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BRIDGE_FUSION` | `1` | `0` answers from this computer alone |
+
+- **On one Tailscale account** there is nothing to do. The server asks `tailscale` for the computers signed
+  in to the account this one is signed in to, and looks for a server at port 4098 and at its own
+  `BRIDGE_PORT`. Shared and tagged computers are never asked.
+- **Any other two** are linked by hand, once: where one of them has `BRIDGE_TAILNET_AUTH=off`, is on another
+  account or on no tailnet, or listens on a port of its own. On the computer that has the files run
+
+  ```sh
+  tailscode-server pair --link-only
+  ```
+
+  and on the one that should find them
+
+  ```sh
+  tailscode-server link '<that link>'
+  ```
+
+  Do it the other way round as well for files to be found in both directions. The link may carry a
+  password; `tailscode-server link -` reads it from standard input and keeps it out of the shell's history.
+  It is kept in `linked-servers.json` beside `BRIDGE_STORE`, readable only by you. `tailscode-server link`
+  lists what is linked and `--remove <name>` forgets one. The server need not be restarted.
+
+`GET /fusion` says which servers were found and what to do about one that refuses.
+
 ## New chats
 
 | Variable | Default | Meaning |

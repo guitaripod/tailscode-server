@@ -25,6 +25,8 @@ Or `brew install guitaripod/tap/tailscode-server`.
   computer cut off can be resumed.
 - **Chats that work together.** Name a chat in a message and the agent can read it and ask it something,
   on this computer or another of yours. Chats you did not name stay closed.
+- **Your computers as one.** A picture, video or file that an agent names opens even when it is on another
+  of your computers. Their servers find each other over Tailscale, with nothing to set up.
 - **Video for agents that only read pictures.** Send a clip of up to 4 GB and the agent gets its frames,
   with the time on each, and the words said in it.
 - **The computer at a glance.** What a chat and the month cost, plan quotas, the git tree, which chat made
@@ -67,6 +69,10 @@ nobody is at the computer to answer. Treat access to the server as you would tre
 - **Your own devices need no password.** The server asks Tailscale who is calling and admits devices signed
   in to the same Tailscale account as this computer. Shared devices, guests, tagged servers and anything on
   your local network are refused unless they have the password. `BRIDGE_TAILNET_AUTH` changes who gets in.
+- **Your servers read files from each other.** A file that is not on this computer is looked for on your
+  others, when you ask with your own devices or the password and never for somebody else you let in.
+  `BRIDGE_FUSION=0` turns it off, and
+  [docs/configuration.md](docs/configuration.md#more-than-one-computer) has the rest.
 - **It will not start unguarded.** With no password, no Tailscale and `bypassPermissions` on, the server
   refuses to run. To run Claude Code under its normal permission rules, set `BRIDGE_PERMISSION=default`.
 

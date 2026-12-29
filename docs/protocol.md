@@ -76,8 +76,9 @@ identity when the gate is on — see Security.
 | GET | `/usage/opencode` | — | opencode Go subscription usage, read live from opencode's account status with the Go key; the last good reading is marked cached and an unreadable account says why |
 | GET | `/files` | `?path=` | `[FileNode]` — directory listing for the project picker |
 | GET | `/files/content` | `?path=` | `{path, content}` |
-| GET | `/files/raw` | `?path=`, `?tool=`, `?session=` | the file's bytes with its MIME type — what an image part points at; a deleted file falls back to the copy that session's transcript kept for that tool call |
+| GET | `/files/raw` | `?path=`, `?tool=`, `?session=` | the file's bytes with its MIME type — what an image part points at; a deleted file falls back to the copy that session's transcript kept for that tool call; one that is on another of the person's computers is read from there (see Files on another computer) |
 | POST | `/files/model` | `{path, format?, rev?, again?}` | a 3D model made ready to be turned, by the Blender on this machine: `model` and `still`, each `{url, size, mime}` with a ticket in its `url`, and what is in it. `format` is `usdz` (the default) or `glb`; `rev` names the tool call or message that spoke of the file, so an older answer keeps the model as it stood then; `again` tries one that failed. See [3D models](#3d-models) |
+| GET | `/fusion` | — | `{servers: [{name, address, state, by, fix?}]}` — the person's other servers: `state` is `linked`, `away` or `refused`, `by` says whether it was found on the `tailnet` or linked by `link`, and `fix` is what the person does about a refusal. `404` where it is turned off, and `/status` then has no `fusion` |
 | POST | `/uploads` | `{name, mime, size}` | begins a file too large to ride inside a message: `{id, size, chunk, missing}`, `chunk` the bytes in each piece and `missing` the numbers of those still to come. `507` with `reason: "no_room"` when the disk cannot hold it |
 | PUT | `/uploads/:id/:chunk` | the bytes of one piece | `{left}`, how many are still missing; pieces may come in any order and several at once, and the same one twice changes nothing |
 | GET | `/uploads/:id` | — | the same as `POST /uploads` answered, for a client that lost its connection |
@@ -333,6 +334,50 @@ with ffmpeg on Linux and with AVFoundation on a Mac.
   snapshot, also on `/stream`. The hello of `/sessions/:id/events` includes the snapshot when the
   queue is non-empty or paused. `GET /sessions/:id` carries `queue` and `queuePaused`.
 - **Order** is arrival order at the bridge; there is no reordering.
+
+## Files on another computer
+
+`/status` says `fusion: 1` when the bridge reads files from the person's other bridges. A client does
+nothing for it: it asks the bridge its chat is on, as ever.
+
+**What is fused.** `GET /files/content`, `GET /files/raw` with everything it takes (`fit`, `rev`, `tool`,
+`Range`), `POST /files/ticket` and `POST /files/model` with the
+reads on their tickets, and `GET /attachments/:session/:name`. When
+nothing exists at the path here, the others are asked at once for the first byte of it, and the first to
+have it is sent the request as the client made it. A path under `~` is therefore read against the home
+folder of the computer that answers. The answer is streamed, never held whole and never kept on disk. Who
+had a file is remembered in memory for ten minutes past its last read, so a film being sought through is
+not looked for again and comes from one computer. A ticket is this bridge's own; the other's stands behind
+it and is renewed when that bridge has restarted. A preview, a playable copy or a model's view is made by
+the computer that has the file, as it would be for a chat of its own.
+
+**The rules.**
+
+- A file that exists here is always the answer, also when it is refused for its size or its kind.
+- Only a request let in with the password, or from a device on the person's own Tailscale account, is put to
+  another bridge. One let in by a name in `BRIDGE_TAILNET_AUTH` is answered from here alone.
+- A bridge is asked with its own password or this computer's tailnet identity, never with what the client sent.
+- Every such request carries `X-Tailscode-Fused: 1`, and one that carries it is answered from the disk here,
+  so none goes round in a circle. A bridge from before fusion answers it as any other read.
+- A bridge that does not answer within 2.5 s is not asked again for 15 s.
+- A bridge found on the tailnet is remembered for a week after it last answered, by name and address alone
+  (`seen-servers.json`), so a restart here does not forget a computer that is asleep.
+
+**What a miss says.** `404` when every one of the person's bridges was asked and none has the file. `503`
+with the name of the computer in `error` when one could not be asked, because then nobody knows: a client
+takes a 404 for good, and a file on a computer that is asleep would stay lost after it woke. A bridge that
+refuses this one does not count until it is linked.
+
+**What is not fused.**
+
+- `GET /files`, the listing. Apps choose the folder of a new chat with it, and one that is only on another
+  computer would start a chat here in a folder that does not exist.
+- `/git`, `/git/diff` and `/git/commit`. They speak of the folder a chat works in, on the computer it works on.
+- Sessions and everything under them, `/stream`, `/terminals`, `/agents`, `/commands`, `/schedules`,
+  `/experts`, `/work`, `/search`, `/usage`, `/projects/icon/:id` and `/renders/wait`. A client asks each
+  bridge for its own, so an answer from another would be there twice, or show a chat that a message sent
+  here would not reach. The pictures and files such a chat names are fused.
+- Everything that writes or runs: messages, uploads, settings, updates. They happen where they were sent.
 
 ## A turn the machine cut off
 
