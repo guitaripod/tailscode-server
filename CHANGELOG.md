@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.106.0 — 2026-12-31
 
+- **The OpenRouter balance shows in the app without any key in the app.** OpenRouter meters its models by the account's prepaid credits, and the machine that spends them is the one that can read them: the server asks `openrouter.ai/api/v1/credits` with the key opencode already keeps (or `OPENROUTER_API_KEY`), and answers `GET /usage/openrouter` beside the grok and opencode-go routes. The apps fold it in like any other provider's report — a card of the money left, and an empty balance standing as the wall it is — so a copy from the App Store shows it too, and a computer that holds no OpenRouter key says nothing.
 - **A phone's download shows the truth on its Lock Screen.** The server counts the bytes it sends for each download and puts the phone's card right while the phone sleeps (`POST /files/downloads/card`). A file read from another of your computers is counted the same way.
 - **A file on one of your computers opens in a chat on another.** An agent often names a file that is on your other computer. The app asked only the server the chat is on, and showed "not found on the server" for a video that was there all along. A server that has no such file now asks your other servers and passes the file through as it arrives: pictures, videos with seeking, songs, 3D models, text files, and what was attached to a chat there. The apps need no update, and the other computer's server needs none either.
 - There is nothing to set up between computers on one Tailscale account, since their servers already let each other in. `GET /fusion` lists the ones that were found. For any other two, run `tailscode-server pair --link-only` on one and `tailscode-server link '<that link>'` on the other, once.

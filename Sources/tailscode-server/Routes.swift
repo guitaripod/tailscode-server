@@ -627,6 +627,10 @@ func registerRoutes(
         jsonResponse(await OpenCodeGoUsage.snapshot())
     }
 
+    router.get("usage/openrouter") { _, _ in
+        jsonResponse(await OpenRouterUsage.snapshot())
+    }
+
     router.get("sessions") { request, _ in
         let agentSessions = showsAgentSessions(request)
         if agentSessions { await conversations?.noteInterest() }
