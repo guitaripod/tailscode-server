@@ -10,6 +10,10 @@
 - `BRIDGE_FUSION=0` turns it off.
 - **An update on a busy computer is not called failed while it is still starting.** The server looked at its installer two seconds after starting it, and one that had not said anything by then was taken for dead. It went on and put the new version in place, and nothing loaded it. It has two minutes now.
 
+## 1.105.2 — 2026-12-30
+
+- **A script that asks Claude no longer fills your list.** When an agent in a chat runs `claude -p` to get answers for itself, each run showed up as a chat of its own, a hundred of them in a few minutes. They are left out of the list now. A Claude you start yourself, also from a shell a chat opened, is listed as before.
+
 ## 1.105.1 — 2026-12-29
 
 - **A 3D model is shown even when the answer forgets to name it.** An agent makes a model by running a script, and the script knows the folder while the command and Blender's own words do not. The server now follows the command to the file it saved. Of 14 real runs of Claude asked for a model, it had found 4 by itself and now finds 14. This works for every agent you use, not only Claude Code.
