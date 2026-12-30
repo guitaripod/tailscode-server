@@ -365,7 +365,8 @@ struct AcpTranslator {
 
     private mutating func toolCall(_ update: [String: Any]) -> [Output] {
         guard let id = update["toolCallId"] as? String else { return [] }
-        if calls[id] == nil { callOrder.append(id) }
+        let known = calls[id] != nil
+        if !known { callOrder.append(id) }
         calls[id] = update
         let (name, input) = Self.named(update)
         if name == Self.questionTool {
@@ -377,7 +378,10 @@ struct AcpTranslator {
             asked[id] = Self.questions(in: input)
             askedOrder.append(id)
         }
-        var out = announce(id, name: name, input: input)
+        var out: [Output] = []
+        if known || !Self.isTerminal(update["status"] as? String) {
+            out += announce(id, name: name, input: input)
+        }
         out += settle(id, update)
         return out
     }
@@ -413,7 +417,9 @@ struct AcpTranslator {
         calls[id] = merged
         var out: [Output] = []
         if !known {
-            out += toolCall(merged.merging(["status": "in_progress"]) { _, new in new })
+            if !Self.isTerminal(merged["status"] as? String) {
+                out += toolCall(merged.merging(["status": "in_progress"]) { _, new in new })
+            }
         } else if !closed.contains(id) {
             let (name, input) = Self.named(merged)
             if name == Self.questionTool, asked[id] != nil { asked[id] = Self.questions(in: input) }
@@ -421,6 +427,14 @@ struct AcpTranslator {
         }
         out += settle(id, merged)
         return out
+    }
+
+    /// A status that ends a call rather than opening one. An update carrying one for a call this
+    /// turn never saw is the ending of a call an earlier turn made — a background job's follow-up,
+    /// which Oh My Pi delivers against the call that started it — so it is not announced as a new
+    /// call; the result below lands on a turn that holds no such call and is left alone.
+    static func isTerminal(_ status: String?) -> Bool {
+        status == "completed" || status == "failed" || status == "cancelled"
     }
 
     private mutating func plan(_ update: [String: Any]) -> [Output] {

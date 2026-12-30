@@ -10,6 +10,10 @@
 - `BRIDGE_FUSION=0` turns it off.
 - **An update on a busy computer is not called failed while it is still starting.** The server looked at its installer two seconds after starting it, and one that had not said anything by then was taken for dead. It went on and put the new version in place, and nothing loaded it. It has two minutes now.
 
+## 1.105.3 — 2026-12-30
+
+- **Killing a background job no longer puts a failed tool call in the chat that hears about it.** Oh My Pi reports the end of a job against the call that started it, in whatever turn the job finishes; that report used to open a new call of its own in the turn that received it, marked failed, so a chat working fine wore "Hit an error: trying again" on a phone.
+
 ## 1.105.2 — 2026-12-30
 
 - **A script that asks Claude no longer fills your list.** When an agent in a chat runs `claude -p` to get answers for itself, each run showed up as a chat of its own, a hundred of them in a few minutes. They are left out of the list now. A Claude you start yourself, also from a shell a chat opened, is listed as before.
