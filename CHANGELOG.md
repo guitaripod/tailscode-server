@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.108.0 — 2026-12-31
+
+- **The Ollama Cloud windows show without any key in the app either.** Same road: the server reads `ollama.com/api/usage` with the key opencode already keeps (or `OLLAMA_API_KEY`), answers `GET /usage/ollama-cloud`, and the apps fold the session and weekly windows in like any other provider's report — a copy from the App Store shows them too, and a computer with no Ollama key says nothing.
 ## 1.107.0 — 2026-12-31
 
 - **The DeepSeek balance shows without any key in the app either.** Same road as OpenRouter's: the server reads `api.deepseek.com/user/balance` with the key opencode already keeps (or `DEEPSEEK_API_KEY`), answers `GET /usage/deepseek`, and carries the currency the account names its money in. The apps fold it in like any other provider's report, so a copy from the App Store shows the card too, and a computer with no DeepSeek key says nothing.

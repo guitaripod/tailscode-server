@@ -635,6 +635,10 @@ func registerRoutes(
         jsonResponse(await DeepSeekUsage.snapshot())
     }
 
+    router.get("usage/ollama-cloud") { _, _ in
+        jsonResponse(await OllamaCloudUsage.snapshot())
+    }
+
     router.get("sessions") { request, _ in
         let agentSessions = showsAgentSessions(request)
         if agentSessions { await conversations?.noteInterest() }
