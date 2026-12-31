@@ -453,7 +453,7 @@ Each event on `/sessions/:id/events` is one `data: <json>\n\n` frame:
 | `revertCommitted` | `messageID` | The standing revert was made final: the messages from `messageID` on are gone from the conversation |
 | `chapters` | `chapters`, `revision` | A conversation's chapters changed — one opened, one renamed or summed up, or a clear dropped them; the whole list and its revision |
 | `interrupted` | `interruption?` | A turn was cut off by the machine, with what it had already done; the field is absent once it is picked back up or dismissed |
-| `error` | `error` | Turn-level failure (e.g. the `claude` binary could not be launched) |
+| `error` | `error` | Turn-level failure (e.g. the `claude` binary could not be launched). A turn with an agent other than Claude also keeps it as `error` on its last answer, so a client that reads the chat later still learns why it stopped; when nothing else was said, that answer has no parts |
 
 A subscriber gets a `status` frame immediately on connect, so a client that attaches mid-turn
 knows the session is running without waiting for the next token.

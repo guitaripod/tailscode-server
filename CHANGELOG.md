@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.108.1 — 2026-12-31
+
+- **A turn an agent could not finish says so in the chat, and why.** When opencode or another hosted agent gave up in the middle of its work, the reason went out once and was not kept: the chat then read "Done" over a turn with no answer. The reason stays on the turn now, so the apps show their "The turn failed" card with Try again, also when the chat is opened later.
+- **The reason is the provider's own.** A free OpenRouter model whose shared pool is full only said "Provider returned error". It now says that the model is rate-limited upstream, and a day's free requests being used up says when they come back. A full pool marks that one model as limited, not everything on OpenRouter.
+
 ## 1.108.0 — 2026-12-31
 
 - **The Ollama Cloud windows show without any key in the app either.** Same road: the server reads `ollama.com/api/usage` with the key opencode already keeps (or `OLLAMA_API_KEY`), answers `GET /usage/ollama-cloud`, and the apps fold the session and weekly windows in like any other provider's report — a copy from the App Store shows them too, and a computer with no Ollama key says nothing.

@@ -236,7 +236,8 @@ struct AgentTurnTests {
         }
         let stored = try #require(await machine.store.get(session.id))
         let answer = try #require(stored.messages.last { $0.role == .assistant })
-        #expect(text(of: answer).contains("the fake agent was told to fail"))
+        #expect(answer.error?.contains("the fake agent was told to fail") == true)
+        #expect(answer.parts.isEmpty)
         await machine.cleanUp()
     }
 
@@ -254,7 +255,7 @@ struct AgentTurnTests {
         }
         let stored = try #require(await machine.store.get(session.id))
         let answer = try #require(stored.messages.last { $0.role == .assistant })
-        #expect(text(of: answer).contains("Carry it"))
+        #expect(answer.error?.contains("Carry it") == true)
         #expect(stored.agent == "fake")
         await machine.cleanUp()
     }
@@ -304,10 +305,26 @@ struct AgentTurnTests {
             try await until(.seconds(30)) { await !machine.store.hasQueuedOrRunningTurn(session.id) }
             let stored = try #require(await machine.store.get(session.id))
             let answer = try #require(stored.messages.last { $0.role == .assistant })
-            #expect(text(of: answer).contains("the fake agent was told to fail"))
+            #expect(answer.error?.contains("the fake agent was told to fail") == true)
             #expect(await watch.readings == script.count)
             await machine.cleanUp()
         }
+    }
+
+    @Test("A turn that fails after work keeps the work and the provider's own reason on its answer")
+    func failureAfterWork() async throws {
+        let machine = try await AgentMachine()
+        let watch = ScriptedRunWatch([.over(succeeded: false)], failure: "vendor/deep is rate-limited upstream.")
+        await machine.store.attach(runWatches: { _ in watch })
+        let session = await machine.store.create(CreateRequest(directory: machine.root.path))
+        _ = await machine.store.send(
+            session.id, request: SendRequest(text: "WORK then FAIL", model: "fake/fast"))
+        try await until(.seconds(30)) { await !machine.store.hasQueuedOrRunningTurn(session.id) }
+        let stored = try #require(await machine.store.get(session.id))
+        let answer = try #require(stored.messages.last { $0.role == .assistant })
+        #expect(answer.error == "vendor/deep is rate-limited upstream.")
+        #expect(text(of: answer) == "worked first")
+        await machine.cleanUp()
     }
 
     @Test("A hosted agent's model named by its bare id is the conversation's agent's, not another agent")
@@ -331,7 +348,7 @@ struct AgentTurnTests {
         }
         let stored = try #require(await machine.store.get(session.id))
         let answer = try #require(stored.messages.last { $0.role == .assistant })
-        #expect(!text(of: answer).contains("Carry it"))
+        #expect(answer.error == nil)
         #expect(stored.agent == "fake")
         await machine.cleanUp()
     }
@@ -588,9 +605,15 @@ struct AgentTurnTests {
 /// last one from then on.
 private actor ScriptedRunWatch: AgentRunWatch {
     private let script: [AgentRun]
+    private let words: String?
     private(set) var readings = 0
 
-    init(_ script: [AgentRun]) { self.script = script }
+    init(_ script: [AgentRun], failure: String? = nil) {
+        self.script = script
+        words = failure
+    }
+
+    func failure(in sessionID: String, since began: Date) async -> String? { words }
 
     func run(in sessionID: String) async -> AgentRun? {
         defer { readings += 1 }

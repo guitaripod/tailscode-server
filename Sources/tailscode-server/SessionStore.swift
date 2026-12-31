@@ -1666,7 +1666,7 @@ actor SessionStore {
                 createdAt: messages[0].createdAt)
         }
         if turn.unwanted { messages.removeAll(where: \.isBlank) }
-        for message in messages { publish(id, .messageUpserted(message)) }
+        for message in recordingFailure(id, in: messages) { publish(id, .messageUpserted(message)) }
         finishTurn(
             id,
             outcome: ClaudeRunner.Outcome(
@@ -1674,6 +1674,21 @@ actor SessionStore {
                 costUSD: turn.assembler.costUSD, tokens: turn.assembler.tokens,
                 didCompact: turn.assembler.didCompact),
             turnClaudeID: turn.turnClaudeID, startedAt: turn.startedAt)
+    }
+
+    /// A failed agent turn's messages with the failure kept on its last answer, so the chat still
+    /// says why the work stopped once the event that announced it is gone. An answer that was only
+    /// the failure's own words gives them up to it, or a client would say them twice. A turn with
+    /// Claude is left as it is: its transcript is the CLI's, which writes the failure itself.
+    private func recordingFailure(_ id: String, in messages: [Message]) -> [Message] {
+        guard sessions.peek(id)?.agent != nil, !stoppedTurns.contains(id),
+            let failure = failedMessages[id], !failure.isEmpty,
+            let last = messages.lastIndex(where: { $0.role == .assistant })
+        else { return messages }
+        var recorded = messages
+        recorded[last].error = failure
+        if recorded[last].parts == [.text(failure)] { recorded[last].parts = [] }
+        return recorded
     }
 
     /// The conversation's process ended. A turn it had open is closed with what it had produced;
@@ -3322,8 +3337,11 @@ actor SessionStore {
                 let name = sessions.peek(id)?.agentName ?? agent
                 await agentService?.noteSignedOut(agent, failure: words)
                 words = Self.signedOutWords(name)
-            } else if let running, await followsAgentRun(id, turn, on: running, failure: words) {
-                return
+            } else if let running {
+                if await followsAgentRun(id, turn, on: running, failure: words) { return }
+                let fed = agentPromptTurns[id]
+                if let recorded = await recordedFailure(id, agent: agent, since: turn.began) { words = recorded }
+                guard agentPromptTurns[id] == fed else { return }
             }
             agentPromptEnded(id, connection, stopReason: "end_turn", failure: words)
         }
@@ -3355,6 +3373,15 @@ actor SessionStore {
         return true
     }
 
+    /// Why the agent's own record says its run failed. What a prompt fails with over ACP is often
+    /// only that the provider returned an error, while the record keeps what the provider said.
+    private func recordedFailure(_ id: String, agent: String, since began: Date) async -> String? {
+        guard !stoppedTurns.contains(id), let agentSessionID = sessions.peek(id)?.agentSessionID,
+            let watch = await runWatch(for: agent)
+        else { return nil }
+        return await watch.failure(in: agentSessionID, since: began)
+    }
+
     private func runWatch(for agent: String) async -> (any AgentRunWatch)? {
         if let runWatches { return await runWatches(agent) }
         return await agentService?.runWatch(for: agent)
@@ -3370,6 +3397,7 @@ actor SessionStore {
     ) async {
         let deadline = began.addingTimeInterval(Self.agentFollowLimit)
         var unanswered = 0
+        var words = failure
         following: while true {
             try? await Task.sleep(for: .seconds(agentFollowInterval))
             guard openTurns[id]?.startedAt == began else { return }
@@ -3383,13 +3411,15 @@ actor SessionStore {
                 await settleFollowedRun(id, began: began, agentSessionID: agentSessionID)
                 return
             case .over(succeeded: false)?:
+                if let recorded = await watch.failure(in: agentSessionID, since: began) { words = recorded }
+                guard openTurns[id]?.startedAt == began else { return }
                 break following
             case nil:
                 unanswered += 1
                 if unanswered >= Self.agentFollowPatience { break following }
             }
         }
-        finishAgentTurn(id, nil, stopReason: "end_turn", failure: failure)
+        finishAgentTurn(id, nil, stopReason: "end_turn", failure: words)
     }
 
     /// Closes a followed turn with the agent's own copy of its answer, read from where the agent
@@ -4613,7 +4643,7 @@ actor SessionStore {
             }
         }
         guard var session = sessions[id] else { return }
-        for message in outcome.messages {
+        for message in recordingFailure(id, in: outcome.messages) {
             if let existing = session.messages.firstIndex(where: { $0.id == message.id }) {
                 session.messages[existing] = message
             } else {

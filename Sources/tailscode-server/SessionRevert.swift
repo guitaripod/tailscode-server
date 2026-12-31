@@ -81,6 +81,15 @@ enum AgentRun: Sendable, Equatable {
 protocol AgentRunWatch: Sendable {
     /// Nil when the agent could not be asked.
     func run(in sessionID: String) async -> AgentRun?
+
+    /// Why the conversation's newest run failed, in the words of whoever refused it. Nil when that
+    /// run did not fail or ended before `began`, when its record gives no reason, or when the agent
+    /// could not be asked.
+    func failure(in sessionID: String, since began: Date) async -> String?
+}
+
+extension AgentRunWatch {
+    func failure(in sessionID: String, since began: Date) async -> String? { nil }
 }
 
 /// A session an agent started for a subagent, as the agent's own record names it.

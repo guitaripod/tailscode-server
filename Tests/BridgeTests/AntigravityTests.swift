@@ -222,7 +222,7 @@ struct AntigravityTests {
         let session = await machine.store.create(CreateRequest(directory: machine.root.path))
         try await machine.send(session.id, "QUOTA now")
         #expect(
-            text(of: try await machine.answer(session.id))
+            try await machine.answer(session.id).error
                 == "You have exhausted your capacity on this model. (429)")
         #expect(await machine.store.lastEnding(session.id)?.ending == .failed)
 
@@ -300,7 +300,7 @@ struct AntigravityTests {
         await machine.store.shutdownProcesses()
 
         try await machine.send(session.id, "are you there")
-        #expect(text(of: try await machine.answer(session.id)) == SessionStore.signedOutWords("Antigravity"))
+        #expect(try await machine.answer(session.id).error == SessionStore.signedOutWords("Antigravity"))
         #expect(await machine.store.lastEnding(session.id)?.ending == .failed)
         let row = try #require(await machine.agents.report().agents.first { $0.id == AntigravityMachine.id })
         #expect(row.state == "needsSignIn")
@@ -320,7 +320,7 @@ struct AntigravityTests {
         let session = await machine.store.create(CreateRequest(directory: machine.root.path))
         try await machine.send(session.id, "NOKEY please")
         #expect(
-            text(of: try await machine.answer(session.id))
+            try await machine.answer(session.id).error
                 == SessionStore.providerSignedOutWords("Antigravity", model: "fast"))
         #expect(await machine.store.lastEnding(session.id)?.ending == .failed)
         let row = try #require(await machine.agents.report().agents.first { $0.id == AntigravityMachine.id })

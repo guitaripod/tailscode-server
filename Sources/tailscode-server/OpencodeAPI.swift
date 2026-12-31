@@ -117,6 +117,14 @@ struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily, AgentRunWatch, Agen
         return .over(succeeded: newest.outcome == nil || newest.outcome == "succeeded")
     }
 
+    func failure(in sessionID: String, since began: Date) async -> String? {
+        guard let newest = try? await page(of: sessionID, after: nil, limit: 1).data.first,
+            newest.type == "idle", newest.outcome == "failed",
+            let ended = newest.time?.created, Self.date(ended) >= began
+        else { return nil }
+        return newest.error?.words()
+    }
+
     /// The shell jobs opencode's own message store says this conversation backgrounded and which
     /// of them have ended, the newest records read whole.
     func backgroundJobs(in sessionID: String) async -> [AgentBackgroundJob]? {
@@ -205,6 +213,8 @@ struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily, AgentRunWatch, Agen
         var time: Time?
         /// How a run ended, on the `idle` record that closes it.
         var outcome: String?
+        /// Why it failed, on the `idle` record of a run that did.
+        var error: OpencodeRunError?
 
         var prompt: AgentPrompt? {
             guard type == "user", let created = time?.created else { return nil }

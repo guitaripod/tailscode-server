@@ -90,7 +90,7 @@ struct ModelRefusal: Codable, Sendable, Equatable {
 
     private static func kind(of text: String) -> Kind? {
         if text.contains("not signed in to") || text.contains("is signed out") { return .signIn }
-        let free = ["free usage limit", "free usage", "free tier", "free quota", "free limit", "free requests"]
+        let free = ["free usage limit", "free usage", "free tier", "free quota", "free limit", "free requests", "free-models-per-"]
         if free.contains(where: text.contains) { return .free }
         let balance = [
             "usage limit reached", "insufficient balance", "insufficient_balance", "insufficient credit",
@@ -104,7 +104,7 @@ struct ModelRefusal: Codable, Sendable, Equatable {
             "incorrect api key", "missing api key", "401 ", "http 401", "unauthorized", "authentication_error",
         ]
         if key.contains(where: text.contains) { return .key }
-        let limit = ["rate limit", "rate_limit", "too many requests", "429 ", "http 429", "overloaded"]
+        let limit = ["rate limit", "rate-limit", "rate_limit", "too many requests", "429 ", "http 429", "overloaded"]
         if limit.contains(where: text.contains) { return .limit }
         if text.contains("model not found") || text.contains("unknown model") || text.contains("model_not_found") {
             return .model
@@ -220,8 +220,10 @@ actor ModelRefusals {
         key(agent: agent, model: model) + "~free"
     }
 
-    func record(_ refusal: ModelRefusal, agent: String, model: String?) {
+    /// `modelOnly` is a refusal that says nothing of the provider's other models.
+    func record(_ refusal: ModelRefusal, agent: String, model: String?, modelOnly: Bool = false) {
         switch refusal.kind {
+        case _ where modelOnly: heard[agent + "#" + (model ?? "")] = refusal
         case .model: heard[agent + "#" + (model ?? "")] = refusal
         case .free: heard[Self.freeKey(agent: agent, model: model)] = refusal
         default: heard[Self.key(agent: agent, model: model)] = refusal
@@ -271,6 +273,12 @@ actor ModelRefusals {
         }
     }
 
+    /// Whether a router says the limit is that of the one model's host behind it, as OpenRouter does
+    /// for a shared pool that is full, while its other models go on answering.
+    static func isUpstream(_ failure: String) -> Bool {
+        failure.lowercased().contains("rate-limited upstream")
+    }
+
     /// Hears how a turn with an agent ended: a refusal is kept, an answer clears the provider.
     func turnEnded(agent: String, agentName: String, model: String?, failure: String?, stopped: Bool) {
         guard !stopped else { return }
@@ -279,6 +287,8 @@ actor ModelRefusals {
             return
         }
         guard let refusal = ModelRefusal.read(failure, model: model, agent: agentName) else { return }
-        record(refusal, agent: agent, model: model)
+        record(
+            refusal, agent: agent, model: model,
+            modelOnly: refusal.kind == .limit && Self.isUpstream(failure))
     }
 }

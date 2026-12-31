@@ -212,6 +212,8 @@ def answer_prompt(request_id, session_id, text):
         send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
         return
     if "FAIL" in text:
+        if "WORK" in text:
+            update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "worked first"}})
         send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32603, "message": "Internal error", "data": {"details": "the fake agent was told to fail"}}})
         return
     update(session_id, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking about it"}})
