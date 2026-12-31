@@ -12,6 +12,9 @@ struct UsageGauge: Codable, Sendable {
     var trustedReset: Bool
     var usedUSD: Double?
     var limitUSD: Double?
+    /// The ISO code of the money `usedUSD`/`limitUSD` carry, when it is not USD — a prepaid
+    /// provider balance may report CNY. nil means USD.
+    var currency: String?
     var startsAt: String?
     /// The limiter's verdict on this window from the last response a turn here got: `true` while
     /// it refuses requests, `false` while it answers them, nil when no turn has said
@@ -26,7 +29,8 @@ struct UsageGauge: Codable, Sendable {
 
     init(
         key: String, label: String, fraction: Double, resetsAt: String?, trustedReset: Bool,
-        usedUSD: Double? = nil, limitUSD: Double? = nil, startsAt: String? = nil
+        usedUSD: Double? = nil, limitUSD: Double? = nil, currency: String? = nil,
+        startsAt: String? = nil
     ) {
         self.key = key
         self.label = label
@@ -35,6 +39,7 @@ struct UsageGauge: Codable, Sendable {
         self.trustedReset = trustedReset
         self.usedUSD = usedUSD
         self.limitUSD = limitUSD
+        self.currency = currency
         self.startsAt = startsAt
     }
 }

@@ -631,6 +631,10 @@ func registerRoutes(
         jsonResponse(await OpenRouterUsage.snapshot())
     }
 
+    router.get("usage/deepseek") { _, _ in
+        jsonResponse(await DeepSeekUsage.snapshot())
+    }
+
     router.get("sessions") { request, _ in
         let agentSessions = showsAgentSessions(request)
         if agentSessions { await conversations?.noteInterest() }

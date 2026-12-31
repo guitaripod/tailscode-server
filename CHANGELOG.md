@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.107.0 — 2026-12-31
+
+- **The DeepSeek balance shows without any key in the app either.** Same road as OpenRouter's: the server reads `api.deepseek.com/user/balance` with the key opencode already keeps (or `DEEPSEEK_API_KEY`), answers `GET /usage/deepseek`, and carries the currency the account names its money in. The apps fold it in like any other provider's report, so a copy from the App Store shows the card too, and a computer with no DeepSeek key says nothing.
+
 ## 1.106.0 — 2026-12-31
 
 - **The OpenRouter balance shows in the app without any key in the app.** OpenRouter meters its models by the account's prepaid credits, and the machine that spends them is the one that can read them: the server asks `openrouter.ai/api/v1/credits` with the key opencode already keeps (or `OPENROUTER_API_KEY`), and answers `GET /usage/openrouter` beside the grok and opencode-go routes. The apps fold it in like any other provider's report — a card of the money left, and an empty balance standing as the wall it is — so a copy from the App Store shows it too, and a computer that holds no OpenRouter key says nothing.
