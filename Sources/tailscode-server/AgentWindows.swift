@@ -33,6 +33,15 @@ enum AgentWindowSource: String, Sendable, Codable {
         }
     }
 
+    /// The selectors a program lists, without reading their limits: the set a proof is
+    /// compared against so a model added since the proof makes it stale.
+    func selectors(_ data: Data) -> Set<String>? {
+        guard case .ohMyPiModels = self,
+            let list = try? JSONDecoder().decode(OhMyPiModels.self, from: data)
+        else { return nil }
+        return Set(list.models.map(\.selector))
+    }
+
     private struct OhMyPiModels: Decodable {
         struct Model: Decodable {
             var selector: String

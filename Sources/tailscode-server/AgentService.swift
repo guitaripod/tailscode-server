@@ -187,7 +187,7 @@ actor AgentService {
     func report(refreshBrains: Bool = false) async -> AgentsReport {
         await refreshRegistryIfStale()
         await readFoundVersions()
-        reproveStale()
+        await reproveStale()
         let brains = await localBrains(refresh: refreshBrains)
         return AgentsReport(agents: listedIDs().compactMap { row($0, brains: brains) }, brains: brains)
     }
@@ -218,7 +218,7 @@ actor AgentService {
 
     /// The models every ready agent offers, for `/models`.
     func modelRows() async -> [AgentModelRow] {
-        reproveStale()
+        await reproveStale()
         let brains = await localBrains(refresh: false)
         return ledger.added.compactMap { id -> [AgentModelRow]? in
             guard let probe = ledger.probes[id], probe.state == "ready" else { return nil }
@@ -773,7 +773,7 @@ actor AgentService {
         if session.succeeded { await prove(id) }
     }
 
-    private func reproveStale() {
+    private func reproveStale() async {
         let now = Date()
         for id in ledger.added where !probing.contains(id) {
             guard let probe = ledger.probes[id] else {
@@ -783,10 +783,29 @@ actor AgentService {
             let asksMore = probe.state == "ready"
                 && (probe.forksSessions == nil || probe.modes == nil || probe.modelEfforts == nil
                     || probe.modelWindows == nil)
-            if asksMore || now.timeIntervalSince(probe.checkedAt) > Self.reproveAfter {
+            var stale = asksMore || now.timeIntervalSince(probe.checkedAt) > Self.reproveAfter
+            if !stale { stale = await modelsChanged(id, probe) }
+            if stale {
                 Task { await self.prove(id) }
             }
         }
+    }
+
+    /// Whether the agent's program now lists a different set of models than the proof
+    /// recorded, so a model added since the proof is not left out of the catalog for
+    /// a day. Only agents whose windows come from their own model list can be asked
+    /// this cheaply; the rest keep the age rule.
+    private func modelsChanged(_ id: String, _ probe: AgentLedger.Probe) async -> Bool {
+        guard AgentRecipes.recipe(id)?.windows == .ohMyPiModels, let base = invocation(id) else {
+            return false
+        }
+        let answer = await OpencodeAPI.run(
+            base.executable, base.prefix + AgentWindowSource.ohMyPiModels.arguments,
+            environment: environment(for: id, extra: base.environment))
+        guard let answer, answer.succeeded,
+            let current = AgentWindowSource.ohMyPiModels.selectors(answer.body)
+        else { return false }
+        return current != Set(probe.models.map(\.id))
     }
 
     // MARK: - Brains
