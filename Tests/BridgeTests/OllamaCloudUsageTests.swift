@@ -42,7 +42,7 @@ import Testing
 
     @Test func aRefusedKeyIsReportedWithoutTheBody() {
         let body = Data(#"{"error":{"message":"unauthorized"}}"#.utf8)
-        let failure = OllamaCloudUsage.failure(status: 401, body: body)
+        let failure = OllamaCloudUsage.account.provider.failure(status: 401, body: body)
 
         #expect(failure.code == "key_expired")
         #expect(!failure.description.contains("{\"error\""))
@@ -52,21 +52,21 @@ import Testing
         let home = try authHome(["ollama-cloud": ["type": "api", "key": "oll-key"]])
         defer { try? FileManager.default.removeItem(at: home) }
 
-        #expect(OllamaCloudUsage.key(dataHome: home, environment: [:]) == "oll-key")
+        #expect(OllamaCloudUsage.account.provider.key(dataHome: home, environment: [:]) == "oll-key")
     }
 
     @Test func theServersOwnEnvironmentIsTheFallback() throws {
         let home = try authHome([:])
 
         #expect(
-            OllamaCloudUsage.key(dataHome: home, environment: ["OLLAMA_API_KEY": "oll-env"])
+            OllamaCloudUsage.account.provider.key(dataHome: home, environment: ["OLLAMA_API_KEY": "oll-env"])
                 == "oll-env")
     }
 
     @Test func noOllamaAccountIsNoKey() throws {
         let home = try authHome([:])
 
-        #expect(OllamaCloudUsage.key(dataHome: home, environment: [:]) == nil)
+        #expect(OllamaCloudUsage.account.provider.key(dataHome: home, environment: [:]) == nil)
     }
 
     private func usageJSON(session: Double, weekly: Double, cost: String) -> Data {

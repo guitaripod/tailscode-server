@@ -44,15 +44,7 @@ enum OpenCodeGoUsage {
     }
 
     /// The Go key opencode itself uses, from the same auth file the CLI keeps its logins in.
-    static func goKey() -> String? {
-        let path = dataHome().appendingPathComponent("opencode/auth.json")
-        guard let data = try? Data(contentsOf: path),
-            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let block = json["opencode-go"] as? [String: Any],
-            let key = block["key"] as? String, !key.isEmpty
-        else { return nil }
-        return key
-    }
+    static func goKey() -> String? { OpencodeAuth.key(for: "opencode-go") }
 
     private static func fetchLive(key: String) async throws -> UsageSnapshot {
         let (data, status) = try await send(statusURL, key: key)
@@ -293,14 +285,6 @@ enum OpenCodeGoUsage {
     private static func date(fromEpoch value: Double) -> Date? {
         guard value.isFinite, value > 0 else { return nil }
         return Date(timeIntervalSince1970: value > 10_000_000_000 ? value / 1000 : value)
-    }
-
-    private static func dataHome() -> URL {
-        if let xdg = ProcessInfo.processInfo.environment["XDG_DATA_HOME"], !xdg.isEmpty {
-            return URL(fileURLWithPath: xdg)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".local/share")
     }
 
     private static func unavailable(_ reason: String, code: String? = nil) -> UsageSnapshot {

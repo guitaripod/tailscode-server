@@ -32,6 +32,26 @@ import Testing
         #expect(snapshot.gauges[0].fraction == 1)
     }
 
+    @Test func anEmptyPurseDoesNotHideTheOneWithMoneyInIt() throws {
+        let body = Data(
+            #"""
+            {"is_available":true,"balance_infos":[
+            {"currency":"CNY","total_balance":"0.00","granted_balance":"0.00","topped_up_balance":"0.00"},
+            {"currency":"USD","total_balance":"12.50","granted_balance":"0.00","topped_up_balance":"12.50"},
+            {"currency":"EUR","total_balance":"3.00"}]}
+            """#.utf8)
+        let snapshot = try DeepSeekUsage.parseBalance(body)
+
+        #expect(snapshot.gauges[0].usedUSD == 12.5 && snapshot.gauges[0].currency == "USD")
+        #expect(snapshot.details.map(\.value) == ["$12.50", "$0.00", "€3.00"])
+    }
+
+    @Test func aFailureSaysWhatDeepSeekSaidAndNotItsBody() {
+        let body = Data(#"{"error":{"message":"Insufficient Balance","code":"invalid_request_error"}}"#.utf8)
+
+        #expect(DeepSeekUsage.account.provider.failure(status: 402, body: body).description == "Insufficient Balance")
+    }
+
     @Test func aMissingBalanceIsAFailure() {
         #expect(throws: (any Error).self) {
             try DeepSeekUsage.parseBalance(Data(#"{"is_available":true,"balance_infos":[]}"#.utf8))
@@ -46,7 +66,7 @@ import Testing
 
     @Test func aRefusedKeyIsReportedWithoutTheBody() {
         let body = Data(#"{"error":{"message":"Authentication Fails (no such user)"}}"#.utf8)
-        let failure = DeepSeekUsage.failure(status: 401, body: body)
+        let failure = DeepSeekUsage.account.provider.failure(status: 401, body: body)
 
         #expect(failure.code == "key_expired")
         #expect(!failure.description.contains("{\"error\""))
@@ -56,21 +76,21 @@ import Testing
         let home = try authHome(["deepseek": ["type": "api", "key": "sk-ds-test"]])
         defer { try? FileManager.default.removeItem(at: home) }
 
-        #expect(DeepSeekUsage.key(dataHome: home, environment: [:]) == "sk-ds-test")
+        #expect(DeepSeekUsage.account.provider.key(dataHome: home, environment: [:]) == "sk-ds-test")
     }
 
     @Test func theServersOwnEnvironmentIsTheFallback() throws {
         let home = try authHome([:])
 
         #expect(
-            DeepSeekUsage.key(dataHome: home, environment: ["DEEPSEEK_API_KEY": "sk-ds-env"])
+            DeepSeekUsage.account.provider.key(dataHome: home, environment: ["DEEPSEEK_API_KEY": "sk-ds-env"])
                 == "sk-ds-env")
     }
 
     @Test func noDeepSeekAccountIsNoKey() throws {
         let home = try authHome([:])
 
-        #expect(DeepSeekUsage.key(dataHome: home, environment: [:]) == nil)
+        #expect(DeepSeekUsage.account.provider.key(dataHome: home, environment: [:]) == nil)
     }
 
     private func balanceJSON(

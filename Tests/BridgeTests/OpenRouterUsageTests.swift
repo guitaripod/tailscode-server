@@ -55,7 +55,7 @@ import Testing
             #"""
             {"error":{"message":"No auth credentials found","code":401}}
             """#.utf8)
-        let failure = OpenRouterUsage.failure(status: 401, body: body)
+        let failure = OpenRouterUsage.account.provider.failure(status: 401, body: body)
 
         #expect(failure.code == "key_expired")
         #expect(!failure.description.contains("sk-"))
@@ -66,21 +66,21 @@ import Testing
         let home = try authHome(["openrouter": ["type": "api", "key": "sk-or-test"]])
         defer { try? FileManager.default.removeItem(at: home) }
 
-        #expect(OpenRouterUsage.key(dataHome: home, environment: [:]) == "sk-or-test")
+        #expect(OpenRouterUsage.account.provider.key(dataHome: home, environment: [:]) == "sk-or-test")
     }
 
     @Test func theServersOwnEnvironmentIsTheFallback() throws {
         let home = try authHome([:])
 
         #expect(
-            OpenRouterUsage.key(dataHome: home, environment: ["OPENROUTER_API_KEY": "sk-or-env"])
+            OpenRouterUsage.account.provider.key(dataHome: home, environment: ["OPENROUTER_API_KEY": "sk-or-env"])
                 == "sk-or-env")
     }
 
     @Test func noOpenRouterAccountIsNoKey() throws {
         let home = try authHome([:])
 
-        #expect(OpenRouterUsage.key(dataHome: home, environment: [:]) == nil)
+        #expect(OpenRouterUsage.account.provider.key(dataHome: home, environment: [:]) == nil)
     }
 
     private func creditsJSON(credits: Double, usage: Double) -> Data {

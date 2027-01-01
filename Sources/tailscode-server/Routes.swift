@@ -628,15 +628,15 @@ func registerRoutes(
     }
 
     router.get("usage/openrouter") { _, _ in
-        jsonResponse(await OpenRouterUsage.snapshot())
+        jsonResponse(await OpenRouterUsage.account.snapshot())
     }
 
     router.get("usage/deepseek") { _, _ in
-        jsonResponse(await DeepSeekUsage.snapshot())
+        jsonResponse(await DeepSeekUsage.account.snapshot())
     }
 
     router.get("usage/ollama-cloud") { _, _ in
-        jsonResponse(await OllamaCloudUsage.snapshot())
+        jsonResponse(await OllamaCloudUsage.account.snapshot())
     }
 
     router.get("sessions") { request, _ in
