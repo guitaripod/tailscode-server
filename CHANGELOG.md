@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.109.0 — 2027-01-01
+
+- **Your phone finds this computer by itself.** When the install finishes, or when you run `tailscode-server pair`, the server introduces this computer to the iPhones and iPads on your own Tailscale account. Open Tailscode there and it is on the screen, with Connect under it: no code to scan and no link to send. The next Tailscode for iPhone and iPad listens for it while its setup is open; until then, and on any other device, the code works as before.
+- Only your own devices are called, never a shared one or somebody else's. The line that is sent holds this computer's name and address and no password, and a server that wants a password calls nobody. It stops after an hour.
+- **The install offers to bring Tailscale.** If it is missing, the installer asks, and on a yes runs Tailscale's own installer on Linux and signs in with a code your phone can scan, or opens the download page on a Mac. It asks first, and a no changes nothing. `BRIDGE_ASK=0` never asks.
+
 ## 1.108.2 — 2027-01-01
 
 - **Opening the list of agents is quick again with Oh My Pi installed.** Looking for models Oh My Pi gained since it was last checked took one to two seconds, and every request for the agents waited for it. The server answers at once now and looks in the background, once a minute at most. A list that can never match exactly is tried once and not again on every request.
