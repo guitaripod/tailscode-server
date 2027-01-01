@@ -193,6 +193,9 @@ actor AcpConnection {
     }
 
     let launch: Launch
+    /// When this connection was made, a moment before its process: nothing the agent is running
+    /// started earlier.
+    nonisolated let bornAt = Date()
     private(set) var pid: Int32 = 0
     private(set) var isRunning = false
     private(set) var lastActivityAt = Date()
@@ -616,6 +619,18 @@ actor AcpConnection {
         process.terminate()
         guard await !exited(within: Self.closeGrace) else { return }
         if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+    }
+
+    /// Ends the process and everything it started, deepest first. The children go before their
+    /// parent: once it is gone they belong to nobody that could be asked for them, and a number
+    /// kept until later may be somebody else's process by then.
+    func uproot() async {
+        if process.isRunning {
+            for child in ProcessProbe.descendants(of: process.processIdentifier).reversed() where child > 1 {
+                kill(child, SIGKILL)
+            }
+        }
+        await terminate()
     }
 
     private func exited(within grace: Duration) async -> Bool {

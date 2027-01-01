@@ -63,6 +63,19 @@ what happened). A plist that names a `ProcessType` already keeps the one it has,
 service under a label of your own. `BRIDGE_SERVICE_SETTINGS=0` leaves the plist alone. The server
 still runs its agents at `nice` 10, so what you do on the Mac yourself comes first.
 
+## Work that is over reads as over
+
+A hosted agent (Oh My Pi, opencode) keeps its background jobs in its own process and writes down
+when one ends. A job that dies with the agent gets no such line, so the server does not go by the
+record alone: a job counts as running only while the process that started it is the one the chat has
+now. Such a chat used to look busy for good, and it held back the server's own updates too, which
+wait for a quiet machine.
+
+Stop background work ends a hosted agent's jobs by ending its process and everything that process
+started, because the agent has no word for ending one job from outside. The next message starts the
+agent again on the same conversation, and it is told that the work was stopped. Whatever the chat
+was said to carry is gone after the press, also when nothing was running behind it.
+
 ## One chat instead of all of them
 
 A machine out of memory does not stop. It moves pages to disk and back, everything slower each

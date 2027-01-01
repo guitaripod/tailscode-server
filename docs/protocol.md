@@ -48,7 +48,7 @@ identity when the gate is on — see Security.
 | PATCH | `/sessions/:id/queue/:qid` | `{text?, model?, effort?}` | the snapshot; `409 {"error": "already_started"}` when the item started or is gone |
 | DELETE | `/sessions/:id/queue/:qid` | — | the snapshot (also when the id is already gone, so a retry is safe); `409 {"error": "already_started"}` when it has started |
 | POST | `/sessions/:id/queue/resume` | — | the snapshot; clears `paused` and starts the head when the session is idle |
-| POST | `/sessions/:id/background/stop` | — | `{ended}` — ends the background shells the conversation's process is carrying; `409 {error}` names why it would not |
+| POST | `/sessions/:id/background/stop` | — | `{ended}` — ends the background work the conversation's process is carrying, a hosted agent's jobs too; `409 {error}` names why it would not |
 | POST | `/sessions/:id/clear` | — | `{"ok": true}`; drops history and the resumable Claude session id. `409` while a turn is running or queued — fork instead |
 | POST | `/sessions/:id/fork` | — | new `Session` (404 if unknown) seeded with the source's history; its first turn runs `--fork-session` so it diverges instead of mutating the parent |
 | GET | `/sessions/:id/events` | — | `text/event-stream` of per-session bridge events (below) |

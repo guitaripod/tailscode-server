@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -119,6 +120,15 @@ def answer_prompt(request_id, session_id, text):
         return
     if "NO TITLE" in text:
         say(session_id, "plain answer")
+        end(request_id)
+        return
+    if "HOLD A SHELL" in text:
+        subprocess.Popen(["/bin/sh", "-c", "sleep 900; echo " + text.split()[-1]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        say(session_id, "Holding it.")
+        end(request_id)
+        return
+    if "WHAT WERE YOU TOLD" in text:
+        say(session_id, text)
         end(request_id)
         return
     if "START BACKGROUND" in text:

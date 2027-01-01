@@ -12,12 +12,31 @@ struct AgentBackgroundJob: Equatable, Sendable {
     /// When the job ended, by the notice that delivered its result or the snapshot that cancelled
     /// it. Nil while it is still running.
     var finishedAt: Date?
-    /// How it ended: `completed`, `failed` or `cancelled`.
+    /// How it ended: `completed`, `failed`, `cancelled` or ``lost``.
     var outcome: String?
 
     var isLive: Bool { finishedAt == nil }
-}
 
+    /// The ending of a job whose agent went away before the job could report one.
+    static let lost = "lost"
+
+    /// Whether the job ended with something for the agent to read: one somebody cancelled and one
+    /// that went with its agent leave no result behind.
+    var hasResult: Bool { !isLive && outcome != "cancelled" && outcome != Self.lost }
+
+    /// The job as it stands for an agent process born at `birth`, or for none at all. A job lives
+    /// in the process that started it, so one from before that process is over, whatever the
+    /// agent's record still says of it: nothing writes down the end of a job that was killed with
+    /// its agent, and a chat read by the record alone looked busy for good.
+    func standing(in birth: Date?) -> AgentBackgroundJob {
+        guard isLive else { return self }
+        if let birth, (startedAt ?? birth) >= birth { return self }
+        var over = self
+        over.finishedAt = birth ?? startedAt ?? .distantPast
+        over.outcome = Self.lost
+        return over
+    }
+}
 
 /// The words the bridge puts in the conversation when it picks up background work a closed turn
 /// left running. One wording for every agent, so the person reads the same thing whichever harness
@@ -45,6 +64,18 @@ enum AgentBackgroundWords {
             : "Background jobs \(names) finished. Picking them back up."
     }
 
+    /// What the agent is told ahead of the person's next message once they have stopped the jobs it
+    /// left running, so it neither waits for a result nor starts them over by itself.
+    static func stoppedBrief(for jobs: [AgentBackgroundJob]) -> String {
+        let names = jobs.map { job in job.label.map { "\(job.id) (\($0))" } ?? job.id }.joined(separator: ", ")
+        let noun = jobs.count == 1 ? "background job" : "background jobs"
+        let ending = jobs.count == 1 ? "It did not finish" : "They did not finish"
+        return """
+            [\(ServerIdentity.program)] The person stopped the \(noun) you had left running: \(names). \
+            \(ending), and no result will arrive. Do not start the work again unless they ask for it.
+            """
+    }
+
     /// The bridge's own line in the conversation when it picks the work back up, so the person
     /// reads that the job ended even if the agent's next answer is short.
     static func wakeNotice(for jobs: [AgentBackgroundJob]) -> String {
@@ -58,8 +89,9 @@ enum AgentBackgroundWords {
 /// The background work an Oh My Pi conversation carries between turns, read off the rows the agent
 /// writes itself. This is the one record the agent keeps whether or not anybody is watching, and
 /// it is complete for everything this needs: the call that launched each job, the banner that
-/// named it, the result notice Oh My Pi delivers without starting a turn in an ACP session, and
-/// the snapshot that reports a cancellation. Nothing here asks the model to say anything.
+/// named it, the result notice Oh My Pi delivers without starting a turn in an ACP session, the
+/// snapshot that reports a cancellation, and the line it writes as it exits, which every job it was
+/// running goes with. Nothing here asks the model to say anything.
 enum OmpBackground {
     /// How much of a launch banner is kept for a label.
     static let labelLimit = 120
@@ -73,6 +105,7 @@ enum OmpBackground {
         var jobs: [String: AgentBackgroundJob] = [:]
         var order: [String] = []
         var calls: [String: (label: String?, startedAt: Date?)] = [:]
+        var launchers: [String: String] = [:]
 
         func remember(_ id: String, label: String?, at: Date?) {
             if jobs[id] == nil {
@@ -83,8 +116,24 @@ enum OmpBackground {
             if jobs[id]?.startedAt == nil, let at { jobs[id]?.startedAt = at }
         }
 
+        /// A launch is a job of its own. Oh My Pi counts its jobs from one again in every process,
+        /// so a name that was used before the last exit says nothing of the job that carries it
+        /// now. The same call written down twice is still the one job.
+        func launch(_ id: String, by call: String, label: String?, at: Date?) {
+            if launchers[id] != call {
+                jobs[id] = nil
+                order.removeAll { $0 == id }
+            }
+            launchers[id] = call
+            remember(id, label: label, at: at)
+        }
+
         func finish(_ id: String, outcome: String, at: Date?) {
-            guard jobs[id] != nil else { return }
+            guard let job = jobs[id] else { return }
+            if job.outcome == AgentBackgroundJob.lost {
+                jobs[id]?.finishedAt = nil
+                jobs[id]?.outcome = nil
+            }
             if jobs[id]?.finishedAt == nil { jobs[id]?.finishedAt = at ?? Date() }
             if jobs[id]?.outcome == nil { jobs[id]?.outcome = outcome }
         }
@@ -117,6 +166,12 @@ enum OmpBackground {
             else { continue }
             let stamp = date(row["timestamp"])
             let type = row["type"] as? String
+            if type == "custom", row["customType"] as? String == "session_exit" {
+                for id in order where jobs[id]?.isLive == true {
+                    finish(id, outcome: AgentBackgroundJob.lost, at: stamp)
+                }
+                continue
+            }
             if type == "custom", row["customType"] as? String == "tool_execution_start" {
                 guard let data = row["data"] as? [String: Any],
                     let callID = data["toolCallId"] as? String
@@ -147,13 +202,13 @@ enum OmpBackground {
                     let content = message["content"] as? [[String: Any]] ?? []
                     let text = content.compactMap { $0["text"] as? String }.joined(separator: "\n")
                     let details = message["details"] as? [String: Any] ?? [:]
-                    let launch = launchedJob(in: text)
                     let async = details["async"] as? [String: Any]
-                    let asyncID = async?["jobId"] as? String
-                    if let jobID = launch ?? asyncID {
+                    if let jobID = launchedJob(
+                        in: text, async: async, tool: message["toolName"] as? String)
+                    {
                         let origin = calls[callID]
-                        remember(
-                            jobID, label: origin?.label ?? clean(text),
+                        launch(
+                            jobID, by: callID, label: origin?.label ?? clean(text),
                             at: origin?.startedAt ?? stamp)
                         if let state = async?["state"] as? String, state != "running" {
                             finish(jobID, outcome: state, at: stamp)
@@ -185,13 +240,24 @@ enum OmpBackground {
         return order.compactMap { jobs[$0] }
     }
 
+    /// The job a tool result launched. Oh My Pi names it in the result's own details; only `eval`,
+    /// which starts jobs from inside a script, leaves nothing but the banner. Any other result with
+    /// a banner in it is a search or a file that quotes one, and no job at all.
+    private static func launchedJob(in text: String, async: [String: Any]?, tool: String?) -> String? {
+        if let named = async?["jobId"] as? String, !named.isEmpty { return named }
+        guard async != nil || tool == "eval", let banner = bannerJob(in: text),
+            banner.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" })
+        else { return nil }
+        return banner
+    }
+
     /// The job a launch banner names: `Backgrounded as job bg_2 (killed once …)`.
-    private static func launchedJob(in text: String) -> String? {
+    private static func bannerJob(in text: String) -> String? {
         let marker = "Backgrounded as job "
         guard let range = text.range(of: marker) else { return nil }
         let rest = text[range.upperBound...]
         let token = rest.prefix { !$0.isWhitespace && $0 != "(" && $0 != ")" }
-        let id = token.trimmingCharacters(in: .punctuationCharacters)
+        let id = token.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:`'\""))
         return id.isEmpty ? nil : String(id)
     }
 

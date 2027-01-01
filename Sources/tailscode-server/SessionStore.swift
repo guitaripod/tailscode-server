@@ -1765,10 +1765,22 @@ actor SessionStore {
         setBackgroundWork(id, work)
     }
 
-    /// The background jobs an Oh My Pi conversation's own transcript holds, read again only when
-    /// the file has changed. Nil for any other agent, and for a conversation whose transcript has
-    /// not been written yet.
+    /// An Oh My Pi conversation's background jobs as they stand with the process it has now.
     private func ompJobs(for id: String) -> [AgentBackgroundJob] {
+        standing(ompRecord(for: id), for: id)
+    }
+
+    /// Jobs read from an agent's own record, held against the process the conversation has: one
+    /// from before it is over, and a conversation with no process has none running.
+    private func standing(_ jobs: [AgentBackgroundJob], for id: String) -> [AgentBackgroundJob] {
+        let birth = agentConnections[id]?.bornAt
+        return jobs.map { $0.standing(in: birth) }
+    }
+
+    /// The background jobs an Oh My Pi conversation's own transcript holds, read again only when
+    /// the file has changed. Empty for any other agent, and for a conversation whose transcript has
+    /// not been written yet.
+    private func ompRecord(for id: String) -> [AgentBackgroundJob] {
         guard let session = sessions.peek(id), session.agent == AgentRecipes.ohMyPi,
             let sid = session.agentSessionID, !sid.isEmpty
         else { return [] }
@@ -1817,7 +1829,7 @@ actor SessionStore {
         guard isFreeForFollowUp(id) else { return }
         let remaining = awaited.subtracting(finished.map(\.id))
         awaitedAgentJobs[id] = remaining.isEmpty ? nil : remaining
-        let reportable = finished.filter { ($0.outcome ?? "completed") != "cancelled" }
+        let reportable = finished.filter(\.hasResult)
         guard !reportable.isEmpty else { return }
         wakeForAgentBackground(id, jobs: reportable)
     }
@@ -1829,7 +1841,7 @@ actor SessionStore {
             let sid = session.agentSessionID, !sid.isEmpty,
             let watch = await agentService?.backgroundWatch(for: AgentRecipes.opencode)
         else { return nil }
-        return await watch.backgroundJobs(in: sid)
+        return await watch.backgroundJobs(in: sid).map { standing($0, for: id) }
     }
 
     private func noteOpencodeBackgroundAfterTurn(_ id: String) async {
@@ -1857,7 +1869,7 @@ actor SessionStore {
         let awaited = Set(
             jobs.filter { job in
                 guard let finished = job.finishedAt else { return true }
-                return finished > cutoff
+                return job.hasResult && finished > cutoff
             }.map(\.id))
         awaitedAgentJobs[id] = awaited.isEmpty ? nil : awaited
     }
@@ -2110,7 +2122,9 @@ actor SessionStore {
         guard openTurns[id] == nil else {
             return (0, "A turn is running — stop the turn instead.")
         }
+        if sessions.peek(id)?.agent != nil { return await stopAgentBackground(id) }
         guard let process = processes[id], await process.isRunning else {
+            if let phantom = letGoOfPhantomWork(id) { return (phantom, nil) }
             return (0, "Nothing is running for this chat on the bridge.")
         }
         guard await process.backgroundWork != nil else {
@@ -2123,6 +2137,58 @@ actor SessionStore {
         }
         note(id, Self.stopNotice(stopped))
         return (stopped.count, nil)
+    }
+
+    /// Ends the jobs a hosted agent left running between turns. Such an agent has no word for
+    /// ending one from outside, and its jobs live in its own process, so the process goes and
+    /// everything it started with it; the next message starts a fresh one on the same
+    /// conversation, and its model is told that the work was stopped rather than lost. An agent
+    /// whose record cannot be read is taken at what the chat last said it carries.
+    private func stopAgentBackground(_ id: String) async -> (ended: Int, refusal: String?) {
+        let jobs = await agentJobs(for: id)?.filter(\.isLive) ?? carriedJobs(id)
+        guard openTurns[id] == nil, !inFlight.contains(id) else {
+            return (0, "A turn is running — stop the turn instead.")
+        }
+        guard !jobs.isEmpty, let connection = agentConnections[id] else {
+            if let phantom = letGoOfPhantomWork(id) { return (phantom, nil) }
+            return (0, "Nothing is running in the background.")
+        }
+        let now = Date()
+        let stopped = jobs.map { job in
+            ClaudeProcess.StoppedTask(
+                taskID: job.id, description: job.label, kind: nil,
+                ranFor: job.startedAt.map { now.timeIntervalSince($0) } ?? 0)
+        }
+        _ = letGoOfAgent(id)
+        await connection.uproot()
+        reliefBriefs[id] = AgentBackgroundWords.stoppedBrief(for: jobs)
+        note(id, Self.stopNotice(stopped))
+        return (stopped.count, nil)
+    }
+
+    /// A hosted agent's background jobs as they stand now, whichever record the agent keeps. Nil
+    /// when that record could not be read, which is not the same as no jobs.
+    private func agentJobs(for id: String) async -> [AgentBackgroundJob]? {
+        switch sessions.peek(id)?.agent {
+        case AgentRecipes.ohMyPi: return ompJobs(for: id)
+        case AgentRecipes.opencode: return await opencodeJobs(for: id)
+        default: return []
+        }
+    }
+
+    /// What a conversation was last said to carry, as the one job there are words for.
+    private func carriedJobs(_ id: String) -> [AgentBackgroundJob] {
+        carriedWork[id].map { [AgentBackgroundJob(id: "left running", label: $0.task, startedAt: $0.since)] } ?? []
+    }
+
+    /// Takes work off a conversation that nothing is running any more, answering how much it said
+    /// it carried. Whatever left it there, a stop that was pressed never leaves the chat looking
+    /// busy.
+    private func letGoOfPhantomWork(_ id: String) -> Int? {
+        awaitedAgentJobs[id] = nil
+        guard let carried = carriedWork[id] else { return nil }
+        setBackgroundWork(id, nil)
+        return carried.tasks
     }
 
     /// A line of the bridge's own in the conversation, in the voice the wedged-turn notice
@@ -4020,6 +4086,13 @@ actor SessionStore {
     }
 
     private func dropAgentConnection(_ id: String) {
+        guard let connection = letGoOfAgent(id) else { return }
+        Task { await connection.close() }
+    }
+
+    /// Clears everything held for a conversation's agent process and hands the process over to be
+    /// ended, so nothing it says from here on is heard.
+    private func letGoOfAgent(_ id: String) -> AcpConnection? {
         agentSessionFacts[id] = nil
         agentTranslators[id] = nil
         agentChoices[id] = nil
@@ -4028,8 +4101,7 @@ actor SessionStore {
         opencodeLastPoll[id] = nil
         setBackgroundWork(id, nil)
         dropAgentPermissions(id)
-        guard let connection = agentConnections.removeValue(forKey: id) else { return }
-        Task { await connection.close() }
+        return agentConnections.removeValue(forKey: id)
     }
 
     /// Ends agent processes nobody is waiting on: one that exited, one idle past its keep, and,
