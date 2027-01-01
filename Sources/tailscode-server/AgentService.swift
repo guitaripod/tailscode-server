@@ -126,6 +126,9 @@ actor AgentService {
     private var registryFetchedAt: Date?
     private var brainCache: (at: Date, brains: [LocalBrain])?
     private var probing: Set<String> = []
+    /// When each agent's program was last asked for its models, and the list that last led to a proof.
+    private var modelsLookedAt: [String: Date] = [:]
+    private var modelsProved: [String: Set<String>] = [:]
     private var installing: Set<String> = []
     private var installs: [String: Task<Void, Error>] = [:]
     private var signIns: [String: AgentSignIn] = [:]
@@ -142,6 +145,7 @@ actor AgentService {
 
     static let registryURL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"
     static let reproveAfter: TimeInterval = 24 * 3_600
+    static let lookForModelsAfter: TimeInterval = 60
 
     init(
         home: String, stateDirectory: URL,
@@ -187,7 +191,7 @@ actor AgentService {
     func report(refreshBrains: Bool = false) async -> AgentsReport {
         await refreshRegistryIfStale()
         await readFoundVersions()
-        await reproveStale()
+        reproveStale()
         let brains = await localBrains(refresh: refreshBrains)
         return AgentsReport(agents: listedIDs().compactMap { row($0, brains: brains) }, brains: brains)
     }
@@ -218,7 +222,7 @@ actor AgentService {
 
     /// The models every ready agent offers, for `/models`.
     func modelRows() async -> [AgentModelRow] {
-        await reproveStale()
+        reproveStale()
         let brains = await localBrains(refresh: false)
         return ledger.added.compactMap { id -> [AgentModelRow]? in
             guard let probe = ledger.probes[id], probe.state == "ready" else { return nil }
@@ -773,7 +777,7 @@ actor AgentService {
         if session.succeeded { await prove(id) }
     }
 
-    private func reproveStale() async {
+    private func reproveStale() {
         let now = Date()
         for id in ledger.added where !probing.contains(id) {
             guard let probe = ledger.probes[id] else {
@@ -783,29 +787,37 @@ actor AgentService {
             let asksMore = probe.state == "ready"
                 && (probe.forksSessions == nil || probe.modes == nil || probe.modelEfforts == nil
                     || probe.modelWindows == nil)
-            var stale = asksMore || now.timeIntervalSince(probe.checkedAt) > Self.reproveAfter
-            if !stale { stale = await modelsChanged(id, probe) }
-            if stale {
+            if asksMore || now.timeIntervalSince(probe.checkedAt) > Self.reproveAfter {
                 Task { await self.prove(id) }
+            } else if probe.state == "ready" {
+                lookForNewModels(id, now: now)
             }
         }
     }
 
-    /// Whether the agent's program now lists a different set of models than the proof
-    /// recorded, so a model added since the proof is not left out of the catalog for
-    /// a day. Only agents whose windows come from their own model list can be asked
-    /// this cheaply; the rest keep the age rule.
-    private func modelsChanged(_ id: String, _ probe: AgentLedger.Probe) async -> Bool {
-        guard AgentRecipes.recipe(id)?.windows == .ohMyPiModels, let base = invocation(id) else {
-            return false
+    /// Proves an agent again when its program lists other models than it did, so a model added since
+    /// the proof is not left out of the catalog for a day. Nobody waits for it: starting the program
+    /// takes a second or two, and the proof announces itself. The program's list and the one a
+    /// session offers are not always the same to the last model, so a list is the reason for one
+    /// proof only. Only agents whose windows come from their own model list can be asked this
+    /// cheaply; the rest keep the age rule.
+    private func lookForNewModels(_ id: String, now: Date) {
+        guard AgentRecipes.recipe(id)?.windows == .ohMyPiModels, let base = invocation(id),
+            now.timeIntervalSince(modelsLookedAt[id] ?? .distantPast) > Self.lookForModelsAfter
+        else { return }
+        modelsLookedAt[id] = now
+        Task {
+            let answer = await OpencodeAPI.run(
+                base.executable, base.prefix + AgentWindowSource.ohMyPiModels.arguments,
+                environment: environment(for: id, extra: base.environment))
+            guard let answer, answer.succeeded,
+                let listed = AgentWindowSource.ohMyPiModels.selectors(answer.body),
+                let probe = ledger.probes[id], listed != Set(probe.models.map(\.id)),
+                listed != modelsProved[id]
+            else { return }
+            modelsProved[id] = listed
+            await prove(id)
         }
-        let answer = await OpencodeAPI.run(
-            base.executable, base.prefix + AgentWindowSource.ohMyPiModels.arguments,
-            environment: environment(for: id, extra: base.environment))
-        guard let answer, answer.succeeded,
-            let current = AgentWindowSource.ohMyPiModels.selectors(answer.body)
-        else { return false }
-        return current != Set(probe.models.map(\.id))
     }
 
     // MARK: - Brains
