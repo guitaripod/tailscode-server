@@ -106,16 +106,21 @@ struct TailnetNeighbour: Sendable, Equatable {
     var dnsName: String?
     var addresses: [String]
 
-    /// The computers signed in to the same Tailscale account as this one, that are up and could run
-    /// this server. A tagged machine belongs to nobody and a shared one to somebody else, so
-    /// neither is among them, and a tagged machine has none.
-    static func own(statusJSON data: Data) -> [TailnetNeighbour] {
+    /// The systems this server runs on, as Tailscale names them.
+    static let computers: Set<String> = ["linux", "macos"]
+    /// The systems Tailscode's phone app runs on. Tailscale calls an iPad's iOS too.
+    static let phones: Set<String> = ["ios"]
+
+    /// The devices signed in to the same Tailscale account as this one that are up and run one of `systems`: the
+    /// computers that could run this server, unless asked for others. A tagged machine belongs to nobody and a shared
+    /// one to somebody else, so neither is among them, and a tagged machine has none.
+    static func own(statusJSON data: Data, running systems: Set<String> = computers) -> [TailnetNeighbour] {
         guard let status = try? JSONDecoder().decode(Status.self, from: data), let me = status.me,
             let owner = me.UserID, (me.Tags ?? []).isEmpty
         else { return [] }
         return (status.Peer ?? [:]).values.compactMap { node in
             guard node.UserID == owner, node.Online == true, (node.Tags ?? []).isEmpty,
-                ["linux", "macos"].contains(node.OS?.lowercased() ?? ""),
+                systems.contains(node.OS?.lowercased() ?? ""),
                 let addresses = node.TailscaleIPs, !addresses.isEmpty
             else { return nil }
             let dns = node.DNSName.map { $0.hasSuffix(".") ? String($0.dropLast()) : $0 }

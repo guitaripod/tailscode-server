@@ -61,8 +61,9 @@ if BridgeVersion.isVersionRequest(CommandLine.arguments) {
 }
 
 if PairingCommand.isRequest(CommandLine.arguments) {
-    let outcome = PairingCommand.run(
-        arguments: Array(CommandLine.arguments.dropFirst(2)), context: .live)
+    let options = Array(CommandLine.arguments.dropFirst(2))
+    let calls = PairingCommand.isForAPerson(options) ? await PairingCommand.callPhones(.live) : false
+    let outcome = PairingCommand.run(arguments: options, context: .live, callsPhones: calls)
     FileHandle.standardOutput.write(Data(outcome.stdout.utf8))
     FileHandle.standardError.write(Data(outcome.stderr.utf8))
     exit(outcome.status)
@@ -462,6 +463,7 @@ let pictures = PictureSetup(
     tailscale: tailscaleCLI, finished: { await store.devicePusher.pushPicturesReady($0) })
 await pictures.resume()
 registerSetupRoutes(router, pictures: pictures)
+registerPhoneCallRoutes(router, calls: PhoneCalls.live(cli: tailscaleCLI))
 registerUploadRoutes(router, uploads: uploadShelf)
 startUploadSweep(uploadShelf, store: store)
 registerRenderRoutes(router, waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800)

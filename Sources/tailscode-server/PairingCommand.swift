@@ -1,6 +1,10 @@
 import Foundation
 import PairingKit
 
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
+
 /// `tailscode-server pair`: the link and code the Tailscode apps scan to find this bridge.
 enum PairingCommand {
     struct Outcome: Equatable {
@@ -68,16 +72,53 @@ enum PairingCommand {
         )
     }
 
-    static func run(arguments: [String], context: PairingContext) -> Outcome {
+    private static func hostChoice(_ settings: Settings, context: PairingContext) -> PairingHostChoice? {
+        let cli = context.anyTailscale(override: settings.tailscaleOverride)
+        return PairingHostChoice.resolve(
+            tailscaleFound: cli != nil, reading: context.reading(cli: cli),
+            hostname: context.hostname, port: settings.port, agent: .claude)
+    }
+
+    /// The link for a phone this computer's tailnet vouches for, or nil where there is no such phone: the computer is
+    /// on no tailnet, or its server lets nobody in without the password.
+    static func linkWithoutPassword(_ context: PairingContext) -> PairingLink? {
+        let settings = settings(context)
+        guard let choice = hostChoice(settings, context: context), choice.onTailnet, settings.policy != .off,
+            TailnetGate.probe(
+                policy: settings.policy, cli: context.serviceTailscale(override: settings.tailscaleOverride))
+        else { return nil }
+        return PairingLink(
+            host: choice.host, port: settings.port, agent: .claude,
+            name: PairingHostChoice.displayName(context.hostname))
+    }
+
+    /// Whether the code is being shown to a person, which is when their phones are worth calling: a script that wants
+    /// the link alone is not setting a phone up.
+    static func isForAPerson(_ arguments: [String]) -> Bool {
+        PairingOptions.parse(arguments).map { !$0.linkOnly && !$0.json } ?? false
+    }
+
+    /// Asks the running server to introduce this computer to the person's phones (``PhoneCalls``), and says whether it
+    /// does. A server that is not up, or older than this, leaves the code as the one way in.
+    static func callPhones(_ context: PairingContext) async -> Bool {
+        let settings = settings(context)
+        guard let url = URL(string: "http://127.0.0.1:\(settings.port)/pairing/call") else { return false }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.httpMethod = "POST"
+        let credential = Data("claude:\(settings.password)".utf8).base64EncodedString()
+        request.setValue("Basic \(credential)", forHTTPHeaderField: "Authorization")
+        let answer = try? await URLSession.shared.data(for: request)
+        return (answer?.1 as? HTTPURLResponse)?.statusCode == 202
+    }
+
+    /// - Parameter callsPhones: whether the server is introducing this computer to the person's phones, which is then
+    ///   the first thing said.
+    static func run(arguments: [String], context: PairingContext, callsPhones: Bool = false) -> Outcome {
         guard let options = PairingOptions.parse(arguments) else {
             return Outcome(status: 2, stderr: "\(program) pair: \(PairingOptions.usage)\n")
         }
         let settings = settings(context)
-        let cli = context.anyTailscale(override: settings.tailscaleOverride)
-        let choice = PairingHostChoice.resolve(
-            tailscaleFound: cli != nil, reading: context.reading(cli: cli),
-            hostname: context.hostname, port: settings.port, agent: .claude)
-        guard let choice else {
+        guard let choice = hostChoice(settings, context: context) else {
             return Outcome(
                 status: 1,
                 stderr:
@@ -105,7 +146,7 @@ enum PairingCommand {
         let showQR = (options.anyHost || choice.onTailnet) && code != nil
         let plan = PairingPlan(
             link: link, choice: choice, keyIncluded: link.key != nil, keyNote: decision.note,
-            again: context.invocation(program: program), qr: code)
+            again: context.invocation(program: program), qr: code, callsPhones: callsPhones)
         if options.json {
             return Outcome(status: 0, stdout: plan.json(showQR: showQR) + "\n")
         }

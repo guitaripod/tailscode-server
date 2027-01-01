@@ -44,8 +44,10 @@ Or `brew install guitaripod/tap/tailscode-server`.
 
 ## Install, pair, update
 
-The installer checks the download's SHA-256, makes a password, registers a service that survives a reboot,
-and ends with a QR code to scan with your phone. To see the code again:
+The installer checks the download's SHA-256, makes a password and registers a service that survives a reboot.
+If Tailscale is missing it offers to install it, or to open its download page on a Mac. Then open Tailscode on
+your phone: the computer shows up there by itself, and there is a QR code to scan if it does not. To do that
+part again:
 
 ```sh
 tailscode-server pair

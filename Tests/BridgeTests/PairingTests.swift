@@ -418,3 +418,40 @@ private func parsedLink(_ outcome: PairingCommand.Outcome) throws -> PairingLink
         #expect(BridgeVersion.unknownCommand(["tailscode-server", "frobnicate"]) == "frobnicate")
     }
 }
+
+@Suite struct PairingCallCommandTests {
+    @Test func aComputerThatCallsPhonesSaysSoBeforeItsCode() {
+        let machine = Machine()
+        machine.tailscale(status())
+        let calling = PairingCommand.run(
+            arguments: ["--color", "never"], context: machine.context(), callsPhones: true)
+        #expect(calling.stdout.hasPrefix("Open Tailscode on your phone: this computer shows up there by itself."))
+        #expect(calling.stdout.contains("tailscode://connect"))
+        #expect(machine.pair(["--color", "never"]).stdout.hasPrefix("Scan this with Tailscode on your phone"))
+    }
+
+    @Test func aPhoneIsCalledWithTheLinkAndNoPassword() {
+        let machine = Machine()
+        machine.tailscale(status())
+        machine.config("export BRIDGE_PASSWORD=\"secret\"\nexport BRIDGE_PORT=5001")
+        let link = PairingCommand.linkWithoutPassword(machine.context())
+        #expect(link?.host == "box.tail1234.ts.net")
+        #expect(link?.port == 5001)
+        #expect(link?.key == nil)
+    }
+
+    @Test func noPhoneIsCalledWhereOnlyAPasswordLetsItIn() {
+        let machine = Machine()
+        machine.tailscale(status())
+        #expect(PairingCommand.linkWithoutPassword(machine.context(["BRIDGE_TAILNET_AUTH": "off"])) == nil)
+        machine.tailscale(status(state: "NeedsLogin"))
+        #expect(PairingCommand.linkWithoutPassword(machine.context()) == nil)
+        #expect(PairingCommand.linkWithoutPassword(machine.context(found: false)) == nil)
+    }
+
+    @Test func onlyACodeShownToAPersonCallsTheirPhones() {
+        #expect(PairingCommand.isForAPerson([]))
+        #expect(PairingCommand.isForAPerson(["--color", "always"]))
+        for quiet in [["--json"], ["--link-only"], ["--nonsense"]] { #expect(!PairingCommand.isForAPerson(quiet)) }
+    }
+}

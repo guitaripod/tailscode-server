@@ -114,15 +114,20 @@ struct PairingPlan: Sendable {
     var keyNote: String
     var again: String
     var qr: QRCode?
+    /// The server is introducing this computer to the person's phones, so the code is the other way in.
+    var callsPhones = false
 
     static let header = "Scan this with Tailscode on your phone, or paste the link into Tailscode on a computer."
+    static let callingHeader =
+        "Open Tailscode on your phone: this computer shows up there by itself. Press Connect.\n"
+        + "If it does not, scan this with Tailscode, or paste the link into Tailscode on a computer."
 
     func qrText(color: Bool, environment: [String: String]) -> String? {
         qr.map { TerminalQR.render($0, environment: environment, isTerminal: color) }
     }
 
     func plain(color: Bool, environment: [String: String], showQR: Bool) -> String {
-        var out = Self.header + "\n\n"
+        var out = (callsPhones ? Self.callingHeader : Self.header) + "\n\n"
         if showQR, let text = qrText(color: color, environment: environment) {
             out += text + "\n"
         }
