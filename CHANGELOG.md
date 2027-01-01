@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.108.2 — 2027-01-01
+
+- **Opening the list of agents is quick again with Oh My Pi installed.** Looking for models Oh My Pi gained since it was last checked took one to two seconds, and every request for the agents waited for it. The server answers at once now and looks in the background, once a minute at most. A list that can never match exactly is tried once and not again on every request.
+- **A DeepSeek account with two currencies shows the one that has money in it.** The first one listed was shown, so an account topped up in dollars could read as empty beside an unused purse in yuan. The other purse is named with what it holds.
+- **The balance and usage readers ask a provider once for everybody.** Two apps open at the same time made two calls for the same number. After a failure the server rests a minute before it asks that provider again, unless the key changed, and what it read last stays for a day. When DeepSeek refuses, the card says why in words.
+
 ## 1.108.1 — 2026-12-31
 
 - **A turn an agent could not finish says so in the chat, and why.** When opencode or another hosted agent gave up in the middle of its work, the reason went out once and was not kept: the chat then read "Done" over a turn with no answer. The reason stays on the turn now, so the apps show their "The turn failed" card with Try again, also when the chat is opened later.
@@ -8,6 +14,7 @@
 ## 1.108.0 — 2026-12-31
 
 - **The Ollama Cloud windows show without any key in the app either.** Same road: the server reads `ollama.com/api/usage` with the key opencode already keeps (or `OLLAMA_API_KEY`), answers `GET /usage/ollama-cloud`, and the apps fold the session and weekly windows in like any other provider's report — a copy from the App Store shows them too, and a computer with no Ollama key says nothing.
+
 ## 1.107.0 — 2026-12-31
 
 - **The DeepSeek balance shows without any key in the app either.** Same road as OpenRouter's: the server reads `api.deepseek.com/user/balance` with the key opencode already keeps (or `DEEPSEEK_API_KEY`), answers `GET /usage/deepseek`, and carries the currency the account names its money in. The apps fold it in like any other provider's report, so a copy from the App Store shows the card too, and a computer with no DeepSeek key says nothing.
