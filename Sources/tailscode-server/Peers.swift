@@ -101,12 +101,23 @@ enum PeerRoster {
                 continue
             }
             if let index = result.firstIndex(where: { $0.handle == entry.handle && $0.chat == nil }) {
+                if result[index].speaks != true { entry.speaks = nil }
                 result[index] = entry
             } else {
                 result.append(entry)
             }
         }
         return result
+    }
+
+    /// The entries of `roster` a message's own chips made, as the roster calls them: a chat by its id,
+    /// a model by its handle.
+    static func named(_ chips: [PeerEntry], in roster: [PeerEntry]) -> [PeerEntry] {
+        let chats = Set(chips.compactMap { $0.chat?.sessionID })
+        let models = Set(chips.filter { $0.chat == nil }.map { handle($0.handle) })
+        return roster.filter { entry in
+            entry.chat.map { chats.contains($0.sessionID) } ?? models.contains(entry.handle)
+        }
     }
 
     /// `wanted`, or the first of `wanted-2`, `wanted-3` that nothing in `entries` is called.
@@ -124,8 +135,34 @@ enum PeerRoster {
         return String(String.UnicodeScalarView(kept)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
     }
 
+    /// The peers a message of the person's names, every copy its own: the ones its roster block lists,
+    /// and the ones its words call by handle or by name ("ask opus again"). An `@` is for the message
+    /// it stands in, so a peer named earlier is not among them.
+    static func named(by message: String, in roster: [PeerEntry]) -> [PeerEntry] {
+        var words = message
+        var listed: Set<String> = []
+        if let open = message.range(of: "\n\n<peers ", options: .backwards) {
+            words = String(message[..<open.lowerBound])
+            for line in message[open.upperBound...].split(separator: "\n") where line.hasPrefix("@") {
+                listed.insert(String(line.dropFirst().prefix { $0 != ":" }))
+            }
+        }
+        if let attached = words.range(of: "\n\n<") { words = String(words[..<attached.lowerBound]) }
+        let said = " " + spoken(words) + " "
+        return roster.flatMap { entry -> [PeerEntry] in
+            let called = [entry.handle, entry.name].map(spoken).contains { !$0.isEmpty && said.contains(" \($0) ") }
+            return expanded([entry]).filter { called || listed.contains($0.handle) }
+        }
+    }
+
+    /// Words in lower case with one space for everything between them, so a name is found whole
+    /// whatever stands around it.
+    private static func spoken(_ words: String) -> String {
+        words.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+
     private static let leading =
-        "You lead. Hand each peer a self-contained task with the tailscode peer tools (peer_start takes several runs at once; start the ones that do not depend on each other together). Peers do not see this conversation unless you pass carry. A work peer changes files in its own copy and hands the change back; apply it with peer_apply only after reading it. A check peer reviews every change before you may apply it. Results come back to you by themselves when runs settle, so you may end your turn while they work."
+        "The person named these peers for this message only: from their next message on, do the work yourself unless they name a peer again. You lead. Hand each peer a self-contained task with the tailscode peer tools (peer_start takes several runs at once; start the ones that do not depend on each other together). Peers do not see this conversation unless you pass carry. A work peer changes files in its own copy and hands the change back; apply it with peer_apply only after reading it. A check peer reviews every change before you may apply it. Results come back to you by themselves when runs settle, so you may end your turn while they work."
 
     private static let asking =
         "A chat named here is another conversation the person has, with its own agent and everything that agent knows. Read it first with chat_read, which gives what was said in it and the files it made or changed: that is often all you need, and it disturbs nobody. When its agent has to explain, decide or do something, ask it with chat_ask. The question appears in that chat under this conversation's name, waits while the chat is busy, and the answer comes back to you by itself, so you may end your turn. A chat on another machine speaks of files on that machine. Use these tools rather than looking for the chat's transcript on disk."

@@ -2750,9 +2750,10 @@ actor SessionStore {
     /// The peer tools for a conversation that leads peers; nil for one that never named any, so
     /// it carries nothing it does not use.
     private func peerToolLaunch(_ id: String) async -> PeersMCP.Launch? {
-        guard let peers = sessions.peek(id)?.peers, !peers.isEmpty, let peerTools else { return nil }
+        let offers = PeersMCP.Offer.of(sessions.peek(id)?.peers ?? [])
+        guard !offers.isEmpty, let peerTools else { return nil }
         var launch = await peerTools(id)
-        launch?.offers = PeersMCP.Offer.of(peers)
+        launch?.offers = offers
         return launch
     }
 
@@ -2856,7 +2857,7 @@ actor SessionStore {
             folder: mayChange == true ? session.directory : nil, changes: mayChange == true,
             heard: Floor.brief(before, own: own))
         let continuing = from.map { Floor.handover(from: $0, heard: heard, to: handle) }
-            ?? (heard.map { Floor.caughtUp($0) + "\n\n" } ?? "") + words
+            ?? (heard.map { Floor.caughtUpGuest($0, handle: handle) + "\n\n" } ?? "") + words
         let placeholder = UUID().uuidString
         floors[id] = OpenFloor(
             speaker: speaker, startedAt: Date(), waiting: waiting, words: words, placeholder: placeholder)
@@ -3061,7 +3062,7 @@ actor SessionStore {
     /// person's words. A conversation is never on its own roster.
     private func adoptPeers(_ id: String, _ peers: [PeerEntry], text: String) -> String {
         guard let session = sessions.peek(id) else { return text }
-        let roster = keepRoster(id, peers)
+        let roster = PeerRoster.named(peers, in: keepRoster(id, peers))
         guard !roster.isEmpty else { return text }
         var folders: [String: String] = [:]
         for entry in PeerRoster.expanded(roster) where entry.server.address == nil {
@@ -3084,6 +3085,15 @@ actor SessionStore {
     }
 
     func peerRoster(_ id: String) -> [PeerEntry] { sessions.peek(id)?.peers ?? [] }
+
+    /// The peers the person's message names, each copy its own: their newest one, or the one that
+    /// opened `turn`. What a model said and what the harness wrote never name anybody.
+    func peersNamed(_ id: String, turn: Int? = nil) -> [PeerEntry] {
+        guard let session = sessions[id], let roster = session.peers?.filter({ $0.chat == nil }), !roster.isEmpty else { return [] }
+        let prompts = session.messages.filter(\.isPrompt)
+        let message = turn.map { prompts.indices.contains($0 - 1) ? prompts[$0 - 1] : nil } ?? prompts.last
+        return message.map { PeerRoster.named(by: Self.plainText($0), in: roster) } ?? []
+    }
 
     /// How many times the person has spoken in a conversation, which numbers its turns for Stop.
     func userTurnCount(_ id: String) -> Int {
@@ -4549,12 +4559,26 @@ actor SessionStore {
         guard sessions.contains(id) else { return .unknownSession }
         guard var queue = sharedQueues[id], let index = queue.firstIndex(where: { $0.item.id == itemID })
         else { return .alreadyStarted }
-        if let text = request.text { queue[index].item.text = text }
+        if let text = request.text {
+            queue[index].item.text = text
+            queue[index].item.to = Self.stillSpokenTo(queue[index].item.to, in: text)
+        }
         if let model = request.model { queue[index].item.model = model.isEmpty ? nil : model }
         if let effort = request.effort { queue[index].item.effort = effort.isEmpty ? nil : effort }
         sharedQueues[id] = queue
         publishQueue(id)
         return .changed(queueSnapshot(id))
+    }
+
+    /// The models a waiting message goes to once its words were rewritten: whoever they still call by
+    /// `@handle`. With nobody left it is the conversation's own model's.
+    static func stillSpokenTo(_ handles: [String]?, in words: String) -> [String]? {
+        let called = Set(words.lowercased().split(whereSeparator: { $0.isWhitespace || $0 == "," }).compactMap { piece -> String? in
+            guard piece.first == "@" else { return nil }
+            return PeerRoster.handle(piece.dropFirst().trimmingCharacters(in: CharacterSet(charactersIn: ".:;!?")))
+        })
+        let left = handles?.filter(called.contains) ?? []
+        return left.isEmpty ? nil : left
     }
 
     /// Takes an item out of the queue. Cancelling what is already gone is fine, so a retry is

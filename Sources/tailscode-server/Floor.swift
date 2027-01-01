@@ -141,9 +141,14 @@ enum Floor {
             + manners(other: from, otherIs: "@\(from)")
     }
 
+    /// What a guest spoken to again has not heard, set before the person's next words to it.
+    static func caughtUpGuest(_ heard: String, handle: String) -> String {
+        "<\(tag) floor=\"\(handle)\">\nSaid in this chat since you last spoke:\n\n\(sealed(heard))\n</\(tag)>"
+    }
+
     /// What the conversation's own model has not heard, set before the person's next words to it.
     static func caughtUp(_ heard: String) -> String {
-        "<\(tag) floor=\"own\">\nSaid in this chat since you last spoke, by the person and a model they brought in:\n\n\(sealed(heard))\n</\(tag)>"
+        "<\(tag) floor=\"own\">\nSaid in this chat since you last spoke, by the person and a model they brought in. That talk is over: the person speaks to you now, so answer them yourself and put nothing to the other model unless they name it again.\n\n\(sealed(heard))\n</\(tag)>"
     }
 
     private static func sealed(_ words: String) -> String {

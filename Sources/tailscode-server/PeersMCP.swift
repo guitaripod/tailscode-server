@@ -18,8 +18,10 @@ enum PeersMCP {
         case peers
         case chats
 
+        /// A model that was only ever spoken to answers in the conversation itself, so the
+        /// conversation's own model leads nobody and is handed nothing for it.
         static func of(_ roster: [PeerEntry]) -> Set<Offer> {
-            Set(roster.map { $0.chat == nil ? .peers : .chats })
+            Set(roster.filter { $0.speaks != true }.map { $0.chat == nil ? .peers : .chats })
         }
     }
 
@@ -92,7 +94,7 @@ enum PeersMCP {
     static var tools: [[String: Any]] { [
         [
             "name": "peer_start",
-            "description": "Start runs on the peers the person named with @ in this conversation. Each run is a self-contained task for one peer, which works in its own conversation on its own machine and does not see this one unless carry is true. Several runs start together. A work peer changes files in its own copy of the project and hands the change back as a patch; an ask peer only answers; a check peer reviews every change before it can be applied. Results come back to you as a notice when each run settles, so you may end your turn.",
+            "description": "Start runs on the peers the person named with @ in their latest message. A peer named only in an earlier message takes no new run: do that work yourself. Each run is a self-contained task for one peer, which works in its own conversation on its own machine and does not see this one unless carry is true. Several runs start together. A work peer changes files in its own copy of the project and hands the change back as a patch; an ask peer only answers; a check peer reviews every change before it can be applied. Results come back to you as a notice when each run settles, so you may end your turn.",
             "inputSchema": [
                 "type": "object",
                 "properties": [

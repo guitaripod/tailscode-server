@@ -470,6 +470,7 @@ actor PeerDesk {
         guard !roster.isEmpty else {
             return ToolAnswer(text: "No peers are named in this conversation. The person names them with @ in a message.", isError: true)
         }
+        let named = await store.peersNamed(session)
         let live = (ledgers[session] ?? []).filter { !$0.state.isSettled }.count
         guard live + asked.count <= PeerRoster.liveRunLimit else {
             return ToolAnswer(
@@ -495,6 +496,11 @@ actor PeerDesk {
             guard let entry = entry(name, in: roster) else {
                 let names = PeerRoster.expanded(roster).map { "@" + $0.handle }.joined(separator: ", ")
                 lines.append("\(name) is not a peer here. The peers are \(names).")
+                failed = true
+                continue
+            }
+            guard named.contains(where: { $0.handle == entry.handle }) else {
+                lines.append(Self.notNamedNow(entry.handle))
                 failed = true
                 continue
             }
@@ -539,6 +545,11 @@ actor PeerDesk {
             lines.append("Results come back to you as a notice when each run settles; you may end your turn. peer_wait waits up to 50 seconds if you need one now.")
         }
         return ToolAnswer(text: lines.joined(separator: "\n"), isError: failed && lines.count <= 1)
+    }
+
+    /// Why a peer named for an earlier message gets no new run, and what is open to the lead instead.
+    static func notNamedNow(_ handle: String) -> String {
+        "@\(handle) was named for an earlier message, not for this one, so it takes no new run. Do the work yourself. Runs it already has can still be read, answered, stopped and applied."
     }
 
     static func save(_ snapshot: TreeSnapshot, to url: URL) {
@@ -748,7 +759,7 @@ actor PeerDesk {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? Data(patch.utf8).write(to: url, options: .atomic)
             update(session, id) { $0.patchBytes = patch.utf8.count }
-            let checkers = PeerRoster.expanded(await store.peerRoster(session)).filter { $0.role == .check }
+            let checkers = await store.peersNamed(session, turn: run.turn).filter { $0.role == .check }
             if !checkers.isEmpty {
                 await startChecks(session, work: id, patch: patch, checkers: checkers)
                 return

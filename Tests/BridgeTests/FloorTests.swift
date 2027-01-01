@@ -215,6 +215,90 @@ struct FloorTests {
         await bench.close()
     }
 
+    @Test("an @ is for the message it stands in: the next one starts nobody until it names them again")
+    func oneMessage() async throws {
+        let bench = try await Bench()
+        var peer = Bench.guest()
+        peer.speaks = nil
+        peer.role = .ask
+        let id = await bench.chat()
+        let asked = PeerArguments(["peer": "opus", "task": "Read the parser"])
+
+        await bench.speak(id, "have @opus check the parser", to: [peer])
+        await bench.idle(id)
+        #expect(await bench.store.peersNamed(id).map(\.handle) == ["opus"])
+        let first = await bench.desk.call(id, tool: "peer_start", arguments: asked)
+        #expect(first.text.contains("opus#1 started on arch"), "\(first.text)")
+        await bench.until { await bench.desk.runs(of: id).allSatisfy(\.state.isSettled) }
+        await bench.idle(id)
+
+        await bench.store.send(id, request: SendRequest(text: "now make the button blue"))
+        await bench.idle(id)
+        #expect(await bench.store.peersNamed(id).isEmpty)
+        let second = await bench.desk.call(id, tool: "peer_start", arguments: asked)
+        #expect(second.isError && second.text.contains("named for an earlier message"), "\(second.text)")
+        #expect(await bench.desk.runs(of: id).count == 1)
+        #expect(await bench.store.peersNamed(id, turn: 2).map(\.handle) == ["opus"])
+        let held = await bench.desk.call(id, tool: "peer_read", arguments: PeerArguments(["run": "opus#1"]))
+        #expect(!held.isError, "\(held.text)")
+
+        await bench.store.send(id, request: SendRequest(text: "ask Opus again, please"))
+        await bench.idle(id)
+        #expect(await bench.store.peersNamed(id).map(\.handle) == ["opus"])
+        await bench.close()
+    }
+
+    @Test("naming one peer does not name the ones of earlier messages again")
+    func oneBlock() async throws {
+        let bench = try await Bench()
+        var opus = Bench.guest()
+        opus.speaks = nil
+        var haiku = Bench.guest("haiku")
+        haiku.speaks = nil
+        let id = await bench.chat()
+        await bench.speak(id, "have @opus look", to: [opus])
+        await bench.idle(id)
+        await bench.speak(id, "have @haiku look", to: [haiku])
+        await bench.idle(id)
+        #expect(await bench.store.peerRoster(id).map(\.handle) == ["opus", "haiku"])
+        #expect(await bench.store.peersNamed(id).map(\.handle) == ["haiku"])
+        let prompt = try #require(bench.prompts.last)
+        #expect(prompt.contains("@haiku: haiku on arch") && !prompt.contains("@opus: opus on arch"))
+        await bench.close()
+    }
+
+    @Test("a waiting message rewritten without its @ goes to the chat's own model")
+    func rewritten() {
+        #expect(SessionStore.stillSpokenTo(["opus", "glm-5.3"], in: "@opus, why?") == ["opus"])
+        #expect(SessionStore.stillSpokenTo(["opus", "glm-5.3"], in: "@glm-5.3: and @Opus!") == ["opus", "glm-5.3"])
+        #expect(SessionStore.stillSpokenTo(["opus"], in: "why?") == nil)
+        #expect(SessionStore.stillSpokenTo(nil, in: "@opus why?") == nil)
+    }
+
+    @Test("a model that was only spoken to hands the chat's own model no peer tools")
+    func guestsAreNoPeers() {
+        var peer = Bench.guest()
+        #expect(PeersMCP.Offer.of([peer]).isEmpty)
+        peer.speaks = nil
+        #expect(PeersMCP.Offer.of([peer]) == [.peers])
+        let kept = PeerRoster.merged([peer], with: [Bench.guest()])
+        #expect(PeersMCP.Offer.of(kept) == [.peers])
+    }
+
+    @Test("a peer is named by its block, its handle or its name, whole words only")
+    func naming() {
+        var qwen = Bench.guest("qwen-3.5")
+        qwen.name = "Qwen 3.5"
+        qwen.copies = 2
+        func named(_ words: String) -> [String] { PeerRoster.named(by: words, in: [Bench.guest(), qwen]).map(\.handle) }
+        #expect(named("go on").isEmpty)
+        #expect(named("the opuscule is fine").isEmpty)
+        #expect(named("Did Opus, by chance, see it?") == ["opus"])
+        #expect(named("qwen 3.5 should do it") == ["qwen-3.5-1", "qwen-3.5-2"])
+        #expect(named("go\n\n<pasted-text>\nopus\n</pasted-text>").isEmpty)
+        #expect(named("go\n\n<peers lead=\"a\" machine=\"b\">\n@qwen-3.5-1: x on b\nYou lead.\n</peers>") == ["qwen-3.5-1"])
+    }
+
     @Test("Stop ends a guest's turn and gives the chat back")
     func stopping() async throws {
         let bench = try await Bench()
@@ -228,6 +312,8 @@ struct FloorTests {
         await bench.store.send(id, request: SendRequest(text: "Go on"))
         await bench.idle(id)
         #expect(await bench.messages(id).last?.speaker == nil)
+        #expect(await bench.messages(id).last { $0.role == .user }?.addressed == nil)
+        #expect(bench.prompts.last?.contains("put nothing to the other model unless they name it again") == true)
         await bench.close()
     }
 
