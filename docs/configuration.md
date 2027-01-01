@@ -16,6 +16,7 @@ server.
 | `BRIDGE_PASSWORD` | empty | HTTP Basic auth password (username `claude`). One of two keys: a request carrying it is admitted whoever sent it. Required only when the tailnet gate is off or tailscaled is not running, see Security |
 | `BRIDGE_TAILNET_AUTH` | `same-user` | Who on the tailnet gets in without a password. `same-user` admits every node signed into the Tailscale account this machine is signed into; a comma-separated list of login names and `tag:` names admits exactly those; `off` disables the gate. Needs the `tailscale` CLI (found automatically; `BRIDGE_TAILSCALE` overrides the path) |
 | `BRIDGE_TAILSCALE` | looked for | Path to the `tailscale` binary |
+| `BRIDGE_ASK` | `1` | Read by the installer only: `0` keeps it from asking whether to install Tailscale when that is missing |
 | `BRIDGE_PERMISSION` | `bypassPermissions` | Claude `--permission-mode`. `bypassPermissions` also passes `--dangerously-skip-permissions` |
 
 ## More than one computer

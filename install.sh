@@ -4,6 +4,8 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/guitaripod/tailscode-server/master/install.sh | bash
 #
+# The same script under a name short enough to type is https://midgarcorp.cc/ts.sh, which leads here.
+#
 # Downloads the prebuilt release for this machine into ~/.tailscode-server/bin, writes a config with
 # a generated password, and registers a service (systemd --user on Linux, launchd on macOS) so the
 # bridge comes back after a reboot. No Swift and no git are needed for that. Only when there is no
@@ -752,6 +754,67 @@ readmit_tailnet() {
   wait_for_health || true
 }
 
+# Whether somebody is at this terminal to answer a question. The script itself usually arrives on
+# standard input, so an answer is read from the terminal and never from there. BRIDGE_ASK=0 asks nothing.
+can_ask() {
+  [ "${BRIDGE_ASK:-1}" != "0" ] && [ -t 1 ] && { : </dev/tty; } 2>/dev/null
+}
+
+# A yes-or-no question where Return means yes, and a terminal that goes away means no.
+agrees() {
+  local answer=""
+  printf '\n%s [Y/n] ' "$1"
+  IFS= read -r answer </dev/tty || { printf '\n'; return 1; }
+  case "$answer" in ''|[Yy]*) return 0 ;; *) return 1 ;; esac
+}
+
+# Runs Tailscale's own installer, with the terminal as its input so sudo can ask for its password.
+install_tailscale_linux() {
+  local script="$1" status=0
+  curl -fsSL --max-time 60 https://tailscale.com/install.sh >"$script" 2>/dev/null && [ -s "$script" ] || {
+    printf 'Could not download it. Get Tailscale from https://tailscale.com/download instead.\n'
+    return 1
+  }
+  sh "$script" </dev/tty || status=$?
+  rm -f "$script"
+  [ "$status" -eq 0 ] && find_tailscale
+}
+
+# Signs this computer in. The sign-in page comes as a code as well, so the phone in the person's hand can open
+# it, where they are signed in already.
+sign_in_tailscale_linux() {
+  local sudo=""
+  [ "$(id -u)" = 0 ] || sudo="sudo"
+  printf '\nSign in with the same account as your phone: open the link below, or point the camera of your phone at the code.\n'
+  $sudo "$TAILSCALE" up --qr </dev/tty || $sudo "$TAILSCALE" up </dev/tty
+}
+
+# Tailscale is the one thing this script does not bring, and the one people are left alone with. It offers to
+# do that as well, asks first, and uses what Tailscale itself publishes: its installer on Linux, its download page
+# or the app that is already there on a Mac. A no, or a step that fails, leaves the wait below and the list above.
+offer_tailscale() {
+  can_ask || return 0
+  if [ "$(uname -s)" = "Darwin" ]; then
+    if find_tailscale; then
+      agrees "Tailscale is on this Mac but not connected. Open it now?" &&
+        { open -a Tailscale 2>/dev/null || printf 'Could not open it. Open Tailscale from Applications.\n'; }
+    else
+      agrees "Tailscale is not on this Mac. It is the free app that lets your phone reach it. Open its download page now?" &&
+        { open "https://tailscale.com/download/mac" 2>/dev/null || printf 'Get it from https://tailscale.com/download/mac\n'; }
+    fi
+    return 0
+  fi
+  if ! find_tailscale; then
+    agrees "Tailscale is not on this computer. It is the free app that lets your phone reach it. Install it now with its own installer (https://tailscale.com/install.sh)?" ||
+      return 0
+    [ -d "$WORK" ] || WORK="$(mktemp -d)"
+    install_tailscale_linux "$WORK/tailscale-install.sh" || return 0
+  else
+    agrees "Tailscale is on this computer but not connected. Connect it now?" || return 0
+  fi
+  tailnet_address >/dev/null || sign_in_tailscale_linux || true
+}
+
 # Tailscale was not connected when this run looked, so the code a phone scans was the one thing it
 # could not print. On a person's terminal it waits for Tailscale to come up and prints the code
 # then, rather than leaving them to find the pair command. Anything that is not a person's terminal
@@ -761,6 +824,7 @@ await_tailnet_then_pair() {
   [ -z "$TAILNET_UP" ] && [ -z "$NO_SERVICE" ] && [ -t 1 ] || return 0
   case "$limit" in ''|*[!0-9]*) return 0 ;; esac
   [ "$limit" -gt 0 ] || return 0
+  offer_tailscale
   printf '\nWaiting for Tailscale on this computer. The code your phone scans appears here once it is connected.\n'
   printf 'Press Ctrl-C to stop waiting; %s pair shows the code any time.\n' "$BIN"
   while [ "$waited" -lt "$limit" ]; do

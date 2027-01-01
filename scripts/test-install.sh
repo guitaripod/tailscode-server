@@ -51,7 +51,7 @@ esac
 
 TOOLS="$TMP/tools"
 mkdir -p "$TOOLS"
-for tool in uname date mkdir mktemp curl tar awk sed head tr cut base64 df sha256sum shasum grep \
+for tool in sh uname date mkdir mktemp curl tar awk sed head tr cut base64 df sha256sum shasum grep \
   cat chmod mv cp rm touch find dirname sleep hostname id tail ls strip stat gzip env; do
   path="$(command -v "$tool" 2>/dev/null || true)"
   [ -z "$path" ] || ln -s "$path" "$TOOLS/$tool"
@@ -316,7 +316,7 @@ if [ "$(uname -s)" = Linux ] && command -v script >/dev/null 2>&1; then
     chmod 755 "$LATER.tmp" && mv "$LATER.tmp" "$LATER" ) &
   later_pid=$!
   waiting=(env -i HOME="$HOME_DIR" USER=tester PATH="$SHIMS:$TOOLS" BRIDGE_PORT="$SERVER_PORT"
-    BRIDGE_MOVE_PATIENCE=2 BRIDGE_HEALTH_ATTEMPTS=2 BRIDGE_TAILSCALE="$LATER" BRIDGE_TAILNET_WAIT=30
+    BRIDGE_MOVE_PATIENCE=2 BRIDGE_HEALTH_ATTEMPTS=2 BRIDGE_TAILSCALE="$LATER" BRIDGE_TAILNET_WAIT=30 BRIDGE_ASK=0
     BRIDGE_CLAUDE="$SHIMS/claude" BRIDGE_STATE_DIR="$STATE" BRIDGE_RELEASE_BASE="$SERVER/good"
     BRIDGE_UNIT=test-bridge.service "$BASH_BIN" "$ROOT/install.sh")
   OUT="$(script -qec "$(printf '%q ' "${waiting[@]}")" /dev/null 2>&1)" && RC=0 || RC=$?
@@ -326,14 +326,14 @@ if [ "$(uname -s)" = Linux ] && command -v script >/dev/null 2>&1; then
   expect_has "$OUT" "Tailscale is connected." "tailnet wait: and says when it arrives"
   check "tailnet wait: the server is started again so it lets the person's devices in" \
     test "$(grep -c 'systemctl --user restart test-bridge.service' "$SERVICE_LOG")" -ge 2
-  expect_has "$(printf '%s' "$OUT" | sed -n '/Tailscale is connected/,$p')" "PAIRING-LINK" \
+  expect_has "$(printf '%s' "$OUT" | sed -n '/^Tailscale is connected\./,$p')" "PAIRING-LINK" \
     "tailnet wait: the code is printed once Tailscale is up"
 
   fresh_home
   shim systemctl "echo \"systemctl \$*\" >>'$SERVICE_LOG'; exit 0"
   shim loginctl 'exit 0'
   waiting=(env -i HOME="$HOME_DIR" USER=tester PATH="$SHIMS:$TOOLS" BRIDGE_PORT="$SERVER_PORT"
-    BRIDGE_MOVE_PATIENCE=2 BRIDGE_HEALTH_ATTEMPTS=2 BRIDGE_TAILSCALE="$TMP/no-tailscale" BRIDGE_TAILNET_WAIT=3
+    BRIDGE_MOVE_PATIENCE=2 BRIDGE_HEALTH_ATTEMPTS=2 BRIDGE_TAILSCALE="$TMP/no-tailscale" BRIDGE_TAILNET_WAIT=3 BRIDGE_ASK=0
     BRIDGE_STATE_DIR="$STATE" BRIDGE_RELEASE_BASE="$SERVER/good" BRIDGE_UNIT=test-bridge.service
     "$BASH_BIN" "$ROOT/install.sh")
   OUT="$(script -qec "$(printf '%q ' "${waiting[@]}")" /dev/null 2>&1)" && RC=0 || RC=$?
@@ -341,6 +341,51 @@ if [ "$(uname -s)" = Linux ] && command -v script >/dev/null 2>&1; then
   expect_has "$OUT" "Stopped waiting for Tailscale. Once it is connected, run  $STATE/bin/tailscode-server pair  to show the code." "tailnet wait: and says how to get the code later"
   check "tailnet wait: no restart without Tailscale" \
     test "$(grep -c 'systemctl --user restart test-bridge.service' "$SERVICE_LOG")" -eq 1
+
+  # Answers the offer to put Tailscale on the computer. curl hands out a stand-in for Tailscale's own
+  # installer, which leaves a tailscale that is connected only once `up` was run.
+  offered() {
+    fresh_home
+    shim systemctl "echo \"systemctl \$*\" >>'$SERVICE_LOG'; exit 0"
+    shim loginctl 'exit 0'
+    shim sudo 'exec "$@"'
+    OFFER_LOG="$HOME_DIR/offer.log"
+    : >"$OFFER_LOG"
+    local there="$SHIMS/tailscale-offered"
+    rm -f "$there" "$HOME_DIR/up"
+    cat >"$HOME_DIR/tailscale-install" <<INSTALL_EOF
+echo "installer ran" >>'$OFFER_LOG'
+cat >'$there' <<'TAILSCALE_EOF'
+#!/bin/sh
+echo "tailscale \$*" >>'$OFFER_LOG'
+case "\$1" in
+  up) touch '$HOME_DIR/up' ;;
+  status) [ -f '$HOME_DIR/up' ] || { echo "Logged out."; exit 1; } ;;
+  ip) [ -f '$HOME_DIR/up' ] && echo 100.64.0.8 ;;
+esac
+TAILSCALE_EOF
+chmod 755 '$there'
+INSTALL_EOF
+    shim curl "case \"\$*\" in *tailscale.com/install.sh*) cat '$HOME_DIR/tailscale-install' ;; *) exec '$TOOLS/curl' \"\$@\" ;; esac"
+    mkdir -p "$STATE" && touch "$STATE/pair-ok"
+    local asking=(env -i HOME="$HOME_DIR" USER=tester PATH="$SHIMS:$TOOLS" BRIDGE_PORT="$SERVER_PORT"
+      BRIDGE_MOVE_PATIENCE=2 BRIDGE_HEALTH_ATTEMPTS=2 BRIDGE_TAILSCALE="$there" BRIDGE_TAILNET_WAIT=3
+      BRIDGE_STATE_DIR="$STATE" BRIDGE_RELEASE_BASE="$SERVER/good" BRIDGE_UNIT=test-bridge.service
+      "$BASH_BIN" "$ROOT/install.sh")
+    OUT="$(timeout 60 script -qec "$(printf '%q ' "${asking[@]}")" /dev/null 2>&1 < <(printf '%s\n' "$1"; exec sleep 20 2>/dev/null))" && RC=0 || RC=$?
+  }
+
+  offered y
+  check "tailscale offer: the install ends well" test "$RC" -eq 0
+  expect_has "$OUT" "Install it now with its own installer (https://tailscale.com/install.sh)? [Y/n]" "tailscale offer: asks before anything is fetched"
+  check "tailscale offer: a yes runs Tailscale's installer and signs in with a code to scan" \
+    bash -c "grep -Fxq 'installer ran' '$OFFER_LOG' && grep -Fxq 'tailscale up --qr' '$OFFER_LOG' || { cat '$OFFER_LOG' >&2; false; }"
+  expect_has "$(printf '%s' "$OUT" | sed -n '/^Tailscale is connected\./,$p')" "PAIRING-LINK" \
+    "tailscale offer: the phone's code follows without another command"
+
+  offered n
+  check "tailscale offer: a no is taken, and nothing is installed" test "$RC" -eq 0 -a ! -s "$OFFER_LOG"
+  expect_has "$OUT" "Stopped waiting for Tailscale." "tailscale offer: and the wait goes on as before"
 fi
 
 fresh_home
