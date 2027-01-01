@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.109.2 — 2027-01-02
+
+- **Naming a model with @ counts for one message.** Once you had named a peer, the chat's own model went on handing it work for the rest of the chat. It now does the work itself from your next message on, until you name somebody again, with @ or by saying the name. Runs a peer already has go on, and their changes can still be read, answered and applied.
+- **A model you only spoke to is not a helper.** A message that opens with @opus is answered by Opus in the chat. After that the chat's own model could also start Opus on tasks of its own; now it cannot, and it is told that the talk is over when you speak to it again.
+- **Rewriting a waiting message minds who it is for.** Take the @ out of a message that waits in the queue and it goes to the chat's own model.
+
 ## 1.109.1 — 2027-01-01
 
 - **A chat with Oh My Pi or opencode no longer looks busy for good.** When such an agent ended while one of its background jobs was running, nobody wrote down that the job was over, and the chat went on saying that it works. A job counts as running now only while the agent that started it is still there. A chat like that also held back the server's own updates, which wait until nothing runs.
