@@ -386,6 +386,52 @@ INSTALL_EOF
   offered n
   check "tailscale offer: a no is taken, and nothing is installed" test "$RC" -eq 0 -a ! -s "$OFFER_LOG"
   expect_has "$OUT" "Stopped waiting for Tailscale." "tailscale offer: and the wait goes on as before"
+
+  fresh_home
+  shim systemctl 'echo "Failed to connect to bus: No medium found" >&2; exit 1'
+  BASE="" PORT="" ENV_EXTRA="BRIDGE_UNIT=test-bridge.service" install
+  check "no systemd: the install ends" test "$RC" -ne 0 -a -x "$STATE/bin/tailscode-server"
+  expect_has "$OUT" "error: the server is installed, but" "no systemd: in a sentence that says what is there and what is not"
+  expect_lacks "$OUT" "No medium found" "no systemd: and not in the words of systemctl"
+
+  # A bare server image: the program's SQLite is missing until the package manager has run.
+  # Answers with $1, and the package manager brings the library when $2 is `helps`.
+  bare() {
+    fresh_home
+    local bring=true
+    [ "$2" = helps ] && bring="touch '$HOME_DIR/sqlite'"
+    shim systemctl 'exit 0'
+    shim loginctl 'exit 0'
+    shim sudo 'exec "$@"'
+    LIBRARY_LOG="$HOME_DIR/library.log"
+    : >"$LIBRARY_LOG"
+    shim ldd "[ -f '$HOME_DIR/sqlite' ] || echo '	libsqlite3.so.0 => not found'; echo '	libc.so.6 => /lib/libc.so.6 (0x0)'"
+    shim apt-get "echo \"apt-get \$*\" >>'$LIBRARY_LOG'; case \"\$1\" in install) $bring ;; esac"
+    local asking=(env -i HOME="$HOME_DIR" USER=tester PATH="$SHIMS:$TOOLS" BRIDGE_PORT="$SERVER_PORT"
+      BRIDGE_MOVE_PATIENCE=2 BRIDGE_HEALTH_ATTEMPTS=2 BRIDGE_TAILSCALE="$TMP/no-tailscale" BRIDGE_TAILNET_WAIT=1
+      BRIDGE_STATE_DIR="$STATE" BRIDGE_RELEASE_BASE="$SERVER/good" BRIDGE_UNIT=test-bridge.service ${3:-}
+      "$BASH_BIN" "$ROOT/install.sh")
+    OUT="$(timeout 60 script -qec "$(printf '%q ' "${asking[@]}")" /dev/null 2>&1 < <(printf '%s\nn\n' "$1"; exec sleep 20 2>/dev/null))" && RC=0 || RC=$?
+  }
+
+  bare y helps
+  expect_has "$OUT" "apt-get install -y libsqlite3-0 [Y/n]" "missing library: the line that would run is shown before it is asked for"
+  check "missing library: a yes installs it and the prebuilt program goes in" \
+    test "$RC" -eq 0 -a -x "$STATE/bin/tailscode-server"
+  check "missing library: the list of packages is read first, since a bare image has none" \
+    bash -c "head -1 '$LIBRARY_LOG' | grep -Fq 'apt-get update'"
+  expect_lacks "$OUT" "Building from source" "missing library: nobody is asked for a compiler"
+
+  bare n helps
+  check "missing library: a no installs nothing and ends the install" test "$RC" -ne 0 -a ! -s "$LIBRARY_LOG"
+  expect_has "$OUT" "apt-get install -y libsqlite3-0" "missing library: and leaves the line to run"
+
+  bare y fails
+  check "missing library: a package manager that did not help ends the install" test "$RC" -ne 0
+  expect_lacks "$OUT" "Building from source" "missing library: and still asks nobody for a compiler"
+
+  bare y helps BRIDGE_ASK=0
+  check "missing library: with nobody to ask, nothing is run" test "$RC" -ne 0 -a ! -s "$LIBRARY_LOG"
 fi
 
 fresh_home

@@ -307,10 +307,57 @@ fetch_release() {
       return 1
     }
   chmod 755 "$WORK/$PROGRAM"
+  bring_libraries "$WORK/$PROGRAM"
   [ "$(bounded 15 "$WORK/$PROGRAM" --version </dev/null 2>/dev/null || true)" = "$PROGRAM $VERSION" ] || {
     FETCH_REASON="the prebuilt program does not start on this machine"
     return 1
   }
+}
+
+# The system libraries a program starts with that this computer does not have. A bare server image can come
+# without SQLite, and the prebuilt program then does not start at all.
+missing_libraries() {
+  [ "$(uname -s)" = "Linux" ] && command -v ldd >/dev/null 2>&1 || return 0
+  LC_ALL=C ldd "$1" 2>/dev/null | awk '/=> not found/ && !seen[$1]++ { print $1 }'
+}
+
+# The line that installs the named libraries with the package manager that is here. Nothing when one of them, or
+# the package manager, is not known.
+libraries_line() {
+  local library sqlite curl line packages="" sudo=""
+  if command -v apt-get >/dev/null 2>&1; then sqlite=libsqlite3-0 curl=libcurl4 line="apt-get install -y"
+  elif command -v dnf >/dev/null 2>&1; then sqlite=sqlite-libs curl=libcurl line="dnf install -y"
+  elif command -v yum >/dev/null 2>&1; then sqlite=sqlite-libs curl=libcurl line="yum install -y"
+  elif command -v zypper >/dev/null 2>&1; then sqlite=libsqlite3-0 curl=libcurl4 line="zypper --non-interactive install"
+  elif command -v pacman >/dev/null 2>&1; then sqlite=sqlite curl=curl line="pacman -S --needed --noconfirm"
+  else return 0
+  fi
+  for library in $1; do
+    case "$library" in
+      libsqlite3.so.0) packages="$packages $sqlite" ;;
+      libcurl.so.4) packages="$packages $curl" ;;
+      *) return 0 ;;
+    esac
+  done
+  [ "$(id -u)" = 0 ] || sudo="sudo "
+  printf '%s%s%s' "$sudo" "$line" "$packages"
+}
+
+# Sees to the libraries the program needs: installs them when somebody is here to say yes, and otherwise ends with
+# the one line that does it. Building from source would not help, since that needs the same libraries and a compiler.
+bring_libraries() {
+  local missing line
+  missing="$(missing_libraries "$1")"
+  [ -n "$missing" ] || return 0
+  line="$(libraries_line "$missing")"
+  [ -n "$line" ] || return 0
+  if can_ask && agrees "The server needs a small system library this computer does not have ($(printf '%s' "$missing" | tr '\n' ' ' | sed 's/ $//')). Install it now? This runs: $line"; then
+    case "$line" in *apt-get*) ${line%%apt-get*}apt-get update -qq </dev/tty || true ;; esac
+    $line </dev/tty || true
+    [ -n "$(missing_libraries "$1")" ] || return 0
+  fi
+  fail "the server needs a small system library this computer does not have. Install it with the line below, then run this again:
+  $line"
 }
 
 # Puts the verified program where the runner starts it from. The rename is what keeps a running
@@ -563,8 +610,21 @@ EOF
   checksum "$RUNNER" >"$stamp"
 }
 
+# Ends the install in words where systemd is not there to keep the server running: Linux on Windows before it is
+# turned on, a container, or a shell opened with su, where it does not answer for this person.
+require_systemd() {
+  systemctl --user show-environment >/dev/null 2>&1 && return 0
+  if [ -d /run/systemd/system ]; then
+    fail "the server is installed, but systemd, which keeps it running, does not answer for this account here. Log in to this computer as yourself instead of through su or sudo, then run this again."
+  elif grep -qi microsoft /proc/version 2>/dev/null; then
+    fail "the server is installed, but this Linux runs without systemd, which keeps it running. Put the two lines  [boot]  and  systemd=true  in /etc/wsl.conf, run  wsl --shutdown  in Windows, open Linux again and run this again."
+  fi
+  fail "the server is installed, but this computer has no systemd to keep it running. Start it yourself with  $RUNNER  and leave it open, then run  $BIN pair  in another terminal to show the code."
+}
+
 install_service_linux() {
   local dir="$HOME/.config/systemd/user"
+  require_systemd
   mkdir -p "$dir"
   if [ -f "$dir/$UNIT" ] && [ "$MODE" = "install" ] && [ -z "${BRIDGE_FORCE_SERVICE:-}" ]; then
     say "keeping the existing $UNIT"
