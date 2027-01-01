@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.109.1 — 2027-01-01
+
+- **A chat with Oh My Pi or opencode no longer looks busy for good.** When such an agent ended while one of its background jobs was running, nobody wrote down that the job was over, and the chat went on saying that it works. A job counts as running now only while the agent that started it is still there. A chat like that also held back the server's own updates, which wait until nothing runs.
+- **Stop background work ends the jobs of Oh My Pi and opencode too.** The button only knew Claude Code's. It now ends the agent's process and everything that process started; the next message starts the agent again in the same chat, and it is told that you stopped the work. If nothing was running behind what the chat said, the press clears it.
+- **A bare Linux is told what it is missing.** On a server image without SQLite the installer shows the one line that installs it, and runs it if you say yes. Before, it fell back to building from source, which needs Swift. A Linux without systemd is told how to turn it on, or how to start the server by hand.
+
 ## 1.109.0 — 2027-01-01
 
 - **Your phone finds this computer by itself.** When the install finishes, or when you run `tailscode-server pair`, the server introduces this computer to the iPhones and iPads on your own Tailscale account. Open Tailscode there and it is on the screen, with Connect under it: no code to scan and no link to send. The next Tailscode for iPhone and iPad listens for it while its setup is open; until then, and on any other device, the code works as before.
