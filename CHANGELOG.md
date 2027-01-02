@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.110.0 — 2027-01-02
+
+- **A notification about finished work says what was achieved.** It used to quote the last thing the agent said, which after an hour of work is often a note about the last small step. The model you run yourself now reads the whole stretch of work, from what you asked to the final answer, and writes one or two sentences about the result.
+- It is the model your phone has under Your model, and it is asked only on your own network, only while it is already loaded, and for twenty seconds at most. What looks like a password or a key is taken out first. Without such a model the notification quotes the answer as before. It needs the next Tailscode for iPhone and iPad, which tells the server which model is yours.
+- **A phone this server cannot push to gets the words too.** A server without a push key now answers the phone's own wait with what the agent said and what you asked, so that notification is no longer only "Finished".
+
 ## 1.109.2 — 2027-01-02
 
 - **Naming a model with @ counts for one message.** Once you had named a peer, the chat's own model went on handing it work for the rest of the chat. It now does the work itself from your next message on, until you name somebody again, with @ or by saying the name. Runs a peer already has go on, and their changes can still be read, answered and applied.
