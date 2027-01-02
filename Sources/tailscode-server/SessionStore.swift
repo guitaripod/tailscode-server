@@ -1,3 +1,4 @@
+import struct AgentCore.FinishedWork
 import Foundation
 import TranscriptKit
 
@@ -2021,11 +2022,14 @@ actor SessionStore {
         notice.notice["seconds"] = max(0, Int(done.length.rounded()))
         notice.notice["tools"] = done.tools
         let index = self.index
+        let messages = sessions.peek(id)?.messages ?? []
+        let began = done.endedAt.addingTimeInterval(-done.length)
         Task {
             let goal = await index?.goal(for: ending.claudeID)
             await devicePusher.pushTurnEnd(
                 sessionID: id, title: done.title, toolCount: done.tools, failed: done.failed,
-                duration: done.length, goal: goal, notice: notice, occasion: .workSettled)
+                duration: done.length, goal: goal, notice: notice, occasion: .workSettled,
+                work: FinishedWork(title: done.title, messages: messages, since: began))
         }
     }
 
@@ -4815,9 +4819,12 @@ actor SessionStore {
             return
         }
         let waitEnding = TurnWaitEnding(settled: settled)
+        let text = NoticePush.lastAssistantText(in: messages).map { String($0.prefix(FinishedWork.sentAnswer)) }
+        let prompt = NoticePush.lastUserPrompt(in: session.messages)
+        let asked = prompt.map { String($0.prefix(FinishedWork.sentPrompt)) }
         lastEndings[id] = LastTurnEnding(
             ending: waitEnding, title: title, toolCount: toolCount, duration: turnDuration,
-            lastMessageID: messages.last?.id, endedAt: now)
+            lastMessageID: messages.last?.id, endedAt: now, text: text, prompt: asked)
         guard !goesOn else {
             toCard {
                 await $0.endTurn(sessionID: id, toolCount: toolCount, ending: .interrupted, title: title, now: now)
@@ -4827,14 +4834,13 @@ actor SessionStore {
         let notice = NoticePush.additions(
             sessionID: id, messages: messages, settled: settled,
             duration: turnDuration, toolCount: toolCount,
-            prompt: NoticePush.lastUserPrompt(in: session.messages),
-            server: NoticePush.serverName, errorText: failure)
+            prompt: prompt, server: NoticePush.serverName, errorText: failure)
         noteEnding(
             id, began: startedAt, tools: toolCount,
             ending: PendingEnding(
                 title: title, claudeID: claudeID, failed: notice.kind == .failed,
                 ending: waitEnding, endedAt: now, lastMessageID: messages.last?.id,
-                notice: notice))
+                notice: notice, text: text, prompt: asked))
         toCard {
             await $0.endTurn(
                 sessionID: id, toolCount: toolCount, ending: ending, title: title, now: now)
@@ -4844,7 +4850,8 @@ actor SessionStore {
             let goal = await index?.goal(for: claudeID)
             await devicePusher.pushTurnEnd(
                 sessionID: id, title: title, toolCount: toolCount, failed: failure != nil,
-                duration: turnDuration, goal: goal, notice: notice, occasion: .turnClosed)
+                duration: turnDuration, goal: goal, notice: notice, occasion: .turnClosed,
+                work: FinishedWork(title: title, messages: session.messages, since: startedAt))
         }
     }
 

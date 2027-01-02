@@ -115,6 +115,21 @@ enum NoticePush {
         return result
     }
 
+    /// The payload saying what the work came to: the notice carries the summary beside the answer, and
+    /// the alert a phone falls back to says it instead of counting tools.
+    static func telling(_ gist: String, in payload: [String: Any]) -> [String: Any] {
+        guard var notice = payload["notice"] as? [String: Any], var aps = payload["aps"] as? [String: Any],
+            var alert = aps["alert"] as? [String: Any]
+        else { return payload }
+        var result = payload
+        notice["gist"] = gist
+        alert["body"] = gist
+        aps["alert"] = alert
+        result["aps"] = aps
+        result["notice"] = notice
+        return result
+    }
+
     /// Brings the serialized payload under `limit` bytes by giving up the least valuable part of
     /// the notice first: the answer text is halved until it fits, then the prompt goes, then the
     /// options lose their descriptions, then the text goes, and last the options themselves.

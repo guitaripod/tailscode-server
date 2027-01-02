@@ -1249,7 +1249,7 @@ func registerRoutes(
             return jsonResponse(["error": "bad request"], status: .badRequest)
         }
         await store.devicePusher.register(
-            token: body.token, environment: body.environment, rules: body.rules)
+            token: body.token, environment: body.environment, rules: body.rules, writer: body.writer)
         if let deviceID = body.deviceID ?? body.liveActivity?.deviceID, !deviceID.isEmpty,
             deviceID.count <= DeskRegistry.textLimit
         {

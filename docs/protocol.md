@@ -88,7 +88,7 @@ identity when the gate is on — see Security.
 | DELETE | `/uploads/:id` | — | `{"ok": true}` |
 | GET | `/attachments/:session/:name` | — | the bytes a prompt carried, served back with its MIME type |
 | POST | `/sessions/:id/live-activity` | `LiveActivityRegistration` | registers an ActivityKit push token for this session; `inFront: true` says the app is on screen, where iOS shows no card, so work moving on is pushed every five minutes instead of every 30 seconds until it registers again without it |
-| POST | `/push/device` | `{token, environment, rules?}` | `{"ok": true, "delivers": bool}` — registers a device token for turn-end pushes; `rules` is what this phone wants to hear (`finish`: `settled`, `everyTurn`, `failures` or `never`; `minimumWork`, `needsYou`, `muted`; `quietAtDesk` and `awayAfter` hold its pushes while its person is at a desk), applied per device, and a phone that registered before the rules existed gets `settled`; `delivers` says whether this bridge actually holds an APNs key, so a client can tell a real push from one an older bridge only pretended to accept (requires an authenticated bridge — a password or the tailnet gate) |
+| POST | `/push/device` | `{token, environment, rules?, writer?}` | `{"ok": true, "delivers": bool}` — registers a device token for turn-end pushes; `rules` is what this phone wants to hear (`finish`: `settled`, `everyTurn`, `failures` or `never`; `minimumWork`, `needsYou`, `muted`; `quietAtDesk` and `awayAfter` hold its pushes while its person is at a desk), applied per device, and a phone that registered before the rules existed gets `settled`; `writer` (`{address, model, language?}`) names the person's own model, which sums finished work up as `notice.gist` in this device's pushes: asked only at a private address, only while it is in memory, for twenty seconds at most; `delivers` says whether this bridge actually holds an APNs key, so a client can tell a real push from one an older bridge only pretended to accept (requires an authenticated bridge — a password or the tailnet gate) |
 | POST | `/push/device/unregister` | `{token}` | forgets it |
 | POST | `/presence` | `{desk, name, idle?, locked, leaving, looked}` | a desktop Tailscode's report about the person in front of it: seconds since the last input anywhere on that desktop, whether the screen is locked, whether the app is quitting or the machine sleeping, and the conversations it had on screen with how long ago (`lookedAgo`); for its first 90 s a bridge treats a quiet phone as at a desk, since not every desk has spoken yet; a desk silent for 90 s is gone (requires an authenticated bridge) |
 | — | silent push `{"withdraw": [sessionID]}` | — | sent to every device still showing an alert about a chat once it is read (`PATCH` with `read: seen`) or looked at on a desk; the settled Live Activity for it ends too |
@@ -475,7 +475,8 @@ silence, and the only thing to do with silence is ask again.
 
 ```json
 {"state":"ended","waited":true,"ending":"finished","title":"Fix the queue","toolCount":4,
- "background":1,"duration":192.4,"lastMessageID":"…","endedAt":"2026-09-25T16:19:55Z"}
+ "background":1,"duration":192.4,"lastMessageID":"…","endedAt":"2026-09-25T16:19:55Z",
+ "text":"…","prompt":"…"}
 ```
 
 `state` is `"ended"` (nothing is queued or running any more), `"needsYou"` (the turn stopped on an

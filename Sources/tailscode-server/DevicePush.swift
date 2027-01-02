@@ -1,3 +1,7 @@
+import struct AgentCore.FinishedWork
+import struct AgentCore.FinishedWorkTeller
+import struct AgentCore.NoticeWriter
+import enum AgentCore.PrivateAddress
 import Crypto
 import Foundation
 
@@ -113,6 +117,8 @@ struct DeviceRegistration: Codable, Sendable {
     /// What the device asked to hear about; nil from a device that registered before it could
     /// say, which is read as ``DeviceRules/standard``.
     var rules: DeviceRules?
+    /// The person's own model, which writes what finished work came to.
+    var writer: NoticeWriter?
 }
 
 /// `POST /push/device/badge`: the chats a device's icon counts, each with when its newest news
@@ -142,6 +148,8 @@ struct DeviceRegisterRequest: Codable, Sendable {
     /// How this bridge may start the device's Live Activities itself; absent from a device that
     /// cannot, or that predates it.
     var liveActivity: LiveActivityStarter?
+    /// The person's own model as their device filed it; absent from one that has none.
+    var writer: NoticeWriter?
 }
 
 /// A notice held back because its device's person was at a desk, kept until they leave it.
@@ -185,6 +193,7 @@ actor DevicePusher {
     private var devices: [String: DeviceRegistration]
     private var lastSilentPushAt: Date = .distantPast
     private let desks: DeskRegistry?
+    private let teller: FinishedWorkTeller
     /// Held notices by device token, then by conversation: a later notice for the same
     /// conversation replaces an earlier one, as the collapse id would on the phone.
     private var held: [String: [String: HeldPush]]
@@ -210,7 +219,10 @@ actor DevicePusher {
         "BadDeviceToken", "DeviceTokenNotForTopic", "TopicDisallowed",
     ]
 
-    init(client: (any DevicePushTransport)?, devicesURL: URL?, desks: DeskRegistry? = nil) {
+    init(client: (any DevicePushTransport)?, devicesURL: URL?, desks: DeskRegistry? = nil,
+        teller: FinishedWorkTeller = FinishedWorkTeller()
+    ) {
+        self.teller = teller
         self.client = client
         self.devicesURL = devicesURL
         self.desks = desks
@@ -259,9 +271,12 @@ actor DevicePusher {
         devices.values.filter { now.timeIntervalSince($0.lastSeenAt) < Self.registrationMaxAge }.count
     }
 
-    func register(token: String, environment: String, rules: DeviceRules? = nil) {
+    func register(
+        token: String, environment: String, rules: DeviceRules? = nil, writer: NoticeWriter? = nil
+    ) {
         devices[token] = DeviceRegistration(
-            token: token, environment: environment, lastSeenAt: Date(), rules: rules)
+            token: token, environment: environment, lastSeenAt: Date(), rules: rules,
+            writer: writer.flatMap(Self.reachable))
         persist()
         let finish = (rules ?? .standard).finish.rawValue
         log("device registered (\(environment), finished work: \(finish)) — \(devices.count) known")
@@ -289,6 +304,15 @@ actor DevicePusher {
         }
     }
 
+    /// A writer this server may ask, or nil: one on the person's own network, and not at a loopback
+    /// address, which names the device that wrote it down and not this machine.
+    static func reachable(_ writer: NoticeWriter) -> NoticeWriter? {
+        guard let host = PrivateAddress.base(writer.address)?.host, !PrivateAddress.isLoopback(host: host),
+            !writer.model.isEmpty, writer.model.count <= 200, (writer.language ?? "").count <= 60
+        else { return nil }
+        return writer
+    }
+
     func unregister(token: String) {
         alerted[token] = nil
         if badges.knows(token) {
@@ -306,7 +330,8 @@ actor DevicePusher {
 
     func pushTurnEnd(
         sessionID: String, title: String, toolCount: Int, failed: Bool, duration: TimeInterval,
-        goal: GoalStatus? = nil, notice: NoticePush.Additions? = nil, occasion: Occasion
+        goal: GoalStatus? = nil, notice: NoticePush.Additions? = nil, occasion: Occasion,
+        work: FinishedWork? = nil
     ) async {
         guard let client, !devices.isEmpty else { return }
         let kind = notice?.kind ?? (failed ? .failed : .done)
@@ -331,7 +356,43 @@ actor DevicePusher {
         if let data = await Self.usageJSON(), let usage = Self.usageObject(data) {
             payload["usage"] = usage
         }
-        if let notice { payload = NoticePush.fitted(NoticePush.merged(payload, with: notice)) }
+        if let notice { payload = NoticePush.merged(payload, with: notice) }
+        let asked = Date()
+        let gists = kind == .done ? await summaries(of: work, for: targets) : [:]
+        if !gists.isEmpty, occasion == .workSettled, let newsCheck, await !newsCheck(sessionID, kind, asked) {
+            log("alert for \(sessionID) dropped: read or working again while it was summed up")
+            return
+        }
+        for (writer, devices) in Dictionary(grouping: targets, by: { $0.writer.flatMap { gists[$0] == nil ? nil : $0 } }) {
+            let told = writer.flatMap { gists[$0] }.map { NoticePush.telling($0, in: payload) } ?? payload
+            await deliver(NoticePush.fitted(told), kind: kind, sessionID: sessionID, to: devices, client: client)
+        }
+    }
+
+    /// What the work came to, by each model the devices named, each asked once however many devices
+    /// named it. Empty where none answered in time, and the pushes then quote the answer.
+    private func summaries(
+        of work: FinishedWork?, for devices: [DeviceRegistration]
+    ) async -> [NoticeWriter: String] {
+        let writers = Set(devices.compactMap(\.writer))
+        guard let work, work.isWorthTelling, !writers.isEmpty else { return [:] }
+        let started = Date()
+        let told = await withTaskGroup(of: (NoticeWriter, String?).self) { group in
+            for writer in writers { group.addTask { [teller] in (writer, await teller.summary(of: work, by: writer)) } }
+            var told: [NoticeWriter: String] = [:]
+            for await (writer, gist) in group { told[writer] = gist }
+            return told
+        }
+        let took = String(format: "%.1f", Date().timeIntervalSince(started))
+        log("finished work summed up by \(told.count)/\(writers.count) model(s) in \(took)s")
+        return told
+    }
+
+    /// Sends one payload to the devices it is for, or holds it for those whose person is at a desk.
+    private func deliver(
+        _ payload: [String: Any], kind: NoticePush.Kind, sessionID: String, to targets: [DeviceRegistration],
+        client: any DevicePushTransport
+    ) async {
         let collapseID = Self.truncated("done:\(sessionID)", toBytes: 64)
         let now = Date()
         let judged = targets.map { ($0, Self.isQuiet($0, desks: desks, now: now)) }

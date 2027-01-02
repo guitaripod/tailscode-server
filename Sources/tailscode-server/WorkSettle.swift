@@ -99,6 +99,10 @@ struct PendingEnding: @unchecked Sendable {
     var endedAt: Date
     var lastMessageID: String?
     var notice: NoticePush.Additions
+    /// The answer's words and the ones that began the turn, for a device that waits instead of
+    /// being pushed to and writes its own notice.
+    var text: String?
+    var prompt: String?
 }
 
 /// A stretch of work that came to its end.
@@ -110,6 +114,8 @@ struct SettledWork: Sendable, Equatable {
     var tools: Int
     var endedAt: Date
     var lastMessageID: String?
+    var text: String?
+    var prompt: String?
 }
 
 /// What a wait held for settled work is told.
@@ -192,6 +198,6 @@ struct WorkSpans: Sendable {
         return SettledWork(
             ending: ending.ending, failed: ending.failed, title: ending.title,
             length: max(0, ended.timeIntervalSince(span.began)), tools: span.tools,
-            endedAt: ended, lastMessageID: ending.lastMessageID)
+            endedAt: ended, lastMessageID: ending.lastMessageID, text: ending.text, prompt: ending.prompt)
     }
 }

@@ -55,11 +55,16 @@ struct TurnWait: Codable, Sendable, Equatable {
     /// The answer was held until the work settled (`until=settled`): nothing is running, carried
     /// or queued, and `duration` and `toolCount` are the whole stretch of work.
     var settled: Bool?
+    /// The answer's own words and the ones that began the turn, which a device that is not pushed to
+    /// writes its notice from.
+    var text: String?
+    var prompt: String?
 
     init(
         state: TurnWaitState, waited: Bool, ending: TurnWaitEnding? = nil, title: String? = nil,
         toolCount: Int? = nil, background: Int? = nil, duration: TimeInterval? = nil,
-        lastMessageID: String? = nil, endedAt: Date? = nil, settled: Bool? = nil
+        lastMessageID: String? = nil, endedAt: Date? = nil, settled: Bool? = nil,
+        text: String? = nil, prompt: String? = nil
     ) {
         self.state = state
         self.waited = waited
@@ -71,6 +76,8 @@ struct TurnWait: Codable, Sendable, Equatable {
         self.lastMessageID = lastMessageID
         self.endedAt = endedAt
         self.settled = settled
+        self.text = text
+        self.prompt = prompt
     }
 }
 
@@ -84,6 +91,8 @@ struct LastTurnEnding: Sendable, Equatable {
     var duration: TimeInterval?
     var lastMessageID: String?
     var endedAt: Date
+    var text: String?
+    var prompt: String?
 }
 
 /// The one rule `/sessions/:id/wait` is built from, pure so the route's polling loop and its tests
@@ -99,7 +108,8 @@ enum TurnWaitResolution {
             state: lastEnding.ending == .question ? .needsYou : .ended, waited: false,
             ending: lastEnding.ending, title: lastEnding.title, toolCount: lastEnding.toolCount,
             background: background, duration: lastEnding.duration,
-            lastMessageID: lastEnding.lastMessageID, endedAt: lastEnding.endedAt)
+            lastMessageID: lastEnding.lastMessageID, endedAt: lastEnding.endedAt,
+            text: lastEnding.text, prompt: lastEnding.prompt)
     }
 
     static func capped() -> TurnWait {
@@ -122,6 +132,8 @@ enum TurnWaitResolution {
             reading.toolCount = done.tools
             reading.endedAt = done.endedAt
             reading.lastMessageID = done.lastMessageID ?? reading.lastMessageID
+            reading.text = done.text ?? reading.text
+            reading.prompt = done.prompt ?? reading.prompt
         }
         return reading
     }
