@@ -1171,6 +1171,7 @@ actor SessionStore {
         autoContinues[id] = 0
         cooldowns[id] = nil
         guard sessions.contains(id) else { return .unknownSession }
+        speakUp(id)
         takeOver(id)
         if let features, sessions.peek(id)?.claudeSessionID == nil, sessions.peek(id)?.clientFeatures == nil {
             sessions.edit(id) { $0.clientFeatures = features }
@@ -3183,6 +3184,45 @@ actor SessionStore {
     func sendExpertTask(_ id: String, text: String, model: String?, effort: String?) -> SendOutcome {
         guard sessions.contains(id) else { return .unknownSession }
         return accept(id, display: text, runnerPrompt: text, files: [], model: model, effort: effort)
+    }
+
+    // MARK: - Horizon rounds
+
+    /// Makes the conversation a horizon's round runs in and sends it its brief. The conversation
+    /// shows which round it is; the brief rides only in what the agent is handed, and its endings
+    /// are the horizon's to tell.
+    func beginHorizonRound(_ horizon: Horizon, number: Int, display: String, prompt: String) async -> String? {
+        var session = create(
+            CreateRequest(
+                title: "Round \(number) · \(horizon.name)", directory: horizon.directory, model: horizon.model,
+                effort: horizon.effort))
+        session.horizonID = horizon.id
+        session.customTitle = true
+        sessions[session.id] = session
+        persistNow()
+        await hushRound(session.id)
+        let outcome = accept(
+            session.id, display: display, runnerPrompt: prompt, files: [], model: horizon.model, effort: horizon.effort)
+        if case .unknownSession = outcome { return nil }
+        return session.id
+    }
+
+    func hushRound(_ id: String) async {
+        await devicePusher.hush(id, true)
+        toCard { await $0.hush(id, true) }
+    }
+
+    /// The person spoke in a round's conversation: from here on it is theirs, and tells of its
+    /// endings like any other.
+    private func speakUp(_ id: String) {
+        guard sessions.peek(id)?.horizonID != nil else { return }
+        let devices = devicePusher
+        Task { await devices.hush(id, false) }
+        toCard { await $0.hush(id, false) }
+    }
+
+    func lastWordsOfAgent(_ id: String) -> String? {
+        NoticePush.lastAssistantText(in: sessions.messages(of: id))
     }
 
     func summary(_ id: String) -> SessionSummary? {
@@ -5285,7 +5325,7 @@ actor SessionStore {
     /// on and only the chapters follow them. A schedule's conversation and one its agent names
     /// itself are never looked at. One look per conversation is out at a time.
     private func maybeAutoTitle(_ id: String) {
-        guard let session = sessions[id], session.scheduleID == nil,
+        guard let session = sessions[id], session.scheduleID == nil, session.horizonID == nil,
             !titlingInFlight.contains(id),
             let user = session.messages.last(where: \.isPrompt)
                 .map(Self.plainText), !user.isEmpty,
@@ -5479,7 +5519,7 @@ actor SessionStore {
     func backfillChaptersIfNeeded(_ id: String) {
         guard !backfillTried.contains(id), !titlingInFlight.contains(id),
             let session = sessions[id], session.chapters?.isEmpty ?? true,
-            session.scheduleID == nil
+            session.scheduleID == nil, session.horizonID == nil
         else { return }
         let shown = ChapterBook.backfillPrompts(session.messages)
         guard shown.count >= ChapterBook.backfillFloor else { return }

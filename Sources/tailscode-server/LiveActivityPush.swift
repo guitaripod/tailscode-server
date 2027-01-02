@@ -462,6 +462,7 @@ actor LiveActivityPusher {
     var deliveries: [String: (id: UUID, task: Task<Void, Never>)] = [:]
     /// The working cards that moved on since their last push, each with the clock that pushes it
     /// once `progressGap` has passed.
+    private var hushed: Set<String> = []
     private var heldProgress: [String: Task<Void, Never>] = [:]
     /// When each board was last pushed, by its token, which its next push of work moving on waits
     /// `progressGap` from.
@@ -645,7 +646,7 @@ actor LiveActivityPusher {
         _ event: BridgeEvent, sessionID: String, now: Date = Date(), title: String? = nil
     ) {
         guard transport != nil else { return }
-        if case .status("running") = event, cards[sessionID] == nil, !starters.isEmpty {
+        if case .status("running") = event, cards[sessionID] == nil, !starters.isEmpty, !hushed.contains(sessionID) {
             cards[sessionID] = LiveActivityCard(
                 sessionID: sessionID, registrations: [], title: title ?? "", startedAt: now,
                 detail: CardDetail.thinking.rawValue, tool: nil, toolCount: 0, background: 0,
@@ -819,6 +820,12 @@ actor LiveActivityPusher {
         } else {
             card.detail = CardDetail.thinking.rawValue
         }
+    }
+
+    /// A conversation that raises no card of its own: a horizon's round, which the person hears of
+    /// from the horizon.
+    func hush(_ sessionID: String, _ quiet: Bool) {
+        if quiet { hushed.insert(sessionID) } else { hushed.remove(sessionID) }
     }
 
     /// A turn this bridge started, and whether it runs at ultracode, which the card wears as the

@@ -59,7 +59,7 @@ enum ChapterBook {
 
     /// How a session's first chapter is named when it opens with the conversation's first message.
     static func openingNamer(for session: Session) -> Chapter.Namer {
-        if session.scheduleID != nil { return .schedule }
+        if session.scheduleID != nil || session.horizonID != nil { return .schedule }
         if session.customTitle == true { return .person }
         return .prompt
     }

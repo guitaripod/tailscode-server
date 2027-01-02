@@ -208,6 +208,7 @@ actor DevicePusher {
     /// What each device's icon counts, kept on disk beside the devices so a restart still sets the
     /// number right.
     private var badges: BadgeLedger
+    private var hushed: Set<String> = []
     private static let alertedPerDevice = 200
     private static let heldMaxAge: TimeInterval = 7 * 86400
     private static let heldPerDevice = 50
@@ -335,6 +336,7 @@ actor DevicePusher {
     ) async {
         guard let client, !devices.isEmpty else { return }
         let kind = notice?.kind ?? (failed ? .failed : .done)
+        guard !hushed.contains(sessionID) || kind == .question else { return }
         let targets = Self.recipients(
             Array(devices.values), kind: kind, occasion: occasion,
             failed: failed || kind == .failed, length: duration, sessionID: sessionID)
@@ -439,6 +441,42 @@ actor DevicePusher {
             payload: payload, topic: client.bundleTopic, pushType: "alert", priority: "10",
             collapseID: Self.truncated("ask:\(sessionID)", toBytes: 64), label: "permission", to: loud,
             about: sessionID)
+    }
+
+    /// A conversation whose endings somebody else tells: a horizon's round, which the person hears
+    /// of from the horizon. A question it stops at is still asked.
+    func hush(_ sessionID: String, _ quiet: Bool) {
+        if quiet { hushed.insert(sessionID) } else { hushed.remove(sessionID) }
+    }
+
+    /// What a horizon's round came to, and what it needs from the person. Sent to every device that
+    /// hears of finished work, or only of questions when it asks one. A press opens the horizon, or
+    /// the round's conversation in an app that knows no horizons.
+    func pushHorizon(_ horizon: Horizon, round: HorizonRound) async {
+        guard let client, !devices.isEmpty else { return }
+        let words = HorizonPush.words(horizon, round: round)
+        let thread = "horizon:\(horizon.id)"
+        let now = Date()
+        let loud = devices.values.filter { device in
+            let rules = device.rules ?? .standard
+            let admitted = rules.admits(failed: round.outcome == "failed", length: .greatestFiniteMagnitude, sessionID: thread)
+            return (admitted || (words.asks && rules.hearsAsks)) && !Self.isQuiet(device, desks: desks, now: now)
+        }
+        guard !loud.isEmpty else { return }
+        var payload: [String: Any] = [
+            "aps": [
+                "alert": ["title": horizon.name, "body": Self.truncated(words.body, toBytes: 900)],
+                "sound": "default",
+                "thread-id": thread,
+                "interruption-level": "active",
+            ],
+            "horizonID": horizon.id,
+            "round": round.number,
+        ]
+        if let session = round.sessionID { payload["sessionID"] = session }
+        await fanOut(
+            payload: payload, topic: client.bundleTopic, pushType: "alert", priority: "10",
+            collapseID: Self.truncated("horizon:\(horizon.id)", toBytes: 64), label: "horizon", to: loud)
     }
 
     /// A guard an expert keeps started failing: news, since nothing else will say so until somebody

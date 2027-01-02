@@ -234,6 +234,28 @@ The machine keeps the clock: a schedule lives here, in `~/.tailscode-server/sche
 
 A conversation a schedule made carries `scheduleID` and is `scheduled: true` in a listing.
 
+## Horizons
+
+A horizon is a goal that takes weeks: what it should come to, the number that shows how far it is, by when, how often a round wakes, and the rules for what a round may do alone. Each lives in `~/.tailscode-server/horizons/<id>/`: `horizon.json`, `readings.json`, `rounds.json` and `notebook.md`, the one file the rounds themselves write. `GET /status` reports `horizons: 1`, and `/stream` carries `{"topic": "horizons"}` whenever one changes.
+
+- **A round is a fresh conversation** with its brief in what the agent is handed and never in the stored message: the goal, the measure and its latest readings, the rules, what the person said and answered since, the open questions, the eight rounds before, the notebook, and the form of the report. It carries `horizonID` (`horizon` in a listing), names itself `Round N · <name>`, and raises no push and no Live Activity of its own until the person speaks in it.
+- **A report is the last lines of the round's answer**: `Headline:`, `Did:`, `Learned:`, `Next:`, `Ask: question | choice | choice`, `Withdraw: q2`, `Reached: yes`. A headline of `NOTHING NEW` is a quiet round. An answer without a report ends the round once its conversation has been still for 15 seconds, with the answer's first line as its headline.
+- **The measure** is a command run by the login shell in the horizon's folder; its number is the last one printed, or the first group of `pattern`. It is read before every round, after one that reported something, and once a day at the horizon's hour. One reading stands for a day.
+- **What wakes a round** (`cause`): `clock`, `person`, `answer` (the last open question was answered, 45 seconds later so an answer can be changed), `target` (the number met the target; once a week at most) and `date` (`by` has come; the last round). A machine that was off catches up once.
+- **States**: `active`, `paused` (by the person, or after four failed rounds in a row), `reached` (a round said `Reached: yes`) and `ended` (after the round `date` woke). Waking one that is not active makes it active.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/horizons` | — | `[{id, name, hue, goal, charter, directory, model, effort, measure: {command, label, unit, pattern, directory, lowerIsBetter, timeout}, start, target, by, rule, timeZone, state, stateAt, next, asks: [{id, round, text, choices, askedAt, answer, answeredAt, readIn}], notes, measureFailure, measuring, readings: [{at, value}], rounds, roundCount, running, notebookPath, notebookAt, createdAt, updatedAt}]`, oldest first; `rounds` holds the latest twelve, newest first: `{number, cause, startedAt, endedAt, sessionID, outcome, headline, did, learned, next, value, failure}` with `outcome` `running`, `reported`, `quiet` or `failed` |
+| POST | `/horizons` | `{goal, name?, hue?, charter?, directory?, model?, effort?, measure?, start?, target?, by?, rule?, timeZone?, readings?, notebook?, wake?}` | `201` with the horizon; its first round begins at once unless `wake` is false; `422` with `error` for what cannot be kept |
+| POST | `/horizons/draft` | `{text, directory?, timeZone?}` | a draft made from a sentence by Claude Code reading the folder; nothing is saved |
+| POST | `/horizons/measure` | `{measure, directory?}` | tries a measure: `{value, failure, output, seconds}` |
+| GET · PATCH · DELETE | `/horizons/:id` | `PATCH`: any field of a draft but `start`, `readings`, `notebook` and `wake`, and `state`, `clear: ["measure" \| "target" \| "by" \| "readings"]` | the horizon · the changed horizon · `{ok}` (its conversations stay) |
+| GET | `/horizons/:id/rounds` · `/horizons/:id/notebook` | — | every round kept (500) · `{path, text, updatedAt}` |
+| POST | `/horizons/:id/wake` · `/horizons/:id/measure` | — | begins a round now (`409` while one is at work) · reads the number now |
+| POST · DELETE | `/horizons/:id/notes` · `/horizons/:id/notes/:note` | `{text, wake?}` | a word to the next round · takes back one that no round has read |
+| POST | `/horizons/:id/asks/:ask` | `{answer, wake?}` | answers a question; `422` once a round has gone on with the answer |
+
 ## Chapters
 
 A title says what a conversation is about now, not how it got there, so the bridge also keeps its
@@ -378,7 +400,7 @@ refuses this one does not count until it is linked.
   computer would start a chat here in a folder that does not exist.
 - `/git`, `/git/diff` and `/git/commit`. They speak of the folder a chat works in, on the computer it works on.
 - Sessions and everything under them, `/stream`, `/terminals`, `/agents`, `/commands`, `/schedules`,
-  `/experts`, `/work`, `/search`, `/usage`, `/projects/icon/:id` and `/renders/wait`. A client asks each
+  `/experts`, `/horizons`, `/work`, `/search`, `/usage`, `/projects/icon/:id` and `/renders/wait`. A client asks each
   bridge for its own, so an answer from another would be there twice, or show a chat that a message sent
   here would not reach. The pictures and files such a chat names are fused.
 - Everything that writes or runs: messages, uploads, settings, updates. They happen where they were sent.

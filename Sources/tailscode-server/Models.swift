@@ -112,6 +112,8 @@ struct Session: Codable, Sendable, Equatable {
     var scheduleID: String? = nil
     /// The expert this conversation is a task of. Its processes start with the expert's brief.
     var expertID: String? = nil
+    /// The horizon this conversation is a round of.
+    var horizonID: String? = nil
     /// The models the person named with @ for this conversation's model to lead, grants included.
     var peers: [PeerEntry]? = nil
     /// The lead model that asked for this conversation as a peer run.
@@ -148,8 +150,8 @@ struct Session: Codable, Sendable, Equatable {
         SessionSummary(
             id: id, title: title, directory: directory, model: model, effort: effort,
             createdAt: createdAt, updatedAt: updatedAt, agent: agent, agentName: agentName,
-            scheduled: scheduleID == nil ? nil : true, expert: expertID, imported: imported, askedBy: askedBy,
-            ultracode: ranUltracode ? true : nil)
+            scheduled: scheduleID == nil ? nil : true, expert: expertID, horizon: horizonID, imported: imported,
+            askedBy: askedBy, ultracode: ranUltracode ? true : nil)
     }
 
     /// Whether the latest turn ran at ultracode: as the turn recorded it, or, for one begun before
@@ -263,6 +265,9 @@ struct SessionSummary: Codable, Sendable, Equatable {
     var scheduled: Bool? = nil
     /// The expert this conversation is a task of, by id.
     var expert: String? = nil
+    /// The horizon this conversation is a round of, by id. A client shows it there and not among
+    /// the chats.
+    var horizon: String? = nil
     /// The first words of the answer that closed the last turn, for a row nobody has read yet.
     /// Absent while a turn is open, once the chat has been read, and on a chat that has not moved
     /// in ``LastWords/window``: a list shows it only on an unread row, so it rides on no other.

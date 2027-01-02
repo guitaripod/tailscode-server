@@ -22,6 +22,8 @@ Or `brew install guitaripod/tap/tailscode-server`.
   looked at.
 - **One shared queue.** A phone and a desktop can drive the same chat. What you send during a turn waits
   on the server, where any device can edit or cancel it.
+- **Goals that take weeks.** A horizon wakes an agent by itself every day or week, measures how far the goal
+  is, and reports to you.
 - **Work that outlives the app.** Schedules, Live Activities, a push when a turn ends, and a turn the
   computer cut off can be resumed.
 - **Chats that work together.** Name a chat in a message and the agent can read it and ask it something,

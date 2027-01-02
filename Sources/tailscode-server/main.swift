@@ -341,6 +341,10 @@ await expertStore.observe { Task { await hub.publish(.machine(topic: "experts"))
 await expertStore.observeGuardFlips { expert, item, _ in
     await store.devicePusher.pushGuardFlip(expertID: expert.id, expertName: expert.name, guardName: item.name)
 }
+let horizonStore = HorizonStore(
+    root: stateDirectory.appendingPathComponent("horizons"), floor: SessionFloor(store: store))
+await horizonStore.observe { Task { await hub.publish(.machine(topic: "horizons")) } }
+await horizonStore.observeReports { await store.devicePusher.pushHorizon($0, round: $1) }
 let peerMachine = PeerMachine.name(tailscale: tailscaleCLI)
 let peerKeys = PeerKeys(stateDirectory: stateDirectory)
 let peerHost = PeerHost(store: store, stateDirectory: stateDirectory, home: home)
@@ -378,6 +382,7 @@ registerPeerRoutes(router, desk: peerDesk, host: peerHost, keys: peerKeys, store
 await store.observeTurnEnds { id, note in
     await scheduler.turnEnded(id, note)
     await expertStore.turnEnded(id)
+    await horizonStore.turnEnded(id, note)
     await peerHost.turnEnded(id, note: note)
     if let session = await store.record(id), let agent = session.agent {
         await modelRefusals.turnEnded(
@@ -397,6 +402,9 @@ await scheduler.observe {
 }
 await expertStore.start()
 registerExpertRoutes(router, experts: expertStore)
+await horizonStore.start()
+registerHorizonRoutes(
+    router, horizons: horizonStore, author: HorizonAuthor { await ExpertAsk.ask(claudePath: claude.path, $0) })
 registerTerminalRoutes(router, hall: terminalHall) { id in
     if let directory = await store.record(id)?.directory { return directory }
     return await index.session(id)?.directory
