@@ -1,9 +1,10 @@
 # Configuration
 
 Settings live in `~/.tailscode-server/config.env`. Edit it and restart the service. Each one is an
-environment variable, and an empty value falls back to the default. The names start with `BRIDGE_`
-because the server was called claude-bridge until 1.52.0, and "the bridge" in these pages is this
-server.
+environment variable on a line of its own that starts with `export`, such as
+`export BRIDGE_PERMISSION=default`; without the `export` the server never sees it. An empty value falls
+back to the default. The names start with `BRIDGE_` because the server was called claude-bridge until
+1.52.0, and "the bridge" in these pages is this server.
 
 ## The door
 

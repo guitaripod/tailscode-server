@@ -2,10 +2,11 @@
 
 The server that [Tailscode](https://github.com/guitaripod/Tailscode) connects to, one per computer. It
 runs the coding agents you already have ([Claude Code](https://docs.anthropic.com/en/docs/claude-code),
-[opencode](https://opencode.ai), [Oh My Pi](https://github.com/can1357/oh-my-pi), Codex, Gemini CLI,
+[OpenCode](https://opencode.ai), [Oh My Pi](https://github.com/can1357/oh-my-pi), Codex, Gemini CLI,
 Hermes and any other [ACP](https://agentclientprotocol.com) agent) and serves their chats to your phone,
 tablet and other computers over Tailscale. Each agent keeps its own sign-in, so Claude Code runs on your
-subscription and the server never asks for an API key.
+subscription and the server never asks for an API key. [The agents, one by one](https://midgarcorp.cc/tailscode/agents/)
+says how to set each of them up and what it is like from a phone.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/guitaripod/tailscode-server/master/install.sh | bash
@@ -15,7 +16,7 @@ Or `brew install guitaripod/tap/tailscode-server`.
 
 ## What it does
 
-- **Every chat in one list.** Chats started in Tailscode, in a terminal, in opencode or in Oh My Pi, each
+- **Every chat in one list.** Chats started in Tailscode, in a terminal, in OpenCode or in Oh My Pi, each
   continued from any device where it left off.
 - **Live turns.** Text, reasoning, tool calls and subagents as they happen, and the pictures an agent
   looked at.
@@ -76,7 +77,8 @@ nobody is at the computer to answer. Treat access to the server as you would tre
   `BRIDGE_FUSION=0` turns it off, and
   [docs/configuration.md](docs/configuration.md#more-than-one-computer) has the rest.
 - **It will not start unguarded.** With no password, no Tailscale and `bypassPermissions` on, the server
-  refuses to run. To run Claude Code under its normal permission rules, set `BRIDGE_PERMISSION=default`.
+  refuses to run. To run Claude Code under its normal permission rules, put
+  `export BRIDGE_PERMISSION=default` in `config.env`: what they allow runs, and the rest is refused.
 
 ## Documentation
 
