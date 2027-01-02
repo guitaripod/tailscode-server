@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.111.0 — 2027-01-02
+
+- **Horizons: goals that take weeks.** Say what something should come to, and this computer works on it by itself: every day, every weekday or every week an agent wakes, reads where things stand, does what moves the goal most, and leaves a report. Each time is a fresh conversation, so nothing depends on one chat that grows too long; what carries over is the goal, your rules, its own notebook and the reports before.
+- **Measured by the computer, not by the agent.** Give a command that prints a number and it is read once a day, whether or not an agent woke. The line towards your target shows what was counted. When the target is met, an agent checks that it is real before the goal counts as reached.
+- **It asks only what you alone can decide.** A question waits in the horizon with its answers ready to press while the rest of the work goes on, and your answer wakes the next round. You can tell it something at any time.
+- One notification for each round that has news or a question, none for a round with nothing new, and none between ten in the evening and eight in the morning. Four failed rounds in a row pause the horizon.
+- Apps that know horizons show them in a place of their own; the next Tailscode does. Until then a round is listed like any other chat. `GET /horizons` and the routes under it are in [docs/protocol.md](docs/protocol.md#horizons).
+
 ## 1.110.0 — 2027-01-02
 
 - **A notification about finished work says what was achieved.** It used to quote the last thing the agent said, which after an hour of work is often a note about the last small step. The model you run yourself now reads the whole stretch of work, from what you asked to the final answer, and writes one or two sentences about the result.
